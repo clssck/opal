@@ -1,0 +1,293 @@
+/* Live Preview decoration styles. Loaded as a side effect of livePreview.ts so
+   the extension is self-contained. Colors come only from Catppuccin CSS vars. */
+
+.cm-lp-strong {
+  font-weight: 700;
+}
+.cm-lp-em {
+  font-style: italic;
+}
+.cm-lp-strike {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.cm-lp-code {
+  font-family: var(--font-mono);
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 0 0.3em;
+}
+.cm-line.cm-lp-code-line {
+  background: var(--surface);
+}
+.cm-lp-code-top {
+  padding-top: 0.5em;
+  border-radius: 6px 6px 0 0;
+}
+.cm-lp-code-bottom {
+  padding-bottom: 0.5em;
+  border-radius: 0 0 6px 6px;
+}
+
+.cm-lp-highlight {
+  background: var(--highlight-bg);
+  border-radius: 3px;
+}
+.cm-lp-tag {
+  color: var(--tag);
+  background: var(--tag-bg);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-weight: 500;
+}
+.cm-lp-frontmatter-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.cm-lp-frontmatter-tags .cm-lp-tag {
+  cursor: pointer;
+}
+.cm-lp-wikilink {
+  color: var(--link);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cm-lp-wikilink.is-unresolved {
+  color: var(--link-unresolved);
+  text-decoration: underline dashed;
+  text-underline-offset: 2px;
+}
+.cm-lp-bullet {
+  color: var(--text-muted);
+}
+
+/* Heading line classes. The replace decoration hides the leading '#'s; these
+   scale the whole line to mirror the reading-view ramp (h1 1.9 ... h6 0.9em). */
+.cm-line.cm-lp-h1,
+.cm-line.cm-lp-h2,
+.cm-line.cm-lp-h3,
+.cm-line.cm-lp-h4,
+.cm-line.cm-lp-h5,
+.cm-line.cm-lp-h6 {
+  font-weight: 680;
+  line-height: 1.25;
+}
+.cm-line.cm-lp-h1 {
+  font-size: calc(1.9em * var(--heading-scale));
+}
+.cm-line.cm-lp-h2 {
+  font-size: calc(1.5em * var(--heading-scale));
+}
+.cm-line.cm-lp-h3 {
+  font-size: calc(1.27em * var(--heading-scale));
+}
+.cm-line.cm-lp-h4 {
+  font-size: calc(1.1em * var(--heading-scale));
+}
+.cm-line.cm-lp-h5 {
+  font-size: calc(1em * var(--heading-scale));
+}
+.cm-line.cm-lp-h6 {
+  font-size: calc(0.9em * var(--heading-scale));
+}
+
+/* Blockquote: the '>' marks are hidden, so carry the cue on a left rule. */
+.cm-line.cm-lp-quote {
+  border-left: 3px solid var(--border-strong);
+  padding-left: 0.8em;
+}
+
+.cm-line.cm-lp-callout {
+  --callout-color: var(--ctp-blue);
+  background: color-mix(in srgb, var(--callout-color) 8%, var(--surface));
+  padding-left: 0.8em;
+}
+.cm-line.cm-lp-callout-note {
+  --callout-color: var(--ctp-blue);
+}
+.cm-line.cm-lp-callout-info,
+.cm-line.cm-lp-callout-abstract {
+  --callout-color: var(--ctp-sky);
+}
+.cm-line.cm-lp-callout-tip {
+  --callout-color: var(--ctp-teal);
+}
+.cm-line.cm-lp-callout-success {
+  --callout-color: var(--ctp-green);
+}
+.cm-line.cm-lp-callout-question {
+  --callout-color: var(--ctp-yellow);
+}
+.cm-line.cm-lp-callout-warning {
+  --callout-color: var(--ctp-peach);
+}
+.cm-line.cm-lp-callout-danger,
+.cm-line.cm-lp-callout-error,
+.cm-line.cm-lp-callout-bug {
+  --callout-color: var(--ctp-red);
+}
+.cm-line.cm-lp-callout-example {
+  --callout-color: var(--ctp-mauve);
+}
+.cm-line.cm-lp-callout-quote {
+  --callout-color: var(--ctp-overlay1);
+}
+.cm-lp-callout-title {
+  color: var(--callout-color);
+  font-weight: 600;
+}
+
+/* Task checkboxes. The replace decoration swaps "[ ]"/"[x]" for this box; a
+   checked box fills with the accent + draws a check, and strikes its line. */
+.cm-lp-task {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 4px;
+  vertical-align: -0.18em;
+  margin-right: 6px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.cm-lp-task[data-status="doing"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.cm-lp-task[data-status="doing"]::after {
+  content: "/";
+}
+.cm-lp-task[data-status="done"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+.cm-lp-task[data-status="done"]::after {
+  content: "✓";
+}
+.cm-lp-task[data-status="cancelled"] {
+  border-color: var(--text-faint);
+  color: var(--text-faint);
+}
+.cm-lp-task[data-status="cancelled"]::after {
+  content: "✕";
+}
+.cm-line.cm-lp-task-done {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+.cm-line.cm-lp-task-cancelled {
+  text-decoration: line-through;
+  color: var(--text-faint);
+  opacity: 0.7;
+}
+.cm-line.cm-lp-task-overdue {
+  color: var(--red);
+}
+
+.cm-lp-math-inline {
+  cursor: text;
+}
+.cm-lp-math-block {
+  display: block;
+  overflow-x: auto;
+  padding: 4px 0;
+  cursor: text;
+}
+.cm-lp-math-block .katex-display {
+  margin: 0.6em 0;
+}
+
+.cm-lp-image {
+  max-width: 100%;
+  max-height: 40vh;
+  border-radius: var(--radius-sm);
+  display: inline-block;
+  vertical-align: top;
+}
+
+.cm-lp-table {
+  margin: 0.5em 0;
+  overflow-x: auto;
+}
+.cm-lp-table table {
+  border-collapse: collapse;
+  width: auto;
+  max-width: 100%;
+}
+.cm-lp-table th,
+.cm-lp-table td {
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  text-align: left;
+}
+.cm-lp-table th {
+  background: var(--bg-alt);
+  font-weight: 600;
+}
+.cm-lp-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--surface) 25%, transparent);
+}
+.cm-lp-table a.internal-link {
+  color: var(--link);
+  cursor: pointer;
+}
+
+.cm-lp-dataview {
+  margin: 0.5em 0;
+  font-size: 0.92em;
+}
+.cm-lp-dataview .dv-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.cm-lp-dataview .dv-table th,
+.cm-lp-dataview .dv-table td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+}
+.cm-lp-dataview .dv-table th {
+  background: var(--surface);
+  font-weight: 600;
+}
+.cm-lp-dataview .dv-list,
+.cm-lp-dataview .dv-tasklist {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.cm-lp-dataview a.internal-link {
+  color: var(--link);
+  cursor: pointer;
+}
+.cm-lp-dataview-error {
+  color: var(--red);
+  font-size: 0.9em;
+  font-style: italic;
+}
+
+.cm-lp-dataview .dv-tasklist {
+  list-style: none;
+  padding-left: 0;
+}
+.cm-lp-dataview .dv-task-source {
+  color: var(--text-faint);
+  font-size: 0.9em;
+}
+.cm-lp-dataview .task-list-item {
+  list-style: none;
+}
+.cm-lp-dataview .task-list-item-checkbox {
+  margin-right: 0.5em;
+  vertical-align: -0.1em;
+}

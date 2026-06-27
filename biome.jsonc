@@ -1,0 +1,142 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    // SVG assets (e.g. the bundled Material icon theme) aren't source to lint.
+    "includes": ["src/**", "tests/**", "vite.config.ts", "vitest.config.ts", "!**/*.svg"]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "jsxQuoteStyle": "double",
+      "semicolons": "asNeeded",
+      "trailingCommas": "all"
+    }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        // Keep imports sorted/grouped so diffs stay small and merges stay clean.
+        "organizeImports": "on"
+      }
+    }
+  },
+  "linter": {
+    "enabled": true,
+    // solid: reactivity rules (auto-active from solid-js). test: disabled
+    // globally and re-enabled only for test files via overrides below.
+    "domains": {
+      "solid": "recommended",
+      "test": "none"
+    },
+    "rules": {
+      // Biome's curated correctness/suspicious baseline (recommended preset).
+      "preset": "recommended",
+
+      // --- anti-slop: things that compile but signal careless/rushed code ---
+      "suspicious": {
+        // `any` silently erases type safety — the loudest marker of slop.
+        "noExplicitAny": "error",
+        // Leftover debug logging; real error/warn logging stays allowed.
+        "noConsole": { "level": "error", "options": { "allow": ["error", "warn"] } },
+        // Implicitly-evolving `let x; x = 1` types defeat `strict`.
+        "noEvolvingTypes": "error",
+        // `==`/`!=` coercion footguns.
+        "noDoubleEquals": "error",
+        // CSS: allow Tailwind's @tailwind directives; still flag real typos.
+        "noUnknownAtRules": {
+          "level": "error",
+          "options": { "ignore": ["tailwind", "apply", "layer", "screen", "config"] }
+        }
+      },
+
+      // TextFieldInput is a kobalte wrapper that renders a real <input>, so a
+      // <label> wrapping it is correctly associated at the DOM level. Tell the
+      // a11y rule about the component so it isn't flagged as control-less.
+      "a11y": {
+        "noLabelWithoutControl": {
+          "level": "error",
+          "options": { "inputComponents": ["TextFieldInput"] }
+        }
+      },
+
+      "correctness": {
+        // Dead bindings/imports/params — copy-paste residue.
+        "noUnusedVariables": "error",
+        "noUnusedImports": "error",
+        "noUnusedFunctionParameters": "error",
+        // Destructuring props in a Solid component silently breaks reactivity.
+        "noSolidDestructuredProps": "error"
+      },
+
+      "complexity": {
+        // Over-tangled functions that should be decomposed.
+        "noExcessiveCognitiveComplexity": {
+          "level": "warn",
+          "options": { "maxAllowedComplexity": 20 }
+        },
+        // `let x = undefined` is redundant noise.
+        "noUselessUndefinedInitialization": "error"
+      },
+
+      "style": {
+        // `!` non-null assertions paper over real nullability bugs.
+        "noNonNullAssertion": "warn",
+        // Reassigning parameters obscures data flow.
+        "noParameterAssign": "error",
+        // `let` for a binding that is never reassigned.
+        "useConst": "error",
+        // `"a" + b` string building → template literals.
+        "useTemplate": "error",
+        // `else` after an early `return` — needless nesting.
+        "noUselessElse": "error",
+        // `import type` for type-only imports (matches isolatedModules).
+        "useImportType": "error"
+      },
+
+      "performance": {
+        // Spreading an accumulator inside a loop → accidental O(n²).
+        "noAccumulatingSpread": "error",
+        // Prefer Solid's `<For>` over `array.map` in JSX (avoids DOM churn).
+        "useSolidForComponent": "warn"
+      },
+
+      "nursery": {
+        // Unhandled promises. Fire-and-forget calls already use the `void`
+        // marker throughout this codebase, which this rule accepts.
+        "noFloatingPromises": "error",
+        // `async` passed where a void/sync callback is expected.
+        "noMisusedPromises": "warn"
+      }
+    }
+  },
+  "overrides": [
+    {
+      // Test-only rules, scoped to test files so app code with a function
+      // named `fit()` isn't misread as a focused test.
+      "includes": ["tests/**", "**/*.test.ts", "**/*.test.tsx"],
+      "linter": {
+        "domains": { "test": "recommended" },
+        "rules": {
+          "suspicious": {
+            // Focused tests (it.only / fit) must never reach CI.
+            "noFocusedTests": "error",
+            // Skipped tests are silent coverage holes.
+            "noSkippedTests": "warn"
+          }
+        }
+      }
+    }
+  ]
+}

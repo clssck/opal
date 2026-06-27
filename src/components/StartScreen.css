@@ -1,0 +1,68 @@
+.start {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background-color: var(--bg);
+  background-image: radial-gradient(
+    1200px 600px at 50% -10%,
+    color-mix(in srgb, var(--accent) 16%, transparent),
+    transparent
+  );
+}
+
+.start-card {
+  width: min(420px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 36px 32px;
+  text-align: center;
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.start-logo {
+  font-size: 44px;
+  line-height: 1;
+  color: var(--accent);
+  filter: drop-shadow(0 2px 12px color-mix(in srgb, var(--accent) 50%, transparent));
+}
+
+.start-card h1 {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.start-tag {
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.start-btn {
+  justify-content: center;
+  width: 100%;
+}
+
+.start-warn {
+  font-size: 13px;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--yellow) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--yellow) 35%, transparent);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+
+.start-error {
+  color: var(--red);
+  font-size: 13px;
+}
+
+.start-privacy {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-faint);
+}

@@ -1,0 +1,389 @@
+.rsb {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.rsb-tabs {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rsb-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  contain: layout style paint;
+  padding: 8px;
+}
+
+.rsb-empty {
+  color: var(--text-faint);
+  font-size: 13px;
+  padding: 16px 12px;
+  text-align: center;
+}
+
+/* Backlinks */
+.rsb-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 4px;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.rsb-item:hover {
+  background: var(--surface-hover);
+}
+
+.rsb-item-title {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.rsb-ctx {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+/* Outline */
+.rsb-h {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.rsb-h:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rsb-h-1 {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.rsb-h-2 {
+  font-weight: 600;
+}
+
+/* Tags */
+.rsb-tag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  color: var(--tag);
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.rsb-tag:hover {
+  background: var(--tag-bg);
+}
+
+.rsb-tag-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rsb-count {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Properties */
+.rsb-prop {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr);
+  gap: 8px;
+  align-items: start;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.rsb-prop:hover {
+  background: var(--surface-hover);
+}
+
+.rsb-prop-key {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.rsb-prop-val {
+  font-size: 13px;
+  color: var(--text);
+  min-width: 0;
+}
+
+.rsb-prop-scalar {
+  word-break: break-word;
+}
+
+.rsb-prop-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.rsb-prop-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rsb-chip {
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  color: var(--tag);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Focus */
+.focus {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.focus-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.focus-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.focus-date {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.focus-cards {
+  display: flex;
+  gap: 6px;
+}
+
+.focus-card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 4px;
+  border: none;
+  border-radius: var(--radius);
+  background: var(--surface);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.focus-card:hover {
+  background: var(--surface-hover);
+}
+
+.focus-card.active {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.focus-card-n {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-card-l {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.focus-card.alert {
+  border-color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+
+.focus-card.alert .focus-card-n,
+.focus-card.alert .focus-card-l {
+  color: var(--red);
+}
+
+.focus-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.focus-section + .focus-section {
+  margin-top: 6px;
+}
+
+.focus-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  padding: 0 6px 2px;
+}
+
+.focus-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  height: 48px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow: hidden;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.focus-task:hover {
+  background: var(--surface-hover);
+}
+
+.focus-cb {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.focus-task-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.focus-task-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.focus-prio-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.focus-prio-icon.prio-highest {
+  color: var(--red);
+}
+
+.focus-prio-icon.prio-high {
+  color: var(--peach);
+}
+
+.focus-prio-icon.prio-medium {
+  color: var(--yellow);
+}
+
+.focus-prio-icon.prio-low {
+  color: var(--ctp-blue);
+}
+
+.focus-prio-icon.prio-lowest {
+  color: var(--text-faint);
+}
+
+.focus-task-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.focus-due {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.focus-task-meta {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.focus-crumb {
+  min-width: 0;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

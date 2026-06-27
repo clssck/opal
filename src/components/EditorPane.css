@@ -1,0 +1,53 @@
+.editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.editor-cm {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editor-cm .cm-editor {
+  height: 100%;
+}
+
+.editor-cm .cm-scroller {
+  overflow: auto;
+}
+
+/* Thin, themed scrollbar to match the rest of the app. */
+.editor-cm .cm-scroller::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+.editor-cm .cm-scroller::-webkit-scrollbar-thumb {
+  background: var(--surface);
+  border: 3px solid var(--bg);
+  border-radius: 8px;
+}
+.editor-cm .cm-scroller::-webkit-scrollbar-thumb:hover {
+  background: var(--surface-hover);
+}
+
+.conflict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--yellow) 14%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--yellow) 35%, transparent);
+}
+
+.conflict-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}

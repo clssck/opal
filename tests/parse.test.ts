@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { frontmatterTags, parseFrontmatter, parseMarkdown, slugify } from '../src/metadata/parse'
+
+describe('parseFrontmatter', () => {
+  it('parses a YAML mapping and reports the body line offset', () => {
+    const { data, body, lineOffset } = parseFrontmatter(
+      '---\ntitle: Hi\ntags: [a, b]\n---\nbody here',
+    )
+    expect(data).toEqual({ title: 'Hi', tags: ['a', 'b'] })
+    expect(body).toBe('body here')
+    expect(lineOffset).toBe(4)
+  })
+
+  it('returns null data when there is no frontmatter', () => {
+    const { data, body } = parseFrontmatter('# No fm\ntext')
+    expect(data).toBeNull()
+    expect(body).toBe('# No fm\ntext')
+  })
+
+  it('swallows malformed YAML instead of throwing', () => {
+    expect(parseFrontmatter('---\nfoo: [unclosed\n---\nx').data).toBeNull()
+  })
+})
+
+describe('parseMarkdown headings', () => {
+  it('keeps levels, strips ATX closers, but preserves a literal trailing #', () => {
+    const meta = parseMarkdown('n.md', '# Title ##\n## C#\n### Deep')
+    expect(meta.headings.map((h) => [h.level, h.text])).toEqual([
+      [1, 'Title'],
+      [2, 'C#'],
+      [3, 'Deep'],
+    ])
+  })
+})
+
+describe('parseMarkdown links and tags', () => {
+  const src = [
+    '#alpha and #beta/child',
+    'See [[Note A]] and [[Note B|alias]].',
+    'Embed ![[pic.png]]',
+    '`#notatag and [[notalink]]`',
+    '[text](./Other.md) and [ext](https://example.com)',
+    '#123 is not a tag',
+  ].join('\n')
+  const meta = parseMarkdown('f.md', src)
+
+  it('collects inline + nested tags, excluding numeric and code-masked ones', () => {
+    expect([...meta.tags].sort()).toEqual(['alpha', 'beta/child'])
+  })
+
+  it('parses wikilinks, aliases and embeds', () => {
+    expect(meta.links.find((l) => l.target === 'Note A')).toBeTruthy()
+    expect(meta.links.find((l) => l.target === 'Note B')?.display).toBe('alias')
+    expect(meta.links.find((l) => l.target === 'pic.png')?.embed).toBe(true)
+  })
+
+  it('ignores links inside inline code and external markdown links', () => {
+    expect(meta.links.find((l) => l.target === 'notalink')).toBeUndefined()
+    expect(meta.links.some((l) => l.target.includes('example.com'))).toBe(false)
+    expect(meta.links.some((l) => l.target === './Other.md')).toBe(true)
+  })
+})
+
+describe('parseMarkdown title resolution', () => {
+  it('falls back basename -> first H1 -> frontmatter title', () => {
+    expect(parseMarkdown('a/b/MyNote.md', 'no heading').title).toBe('MyNote')
+    expect(parseMarkdown('x.md', '# First\n# Second').title).toBe('First')
+    expect(parseMarkdown('x.md', '---\ntitle: FM Title\n---\n# H1').title).toBe('FM Title')
+  })
+})
+
+describe('slugify', () => {
+  it('lowercases, drops punctuation, and hyphenates', () => {
+    expect(slugify('Hello, World!')).toBe('hello-world')
+  })
+})
+
+describe('frontmatterTags', () => {
+  it('reads a YAML list and strips a leading # (Obsidian-style)', () => {
+    expect(frontmatterTags({ tags: ['#todo', '#work-scheduling'] })).toEqual([
+      'todo',
+      'work-scheduling',
+    ])
+  })
+
+  it('reads a comma/space-separated string and the singular `tag` key', () => {
+    expect(frontmatterTags({ tags: 'a, b c' })).toEqual(['a', 'b', 'c'])
+    expect(frontmatterTags({ tag: '#solo' })).toEqual(['solo'])
+  })
+
+  it('dedupes equivalents and ignores non-strings and empties', () => {
+    expect(frontmatterTags({ tags: ['#todo', 'todo', 7, null, ''] })).toEqual(['todo'])
+  })
+
+  it('flows from a quoted YAML-list frontmatter block (the real note shape)', () => {
+    const block = '---\ntags:\n  - "#todo"\n  - "#work-scheduling"\n---\n# Timecard\n'
+    expect(frontmatterTags(parseFrontmatter(block).data)).toEqual(['todo', 'work-scheduling'])
+  })
+
+  it('returns [] when there is no frontmatter or no tags', () => {
+    expect(frontmatterTags(null)).toEqual([])
+    expect(frontmatterTags({ title: 'x' })).toEqual([])
+  })
+})

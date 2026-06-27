@@ -1,0 +1,166 @@
+import { buildResolveIndex, type ResolveIndex } from './metadata/resolve'
+import type { TAbstractFile, TFile, TFolder } from './types'
+import { ensureMdExt, isIgnoredName, nameOf } from './vault/walk'
+
+// Pure helpers over the vault tree. Shared by the store and the (virtualized)
+// explorer so both agree on traversal/flattening.
+
+export interface FlatNode {
+  entry: TAbstractFile
+  depth: number
+}
+
+// Depth-first list of currently-visible rows for the virtualizer: a folder's
+// children are included only when it is expanded.
+export function flattenTree(root: TFolder | null, expanded: Record<string, boolean>): FlatNode[] {
+  const out: FlatNode[] = []
+  if (root) pushChildren(root, 0, expanded, out)
+  return out
+}
+
+function pushChildren(
+  folder: TFolder,
+  depth: number,
+  expanded: Record<string, boolean>,
+  out: FlatNode[],
+): void {
+  // A named folder's own folder note (Folder/Folder.md or Folder/index.md) is
+  // hidden from the tree — it's opened by clicking the folder row instead.
+  const own = folder.path
+    ? [`${folder.path}/${nameOf(folder.path)}.md`, `${folder.path}/index.md`]
+    : []
+  for (const entry of folder.children) {
+    if (entry.kind === 'file' && own.includes(entry.path)) continue
+    out.push({ entry, depth })
+    if (entry.kind === 'folder' && expanded[entry.path]) {
+      pushChildren(entry, depth + 1, expanded, out)
+    }
+  }
+}
+
+export function findEntry(root: TFolder | null, path: string): TAbstractFile | null {
+  if (!root) return null
+  if (path === root.path) return root
+  const stack: TAbstractFile[] = [...root.children]
+  while (stack.length > 0) {
+    const entry = stack.pop()
+    if (!entry) break
+    if (entry.path === path) return entry
+    if (entry.kind === 'folder') stack.push(...entry.children)
+  }
+  return null
+}
+
+export function findFolder(root: TFolder | null, path: string): TFolder | null {
+  if (root && path === '') return root
+  const entry = findEntry(root, path)
+  return entry && entry.kind === 'folder' ? entry : null
+}
+
+// First markdown file, preferring shallow files (a root note before descending).
+export function firstMarkdown(folder: TFolder | null): TFile | null {
+  if (!folder) return null
+  for (const child of folder.children) {
+    if (child.kind === 'file' && child.ext === 'md') return child
+  }
+  for (const child of folder.children) {
+    if (child.kind === 'folder') {
+      const found = firstMarkdown(child)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+// Flat list of every file (optionally one extension). For quick-switcher etc.
+export function collectFiles(root: TFolder | null, ext?: string): TFile[] {
+  const out: TFile[] = []
+  if (!root) return out
+  const stack: TAbstractFile[] = [...root.children]
+  while (stack.length > 0) {
+    const entry = stack.pop()
+    if (!entry) break
+    if (entry.kind === 'folder') stack.push(...entry.children)
+    else if (!ext || entry.ext === ext) out.push(entry)
+  }
+  return out
+}
+
+// Every folder path in the tree, excluding the implicit root "", sorted for a
+// stable destination picker.
+export function collectFolders(root: TFolder | null): string[] {
+  const out: string[] = []
+  if (!root) return out
+  const stack: TFolder[] = []
+  for (const c of root.children) if (c.kind === 'folder') stack.push(c)
+  while (stack.length > 0) {
+    const folder = stack.pop()
+    if (!folder) break
+    out.push(folder.path)
+    for (const c of folder.children) if (c.kind === 'folder') stack.push(c)
+  }
+  return out.sort((a, b) => a.localeCompare(b))
+}
+
+// Unique child name within `folder`: base + optional ext (no dot), suffixing
+// " 1", " 2", ... until it no longer collides (case-insensitive).
+export function uniqueChildName(folder: TFolder | null, base: string, ext: string): string {
+  const taken = new Set((folder?.children ?? []).map((c) => c.name.toLowerCase()))
+  const suffix = ext ? `.${ext}` : ''
+  let candidate = `${base}${suffix}`
+  let n = 1
+  while (taken.has(candidate.toLowerCase())) candidate = `${base} ${n++}${suffix}`
+  return candidate
+}
+
+// Case-insensitive: is `name` already a child (file or folder) of `folder`?
+export function childNameTaken(folder: TFolder | null, name: string): boolean {
+  const lower = name.toLowerCase()
+  return (folder?.children ?? []).some((c) => c.name.toLowerCase() === lower)
+}
+
+// Validate a proposed new child for `folder` (the resolved destination — null
+// means it no longer exists). Returns null when legal, else a short,
+// inline-displayable reason. `kind` decides the markdown-extension rule.
+export function entryNameError(
+  folder: TFolder | null,
+  kind: 'note' | 'folder',
+  name: string,
+): string | null {
+  if (!folder) return 'That folder no longer exists'
+  const trimmed = name.trim()
+  if (!trimmed) return 'Enter a name'
+  if (/[\\/]/.test(trimmed)) return 'Name can’t contain slashes'
+  const final = kind === 'note' ? ensureMdExt(trimmed) : trimmed
+  if (isIgnoredName(final)) return 'That name would be hidden'
+  if (childNameTaken(folder, final)) return `“${final}” already exists`
+  return null
+}
+
+let _riTree: TFolder | null = null
+let _riIndex: ResolveIndex | null = null
+
+// Cached resolve index for the current vault tree. Rebuilt only when the tree
+// object identity changes. Reading view + live-preview widgets share this so a
+// render / widget creation is O(1), not O(vault). Worker-safe: pure, no store/DOM.
+export function resolveIndexForTree(tree: TFolder | null): ResolveIndex {
+  if (tree !== _riTree || !_riIndex) {
+    _riTree = tree
+    _riIndex = buildResolveIndex(collectFiles(tree).map((f) => f.path))
+  }
+  return _riIndex
+}
+
+// A folder note is Folder/Folder.md or Folder/index.md. Returns its path or null.
+export function folderNotePath(root: TFolder | null, folderPath: string): string | null {
+  const folder = findFolder(root, folderPath)
+  if (!folder) return null
+  const name = nameOf(folderPath)
+  const candidates = folderPath
+    ? [`${folderPath}/${name}.md`, `${folderPath}/index.md`]
+    : ['index.md']
+  for (const c of candidates) {
+    if (folder.children.some((ch) => ch.kind === 'file' && ch.path === c)) return c
+  }
+  return null
+}
