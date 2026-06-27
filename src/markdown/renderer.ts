@@ -71,6 +71,17 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 })
 
+// Vault image embeds are inlined as blob: object URLs (see loadEmbeddedImages /
+// renderEmbed). DOMPurify's default URI policy rejects the blob: scheme and would
+// strip the src, blanking every reading-view image. Keep blob: srcs on <img>: the
+// CSP already allows img-src blob:, and a note can't mint a blob URL (scripts are
+// sanitized out), so the only blob: srcs present are the ones we generated.
+DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+  if (data.attrName === 'src' && node.nodeName === 'IMG' && data.attrValue.startsWith('blob:')) {
+    data.forceKeepAttr = true
+  }
+})
+
 export interface RenderDeps {
   resolve: ResolveIndex
   fromPath: string
