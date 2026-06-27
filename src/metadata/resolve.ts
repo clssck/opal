@@ -12,8 +12,27 @@ export interface ResolveIndex {
   byName: Map<string, string[]>
 }
 
-function keyOf(path: string): string {
-  return path.replace(/\.md$/i, '').toLowerCase()
+// Normalize a path or cleaned target to a lookup key: lowercased, no trailing .md.
+export function keyOf(value: string): string {
+  return value.replace(/\.md$/i, '').toLowerCase()
+}
+
+// Strip a written link target down to its path portion (drop #heading, ^block,
+// leading ./), matching what resolveLink resolves against.
+export function cleanTarget(target: string): string {
+  return target
+    .split('#')[0]
+    .split('^')[0]
+    .replace(/^\.?\//, '')
+    .trim()
+}
+
+// The basename key of a link target. Every link that resolves to a note shares
+// that note's basename (exact, relative, and shortest-basename resolution all end
+// at the same filename), so backlinks can fetch just the links whose name_key
+// matches a note's basename instead of scanning every link in the vault.
+export function targetNameKey(target: string): string {
+  return keyOf(nameOf(cleanTarget(target)))
 }
 
 export function buildResolveIndex(paths: string[]): ResolveIndex {
@@ -30,11 +49,7 @@ export function buildResolveIndex(paths: string[]): ResolveIndex {
 }
 
 export function resolveLink(target: string, index: ResolveIndex, fromPath = ''): string | null {
-  const clean = target
-    .split('#')[0]
-    .split('^')[0]
-    .replace(/^\.?\//, '')
-    .trim()
+  const clean = cleanTarget(target)
   if (!clean) return null
   const key = keyOf(clean)
 

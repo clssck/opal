@@ -4,7 +4,7 @@ import { parseTasks } from '../tasks'
 import { basenameOf, extOf, nameOf, parentPath, walkFiles } from '../vault/walk'
 import { parseMarkdown } from './parse'
 import type { WorkerRequest } from './protocol'
-import { buildResolveIndex, resolveLink } from './resolve'
+import { buildResolveIndex, keyOf, resolveLink, targetNameKey } from './resolve'
 import { type OpenedDb, openVaultDb, reopenVaultDb } from './sqlite/db'
 import { ftsMatchQuery, ftsQueryTerms } from './sqlite/fts'
 import { SCHEMA_SQL, SCHEMA_VERSION } from './sqlite/schema'
@@ -457,7 +457,7 @@ function makeWriteStatements(db: Database): WriteStatements {
   const deleteTags = db.prepare('DELETE FROM tags WHERE path = ?')
   const deleteTasks = db.prepare('DELETE FROM tasks WHERE path = ?')
   const insertLink = db.prepare(
-    'INSERT INTO links(src, target, display, embed, line) VALUES (?, ?, ?, ?, ?)',
+    'INSERT INTO links(src, target, name_key, display, embed, line) VALUES (?, ?, ?, ?, ?, ?)',
   )
   const insertTag = db.prepare('INSERT INTO tags(path, tag) VALUES (?, ?)')
   const insertTask = db.prepare(`
@@ -488,7 +488,14 @@ function refreshNote(stmts: WriteStatements, note: ParsedNote): void {
 
   for (const link of note.meta.links) {
     stmts.insertLink
-      .bind([note.path, link.target, link.display ?? null, link.embed ? 1 : 0, link.line])
+      .bind([
+        note.path,
+        link.target,
+        targetNameKey(link.target),
+        link.display ?? null,
+        link.embed ? 1 : 0,
+        link.line,
+      ])
       .stepReset()
   }
   for (const tag of note.meta.tags) {
@@ -588,7 +595,14 @@ function renameInDb(db: Database, from: string, to: string): void {
 
         for (const link of meta.links) {
           stmts.insertLink
-            .bind([newPath, link.target, link.display ?? null, link.embed ? 1 : 0, link.line])
+            .bind([
+              newPath,
+              link.target,
+              targetNameKey(link.target),
+              link.display ?? null,
+              link.embed ? 1 : 0,
+              link.line,
+            ])
             .stepReset()
         }
         for (const tag of meta.tags) {
@@ -759,13 +773,16 @@ function backlinks(db: Database, target: string): Backlink[] {
   if (!db.isOpen()) return []
 
   const index = buildResolveIndex(notePaths(db))
-  // Resolve over the small (src, target, line) rows first — WITHOUT content — so we
-  // only read note bodies for the sources that actually link here, not the whole
-  // vault. (Fires on every note open; content for all links would be O(vault).)
+  // Every link that resolves to this note shares its basename, so fetch just the
+  // links whose name_key matches — not every link in the vault — then confirm each
+  // with resolveLink (exact vs relative vs shortest-basename precedence).
+  const nameKey = keyOf(nameOf(target))
   const rows = db.selectObjects(
     `SELECT l.src, l.target, l.line, n.title
        FROM links l JOIN notes n ON n.path = l.src
+       WHERE l.name_key = ?
        ORDER BY n.id, l.rowid`,
+    [nameKey] as BindingSpec,
   ) as Row[]
   const out = new Map<string, Backlink>()
   for (const row of rows) {
