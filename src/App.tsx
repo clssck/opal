@@ -1,5 +1,4 @@
-import { type Component, onCleanup, onMount, Show } from 'solid-js'
-import { AppShell } from './components/AppShell'
+import { type Component, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js'
 import { StartScreen } from './components/StartScreen'
 import { addCommand, commands, eventMatchesHotkey, parseHotkey } from './plugins/api'
 import { registerBuiltins } from './plugins/builtins'
@@ -18,6 +17,10 @@ import {
   toggleRight,
 } from './store'
 
+// AppShell pulls in the full editor/markdown/KaTeX/highlight.js stack; defer it
+// behind the gate so the StartScreen first paint ships a minimal bundle.
+const AppShell = lazy(() => import('./components/AppShell').then((m) => ({ default: m.AppShell })))
+
 const App: Component = () => {
   onMount(() => {
     registerCoreCommands()
@@ -34,7 +37,11 @@ const App: Component = () => {
 
   return (
     <Show when={state.status !== 'gate'} fallback={<StartScreen />}>
-      <AppShell />
+      <Suspense
+        fallback={<div class="grid h-screen place-items-center text-sm opacity-60">Opening…</div>}
+      >
+        <AppShell />
+      </Suspense>
     </Show>
   )
 }
