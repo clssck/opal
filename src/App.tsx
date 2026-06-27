@@ -51,6 +51,10 @@ function onVisibility(): void {
 }
 
 function onKeyDown(e: KeyboardEvent): void {
+  // CodeMirror (when focused) handles its keys first — e.g. Mod+B = bold. If it or
+  // the browser already handled the event, don't also run a global command (which
+  // would otherwise toggle the sidebar on Mod+B). Editor shortcuts take priority.
+  if (e.defaultPrevented) return
   if (e.key === 'Escape') {
     closeOverlays()
     setSettingsOpen(false)
