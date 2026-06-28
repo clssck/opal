@@ -138,6 +138,7 @@
 .settings-seg {
   flex: 1;
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   gap: 4px;
   padding: 3px;
@@ -147,7 +148,7 @@
 }
 
 .settings-seg-btn {
-  flex: 1;
+  flex: 1 1 72px;
   padding: 5px 8px;
   font-size: 12px;
   font-family: inherit;

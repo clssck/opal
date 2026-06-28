@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-solid'
+import type { Flavor } from '../theme/catppuccin'
 
 // Minimal description of a tree entry the resolver needs — decoupled from the
 // vault domain types so a theme is just a pure (ctx) -> icon function.
@@ -10,6 +11,8 @@ export interface IconCtx {
   ext: string
   /** Folder open state (ignored for files). */
   expanded: boolean
+  /** Active Catppuccin flavor; only the Catppuccin pack reads it (others ignore). */
+  flavor?: Flavor
 }
 
 // Colour bucket for the monochrome (lucide) themes; mapped to a CSS colour per

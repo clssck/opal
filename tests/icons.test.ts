@@ -1,6 +1,25 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import * as url from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { extensionCandidates } from '../src/icons/match'
+import {
+  defaults as catppuccinDefaults,
+  fileExtensions as catppuccinFileExtensions,
+  fileNames as catppuccinFileNames,
+  folderNames as catppuccinFolderNames,
+  folderNamesExpanded as catppuccinFolderNamesExpanded,
+} from '../src/icons/themes/catppuccin/associations.generated'
+import { resolveCatppuccinIconId } from '../src/icons/themes/catppuccin/resolve'
 import { resolveMaterialIconId } from '../src/icons/themes/material/resolve'
+import {
+  defaults as vscodeIconsDefaults,
+  fileExtensions as vscodeIconsFileExtensions,
+  fileNames as vscodeIconsFileNames,
+  folderNames as vscodeIconsFolderNames,
+  folderNamesExpanded as vscodeIconsFolderNamesExpanded,
+} from '../src/icons/themes/vscode-icons/associations.generated'
+import { resolveVscodeIconsIconId } from '../src/icons/themes/vscode-icons/resolve'
 import type { IconCtx } from '../src/icons/types'
 
 const file = (name: string): IconCtx => ({
@@ -15,6 +34,52 @@ const folder = (name: string, expanded = false): IconCtx => ({
   ext: '',
   expanded,
 })
+
+interface AssociationTables {
+  defaults: { file: string; folder: string; folderExpanded: string }
+  fileExtensions: Record<string, string>
+  fileNames: Record<string, string>
+  folderNames: Record<string, string>
+  folderNamesExpanded: Record<string, string>
+}
+
+const catppuccinAssociations: AssociationTables = {
+  defaults: catppuccinDefaults,
+  fileExtensions: catppuccinFileExtensions,
+  fileNames: catppuccinFileNames,
+  folderNames: catppuccinFolderNames,
+  folderNamesExpanded: catppuccinFolderNamesExpanded,
+}
+const vscodeIconsAssociations: AssociationTables = {
+  defaults: vscodeIconsDefaults,
+  fileExtensions: vscodeIconsFileExtensions,
+  fileNames: vscodeIconsFileNames,
+  folderNames: vscodeIconsFolderNames,
+  folderNamesExpanded: vscodeIconsFolderNamesExpanded,
+}
+
+const iconThemeRoot = url.fileURLToPath(new URL('../src/icons/themes/', import.meta.url))
+const catppuccinFlavors = ['latte', 'frappe', 'macchiato', 'mocha'] as const
+
+function associationBasenames(tables: AssociationTables): string[] {
+  return [
+    ...new Set([
+      ...Object.values(tables.defaults),
+      ...Object.values(tables.fileExtensions),
+      ...Object.values(tables.fileNames),
+      ...Object.values(tables.folderNames),
+      ...Object.values(tables.folderNamesExpanded),
+    ]),
+  ].sort()
+}
+
+function svgBasenames(dir: string): string[] {
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('.svg'))
+    .map((name) => name.slice(0, -'.svg'.length))
+    .sort()
+}
 
 describe('extensionCandidates', () => {
   it('lists compound extensions longest-first', () => {
@@ -71,5 +136,51 @@ describe('resolveMaterialIconId', () => {
   it('falls back to the generic folder icon for unknown folders', () => {
     expect(resolveMaterialIconId(folder('whatever'))).toBe('folder')
     expect(resolveMaterialIconId(folder('whatever', true))).toBe('folder-open')
+  })
+})
+
+describe('resolveCatppuccinIconId', () => {
+  it('prefers exact filenames and then falls back to extensions', () => {
+    expect(resolveCatppuccinIconId(file('package.json'))).toBe('package-json')
+    expect(resolveCatppuccinIconId(file('App.tsx'))).toBe('typescript-react')
+    expect(resolveCatppuccinIconId(file('main.ts'))).toBe('typescript')
+  })
+
+  it('resolves folders and generic fallbacks', () => {
+    expect(resolveCatppuccinIconId(folder('src'))).toBe('folder_src')
+    expect(resolveCatppuccinIconId(folder('src', true))).toBe('folder_src_open')
+    expect(resolveCatppuccinIconId(folder('whatever'))).toBe('_folder')
+    expect(resolveCatppuccinIconId(file('mystery.xyz'))).toBe('_file')
+  })
+})
+
+describe('resolveVscodeIconsIconId', () => {
+  it('prefers exact filenames and then falls back to extensions', () => {
+    expect(resolveVscodeIconsIconId(file('package.json'))).toBe('file_type_node')
+    expect(resolveVscodeIconsIconId(file('App.tsx'))).toBe('file_type_reactts')
+    expect(resolveVscodeIconsIconId(file('main.ts'))).toBe('file_type_typescript')
+  })
+
+  it('resolves folders and generic fallbacks', () => {
+    expect(resolveVscodeIconsIconId(folder('src'))).toBe('folder_type_src')
+    expect(resolveVscodeIconsIconId(folder('src', true))).toBe('folder_type_src_opened')
+    expect(resolveVscodeIconsIconId(folder('whatever'))).toBe('default_folder')
+    expect(resolveVscodeIconsIconId(file('mystery.xyz'))).toBe('default_file')
+  })
+})
+
+describe('vendored icon pack associations', () => {
+  it('references exactly the vendored Catppuccin SVG basenames in every flavor', () => {
+    const expected = associationBasenames(catppuccinAssociations)
+
+    for (const flavor of catppuccinFlavors) {
+      expect(svgBasenames(path.join(iconThemeRoot, 'catppuccin', 'svg', flavor))).toEqual(expected)
+    }
+  })
+
+  it('references exactly the vendored VS Code SVG basenames', () => {
+    expect(svgBasenames(path.join(iconThemeRoot, 'vscode-icons', 'svg'))).toEqual(
+      associationBasenames(vscodeIconsAssociations),
+    )
   })
 })

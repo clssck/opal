@@ -15,6 +15,7 @@ export const FileIcon: Component<{ entry: TAbstractFile; expanded: boolean }> = 
       name: e.name,
       ext: e.kind === 'file' ? e.ext.toLowerCase() : '',
       expanded: props.expanded,
+      flavor: state.flavor,
     })
   })
   const svg = createMemo(() => {
