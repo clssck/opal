@@ -8,7 +8,7 @@
 // OLD row's text on delete/update so the right terms are removed. links/tags/
 // tasks are normalized so backlinks/tags/graph/tasks are plain SQL, not RAM scans.
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS notes (

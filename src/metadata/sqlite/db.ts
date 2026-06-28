@@ -4,7 +4,6 @@ import sqlite3InitModule from '@sqlite.org/sqlite-wasm'
 // instantiated from these in-memory bytes, so no runtime connection is needed for
 // the .wasm binary under the production `connect-src 'none'` CSP.
 import sqliteWasmBinary from '@sqlite.org/sqlite-wasm/sqlite3.wasm?inline-bytes'
-import { SCHEMA_SQL } from './schema'
 
 // Boots SQLite-wasm in a Worker and opens a vault's database on the OPFS SAHPool
 // VFS. SAHPool is the only official VFS that needs no COOP/COEP headers (so
@@ -89,7 +88,6 @@ export function reopenVaultDb(pool: SAHPoolUtil, _vaultId: string): Database {
 export async function openVaultDb(vaultId: string): Promise<OpenedDb> {
   const { sqlite3, pool } = await boot(vaultId)
   const db = reopenVaultDb(pool, vaultId)
-  db.exec(SCHEMA_SQL)
   return { sqlite3, pool, db }
 }
 

@@ -207,10 +207,16 @@ function initMetadataClient(client: MetadataClient, next: VaultAdapter): void {
       pendingMetadataUpdates.clear()
       client.dispose()
       setState('index', { indexed: 0, total: 0, done: true })
-      notify(
-        `Local search cache is locked by another Opal tab. Editing still works; close other Opal tabs or use Forget access/cache to retry. ${errMsg(err)}`,
-      )
+      notify(metadataInitFailureNotice(err))
     })
+}
+
+function metadataInitFailureNotice(err: unknown): string {
+  const detail = errMsg(err)
+  if (detail.includes('OPFS lock')) {
+    return `Local search cache is locked by another Opal tab. Editing still works; close other Opal tabs or use Forget access/cache to retry. ${detail}`
+  }
+  return `Local search cache could not start. Editing still works; use Forget access/cache to rebuild it. ${detail}`
 }
 
 function flushPendingMetadataUpdates(client = metadata): void {

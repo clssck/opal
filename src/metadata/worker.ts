@@ -4,7 +4,7 @@ import { parseTasks } from '../tasks'
 import { basenameOf, extOf, nameOf, parentPath, walkFiles } from '../vault/walk'
 import { parseMarkdown } from './parse'
 import type { WorkerRequest } from './protocol'
-import { buildResolveIndex, keyOf, resolveLink, targetNameKey, type ResolveIndex } from './resolve'
+import { buildResolveIndex, keyOf, type ResolveIndex, resolveLink, targetNameKey } from './resolve'
 import {
   closeOpenedDb,
   type OpenedDb,
@@ -13,7 +13,7 @@ import {
   reopenVaultDb,
 } from './sqlite/db'
 import { ftsMatchQuery, ftsQueryTerms } from './sqlite/fts'
-import { SCHEMA_SQL, SCHEMA_VERSION } from './sqlite/schema'
+import { ensureSchemaVersion } from './sqlite/migrate'
 import type {
   Backlink,
   FileMeta,
@@ -455,11 +455,27 @@ async function ensureVaultDb(vaultId: string, token: number): Promise<Database |
     }
     return null
   }
+
+  try {
+    ensureSchemaVersion(next.db)
+  } catch (err) {
+    closeOpenedDb(next)
+    throw err
+  }
+
+  if (token !== indexToken) {
+    if (token <= purgeCutoffToken) {
+      await purgeAllVaultDbs(next)
+    } else {
+      closeOpenedDb(next)
+    }
+    return null
+  }
+
   opened = next
   currentVaultId = vaultId
   paused = false
-  ensureSchemaVersion(opened.db)
-  return opened.db
+  return next.db
 }
 
 async function openVaultDbWithRetry(vaultId: string): Promise<OpenedDb> {
@@ -475,34 +491,6 @@ async function openVaultDbWithRetry(vaultId: string): Promise<OpenedDb> {
   throw new Error(
     `Unable to open the metadata SQLite database. Another Opal tab may still hold the OPFS lock. ${detail}`,
   )
-}
-
-function ensureSchemaVersion(db: Database): void {
-  let version = ''
-  try {
-    const raw = db.selectValue("SELECT value FROM meta_kv WHERE key = 'schema_version'")
-    if (raw !== undefined && raw !== null) version = String(raw)
-  } catch {
-    version = ''
-  }
-
-  if (version === String(SCHEMA_VERSION)) return
-
-  db.exec(`
-    DROP TRIGGER IF EXISTS notes_ai;
-    DROP TRIGGER IF EXISTS notes_ad;
-    DROP TRIGGER IF EXISTS notes_au;
-    DROP TABLE IF EXISTS links;
-    DROP TABLE IF EXISTS tags;
-    DROP TABLE IF EXISTS tasks;
-    DROP TABLE IF EXISTS notes_fts;
-    DROP TABLE IF EXISTS notes;
-    DROP TABLE IF EXISTS meta_kv;
-  `)
-  db.exec(SCHEMA_SQL)
-  db.prepare('INSERT INTO meta_kv(key, value) VALUES (?, ?)')
-    .bind(['schema_version', String(SCHEMA_VERSION)])
-    .stepFinalize()
 }
 
 function loadNoteKeys(db: Database): Map<string, NoteKey> {
