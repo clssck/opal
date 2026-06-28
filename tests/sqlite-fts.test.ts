@@ -12,6 +12,17 @@ describe('ftsMatchQuery', () => {
     )
   })
 
+  it('keeps Unicode letters, numbers, and underscores inside token boundaries', () => {
+    expect(ftsQueryTerms('Café_2 Δelta v1.2')).toEqual(['café_2', 'δelta', 'v1', '2'])
+    expect(ftsMatchQuery('Café_2 Δelta v1.2')).toBe('"café_2"* "δelta"* "v1"* "2"*')
+  })
+
+  it('does not carry tokenizer state across consecutive calls', () => {
+    expect(ftsQueryTerms('one two')).toEqual(['one', 'two'])
+    expect(ftsQueryTerms('THREE')).toEqual(['three'])
+    expect(ftsMatchQuery('four')).toBe('"four"*')
+  })
+
   it('returns an empty query when there are no searchable tokens', () => {
     expect(ftsQueryTerms('--- () ""')).toEqual([])
     expect(ftsMatchQuery('--- () ""')).toBe('')

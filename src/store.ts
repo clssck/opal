@@ -1,9 +1,13 @@
 import { batch } from 'solid-js'
 import { createStore } from 'solid-js/store'
-import { DEFAULT_ICON_THEME, isIconThemeId } from './icons/ids'
 import { MetadataClient } from './metadata'
 import type { IndexProgress, TaskStatus } from './metadata/types'
-import { DEFAULT_SETTINGS, type OpalSettings, SETTINGS_STORAGE_KEY } from './settings'
+import {
+  DEFAULT_SETTINGS,
+  type OpalSettings,
+  parseStoredSettings,
+  SETTINGS_STORAGE_KEY,
+} from './settings'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from './snippets'
 import { cycleTaskLine, setTaskStatusLine } from './tasks'
 import { DEFAULT_FLAVOR, FLAVOR_STORAGE_KEY, type Flavor, isFlavor } from './theme/catppuccin'
@@ -12,6 +16,7 @@ import { entryNameError, findEntry, findFolder, firstMarkdown, folderNotePath } 
 import type { FileStat, TFolder } from './types'
 import { ConflictError, type VaultAdapter, type VaultKind } from './vault/adapter'
 import { createVaultOwnership, type VaultOwnership } from './vault/ownership'
+import { clearPersistedVault } from './vault/persist'
 import { ensureMdExt, extOf, nameOf, parentPath } from './vault/walk'
 import {
   generateWaypointList,
@@ -123,12 +128,200 @@ let metadata: MetadataClient | null = null
 let ownership: VaultOwnership | null = null
 let saveTimer: number | undefined
 
+let metadataStartScheduled = false
+let metadataInitFinished = false
+let metadataSessionId = 0
+const pendingMetadataUpdates = new Map<string, string>()
+
+function isMarkdownPath(path: string): boolean {
+  return extOf(nameOf(path)) === 'md'
+}
+
+function disposeMetadataClient(): void {
+  metadataSessionId++
+  metadata?.dispose()
+  metadata = null
+  metadataStartScheduled = false
+  metadataInitFinished = false
+  pendingMetadataUpdates.clear()
+}
+
+function afterPaint(cb: () => void): void {
+  if (document.visibilityState === 'visible') {
+    requestAnimationFrame(() => window.setTimeout(cb, 0))
+  } else {
+    window.setTimeout(cb, 0)
+  }
+}
+
+function markMarkdownOpenedForMetadata(path: string, content: string): void {
+  if (!isMarkdownPath(path)) return
+  if (!metadataInitFinished) pendingMetadataUpdates.set(path, content)
+  scheduleMetadataStartup()
+}
+
+function scheduleMetadataStartup(): void {
+  const next = adapter
+  if (!next || metadata || metadataStartScheduled || state.status !== 'ready') return
+  metadataStartScheduled = true
+  const vaultId = next.vaultId
+  const sessionId = metadataSessionId
+  afterPaint(() => {
+    metadataStartScheduled = false
+    if (
+      sessionId !== metadataSessionId ||
+      !adapter ||
+      adapter.vaultId !== vaultId ||
+      metadata ||
+      state.status !== 'ready'
+    )
+      return
+    startMetadataClient(adapter)
+  })
+}
+
+function startMetadataClient(next: VaultAdapter): void {
+  if (metadata) return
+  const client = new MetadataClient()
+  metadata = client
+  metadataInitFinished = false
+  client.onProgress((p) => setState('index', p))
+  client.onChange(() => setState('indexVersion', (v) => v + 1))
+  initMetadataClient(client, next)
+}
+
+function initMetadataClient(client: MetadataClient, next: VaultAdapter): void {
+  metadataInitFinished = false
+  const vaultId = next.vaultId
+  void client
+    .init(next.root, vaultId)
+    .then(() => {
+      if (metadata !== client || adapter?.vaultId !== vaultId) return
+      metadataInitFinished = true
+      flushPendingMetadataUpdates(client)
+    })
+    .catch((err) => {
+      if (metadata !== client || adapter?.vaultId !== vaultId) return
+      metadata = null
+      metadataInitFinished = false
+      pendingMetadataUpdates.clear()
+      client.dispose()
+      setState('index', { indexed: 0, total: 0, done: true })
+      notify(
+        `Local search cache is locked by another Opal tab. Editing still works; close other Opal tabs or use Forget access/cache to retry. ${errMsg(err)}`,
+      )
+    })
+}
+
+function flushPendingMetadataUpdates(client = metadata): void {
+  if (!client || !metadataInitFinished || pendingMetadataUpdates.size === 0) return
+  const updates = [...pendingMetadataUpdates]
+  pendingMetadataUpdates.clear()
+  for (const [path, content] of updates) void client.update(path, content)
+}
+
+function updateMetadata(path: string, content: string): void {
+  if (!isMarkdownPath(path)) return
+  if (!metadataInitFinished) pendingMetadataUpdates.set(path, content)
+  const client = metadata
+  if (client) void client.update(path, content)
+}
+
+function forgetPendingMetadataPath(path: string): void {
+  pendingMetadataUpdates.delete(path)
+  const prefix = `${path}/`
+  for (const pending of pendingMetadataUpdates.keys()) {
+    if (pending.startsWith(prefix)) pendingMetadataUpdates.delete(pending)
+  }
+}
+
+function removeMetadata(path: string): void {
+  forgetPendingMetadataPath(path)
+  void metadata?.remove(path)
+}
+
+function renamePendingMetadataPath(from: string, to: string): void {
+  const prefix = `${from}/`
+  for (const [path, content] of [...pendingMetadataUpdates]) {
+    if (path === from || path.startsWith(prefix)) {
+      pendingMetadataUpdates.delete(path)
+      pendingMetadataUpdates.set(path === from ? to : to + path.slice(from.length), content)
+    }
+  }
+}
+
+function renameMetadata(from: string, to: string): void {
+  renamePendingMetadataPath(from, to)
+  void metadata?.rename(from, to)
+}
+
+function reindexMetadata(): void {
+  const client = metadata
+  if (!client || !adapter) return
+  initMetadataClient(client, adapter)
+}
+
 export function getAdapter(): VaultAdapter | null {
   return adapter
 }
 
 export function getMetadata(): MetadataClient | null {
   return metadata
+}
+
+export async function forgetVaultOnThisDevice(): Promise<void> {
+  if (adapter && !(await flushPendingSaveAsync())) {
+    throw new Error(
+      'Save or resolve the active note conflict before forgetting this vault on this device.',
+    )
+  }
+
+  const client = metadata ?? new MetadataClient()
+  const disposeTemporaryClient = client !== metadata
+  let purged = false
+  try {
+    await client.purgeLocalIndexes()
+    purged = true
+    client.dispose()
+    if (!disposeTemporaryClient && metadata === client) metadata = null
+    await clearPersistedVault()
+  } catch (err) {
+    if (!purged && disposeTemporaryClient) client.dispose()
+    throw err
+  }
+
+  resetVaultSession()
+}
+
+function resetVaultSession(): void {
+  cancelPendingSave()
+  ownership?.dispose()
+  ownership = null
+  disposeMetadataClient()
+  adapter = null
+  waypointFolders = new Set()
+  setWaypointFlag('%% Waypoint %%')
+  batch(() => {
+    setState('status', 'gate')
+    setState('vaultName', null)
+    setState('vaultKind', null)
+    setState('active', true)
+    setState('tree', null)
+    setState('activeFile', null)
+    setState('doc', null)
+    setState('conflictPath', null)
+    setState('notice', null)
+    setState('index', { indexed: 0, total: 0, done: true })
+    setState('indexVersion', (v) => v + 1)
+    setState('expanded', {})
+    setState('snippets', [])
+    setState('creator', null)
+    setState('ui', 'palette', false)
+    setState('ui', 'switcher', false)
+    setState('ui', 'search', false)
+    setState('ui', 'graph', false)
+    setState('ui', 'settings', false)
+  })
 }
 
 export async function openVault(next: VaultAdapter): Promise<void> {
@@ -144,27 +337,23 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   })
   adapter = next
 
-  metadata?.dispose()
-  const vaultMetadata = new MetadataClient()
-  metadata = vaultMetadata
-  vaultMetadata.onProgress((p) => setState('index', p))
-  vaultMetadata.onChange(() => setState('indexVersion', (v) => v + 1))
+  disposeMetadataClient()
 
   const tree = await next.list()
   batch(() => {
     setState('tree', tree)
     setState('status', 'ready')
   })
-  void vaultMetadata.init(next.root, next.vaultId)
   ownership = createVaultOwnership(next.vaultId, {
     onAcquire: async () => {
-      await vaultMetadata.resume()
+      await metadata?.resume()
       setState('active', true)
       await resyncActiveFileFromDisk()
+      if (state.doc && isMarkdownPath(state.doc.path)) scheduleMetadataStartup()
     },
     onRelease: async () => {
       await flushPendingSaveAsync()
-      await vaultMetadata.pause()
+      await metadata?.pause()
       setState('active', false)
     },
     onChange: (active) => setState('active', active),
@@ -201,6 +390,7 @@ export async function openFile(path: string): Promise<void> {
       setState('activeFile', path)
       setState('conflictPath', null)
     })
+    markMarkdownOpenedForMetadata(path, content)
   } catch (err) {
     notify(`Couldn't open ${path}: ${errMsg(err)}`)
   }
@@ -234,12 +424,12 @@ function scheduleSave(): void {
 }
 
 export function flushPendingSave(): void {
-  window.clearTimeout(saveTimer)
+  cancelPendingSave()
   if (state.doc?.dirty) void save()
 }
 
 export async function flushPendingSaveAsync(): Promise<boolean> {
-  window.clearTimeout(saveTimer)
+  cancelPendingSave()
   // The user can keep typing during the async write, re-dirtying the doc; loop
   // (bounded) so a file switch never drops post-save keystrokes.
   for (let i = 0; i < 5 && state.doc?.dirty; i++) {
@@ -250,6 +440,7 @@ export async function flushPendingSaveAsync(): Promise<boolean> {
 
 function cancelPendingSave(): void {
   window.clearTimeout(saveTimer)
+  saveTimer = undefined
 }
 
 async function resyncActiveFileFromDisk(): Promise<void> {
@@ -271,7 +462,7 @@ export async function save(): Promise<boolean> {
   const { path, content } = doc
   try {
     const stat = await adapter.write(path, content, doc.stat)
-    if (extOf(nameOf(path)) === 'md') void metadata?.update(path, content)
+    updateMetadata(path, content)
     if (path === state.settings.snippetsPath.trim()) void loadSnippets()
     if (state.doc?.path === path) {
       batch(() => {
@@ -306,7 +497,7 @@ export async function reloadFromDisk(): Promise<void> {
   const path = state.doc.path
   try {
     const { content, stat } = await adapter.read(path)
-    if (extOf(nameOf(path)) === 'md') void metadata?.update(path, content)
+    updateMetadata(path, content)
     if (state.doc?.path !== path) return
     batch(() => {
       setState('doc', { path, content, stat, dirty: false })
@@ -319,7 +510,7 @@ export async function reloadFromDisk(): Promise<void> {
       return
     }
     // The file was deleted on disk; drop it from the UI.
-    void metadata?.remove(path)
+    removeMetadata(path)
     await refreshTree()
     if (state.doc?.path === path) {
       batch(() => {
@@ -341,7 +532,7 @@ export async function overwriteConflict(): Promise<void> {
   const { path, content } = doc
   try {
     const stat = await adapter.write(path, content)
-    if (extOf(nameOf(path)) === 'md') void metadata?.update(path, content)
+    updateMetadata(path, content)
     await refreshTree() // may have re-created a file deleted on disk
     if (state.doc?.path !== path) return
     batch(() => {
@@ -369,12 +560,13 @@ export async function createNote(folderPath: string, name: string): Promise<bool
   try {
     const stat = await adapter.create(path, '')
     await refreshTree()
-    void metadata?.update(path, '')
+    updateMetadata(path, '')
     batch(() => {
       setState('doc', { path, content: '', stat, dirty: false })
       setState('activeFile', path)
       setState('mode', 'live')
     })
+    markMarkdownOpenedForMetadata(path, '')
     void refreshWaypointsFor(folderPath)
     return true
   } catch (err) {
@@ -442,8 +634,8 @@ export async function renameEntry(from: string, to: string): Promise<void> {
       }
     }
     await refreshTree()
-    void metadata?.rename(from, to)
-    if (movedNote) void metadata?.rename(movedNote, renamedNote)
+    renameMetadata(from, to)
+    if (movedNote) renameMetadata(movedNote, renamedNote)
     if (newActive) await openFile(newActive)
     await refreshWaypointsFor(to)
     await refreshWaypointsFor(parentPath(from))
@@ -470,8 +662,12 @@ export async function deleteEntry(path: string): Promise<void> {
     await adapter.remove(path)
     await refreshTree()
     void refreshWaypointsFor(parentPath(path))
-    if (isFolder) void metadata?.init(adapter.root, adapter.vaultId)
-    else void metadata?.remove(path)
+    if (isFolder) {
+      forgetPendingMetadataPath(path)
+      reindexMetadata()
+    } else {
+      removeMetadata(path)
+    }
     if (affectsActive) {
       batch(() => {
         setState('activeFile', null)
@@ -615,18 +811,10 @@ export { parentPath }
 function loadSettings(): OpalSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY)
-    const parsed: unknown = raw ? JSON.parse(raw) : null
-    if (parsed && typeof parsed === 'object') {
-      const merged = { ...DEFAULT_SETTINGS, ...(parsed as Partial<OpalSettings>) }
-      if (!isIconThemeId(merged.iconTheme)) merged.iconTheme = DEFAULT_ICON_THEME
-      if (typeof merged.snippetsPath !== 'string')
-        merged.snippetsPath = DEFAULT_SETTINGS.snippetsPath
-      return merged
-    }
+    return parseStoredSettings(raw ? JSON.parse(raw) : null)
   } catch {
-    // ignore corrupt settings
+    return { ...DEFAULT_SETTINGS }
   }
-  return { ...DEFAULT_SETTINGS }
 }
 
 function persistSettings(): void {
@@ -719,7 +907,7 @@ export async function openSnippetsFile(): Promise<void> {
       await ensureParentDirs(path)
       await adapter.create(path, DEFAULT_SNIPPETS_TEMPLATE)
       await refreshTree()
-      if (extOf(nameOf(path)) === 'md') void metadata?.update(path, DEFAULT_SNIPPETS_TEMPLATE)
+      updateMetadata(path, DEFAULT_SNIPPETS_TEMPLATE)
       await openFile(path)
       void loadSnippets()
     }
@@ -753,7 +941,7 @@ export async function toggleTaskAt(path: string, line: number): Promise<void> {
     const next = cycleTaskLine(content, line, today)
     if (next === null) return
     await adapter.write(path, next, stat)
-    void metadata?.update(path, next)
+    updateMetadata(path, next)
   } catch (err) {
     notify(`Couldn't update task: ${errMsg(err)}`)
   }
@@ -780,7 +968,7 @@ export async function setTaskStatusAt(
     const next = setTaskStatusLine(content, line, status, today)
     if (next === null) return
     await adapter.write(path, next, stat)
-    void metadata?.update(path, next)
+    updateMetadata(path, next)
   } catch (err) {
     notify(`Couldn't update task: ${errMsg(err)}`)
   }
@@ -808,7 +996,7 @@ export async function updateWaypoint(path: string): Promise<boolean> {
     const next = updateWaypointInContent(content, list)
     if (next === null || next === content) return false
     await adapter.write(path, next, stat)
-    void metadata?.update(path, next)
+    updateMetadata(path, next)
     return true
   } catch (err) {
     notify(`Couldn't update waypoint: ${errMsg(err)}`)
@@ -882,7 +1070,7 @@ export async function createFolderNote(folderPath: string): Promise<void> {
   try {
     await adapter.create(path, content)
     await refreshTree()
-    void metadata?.update(path, content)
+    updateMetadata(path, content)
     await openFile(path)
     await refreshWaypointsFor(folderPath)
   } catch (err) {

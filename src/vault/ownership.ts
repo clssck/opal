@@ -56,7 +56,7 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
 
   const releaseOwner = (): Promise<void> => {
     if (!holding || !heldUntilRelease || !active) return Promise.resolve()
-    if (releasing) return releasing
+    if (releasing !== null) return releasing
 
     const release = heldUntilRelease
     const run = (async () => {
@@ -74,7 +74,7 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
   const acquire = (): Promise<void> => {
     if (disposed || active) return Promise.resolve()
     if (!isVisible()) return Promise.resolve()
-    if (acquiring) return acquiring
+    if (acquiring !== null) return acquiring
 
     const acquired = createDeferred<void>()
     const controller = new AbortController()

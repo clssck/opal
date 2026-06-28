@@ -2,6 +2,8 @@ import type { FileStat, TFolder } from '../types'
 
 export type VaultKind = 'fsa' | 'opfs'
 
+export type BinaryWriteData = Blob | ArrayBuffer
+
 export interface ReadResult {
   content: string
   stat: FileStat
@@ -23,7 +25,7 @@ export class ConflictError extends Error {
   }
 }
 
-/** Thrown by create() when the target path already exists. */
+/** Thrown by create()/createBinary() when the target path already exists. */
 export class ExistsError extends Error {
   constructor(readonly path: string) {
     super(`"${path}" already exists.`)
@@ -53,7 +55,9 @@ export interface VaultAdapter {
    * outside Opal (FSA exposes no file-watch events).
    */
   write(path: string, content: string, expected?: FileStat): Promise<FileStat>
-  /** Create a new file; throws ExistsError if it already exists. */
+  /** Create a binary file; throws ExistsError if it already exists. */
+  createBinary(path: string, data: BinaryWriteData): Promise<FileStat>
+  /** Create a new text file; throws ExistsError if it already exists. */
   create(path: string, content: string): Promise<FileStat>
   createFolder(path: string): Promise<void>
   rename(from: string, to: string): Promise<void>

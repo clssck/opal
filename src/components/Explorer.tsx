@@ -22,6 +22,7 @@ import { buttonVariants } from '~/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import { cn } from '~/lib/utils'
 import { FileIcon } from '../icons/FileIcon'
+import { getIconTheme, loadIconTheme, resolveIconThemeId } from '../icons/registry'
 import {
   createFolderNote,
   deleteEntry,
@@ -41,30 +42,53 @@ import './Explorer.css'
 
 const ROW_HEIGHT = 28
 
+function collectFolderNotes(root: TFolder | null): Map<string, string | null> {
+  const map = new Map<string, string | null>()
+  if (root) collectFolderNote(root, map)
+  return map
+}
+
+function collectFolderNote(folder: TFolder, map: Map<string, string | null>): void {
+  const folderPath = folder.path
+  const primary = folderPath ? `${folderPath}/${nameOf(folderPath)}.md` : 'index.md'
+  const index = folderPath ? `${folderPath}/index.md` : null
+  let notePath: string | null = null
+
+  for (const child of folder.children) {
+    if (child.kind === 'folder') {
+      collectFolderNote(child, map)
+      continue
+    }
+    if (child.path === primary) notePath = primary
+    else if (index && child.path === index && notePath === null) notePath = index
+  }
+
+  map.set(folderPath, notePath)
+}
+
 export const Explorer: Component = () => {
   let scrollEl: HTMLDivElement | undefined
   const rows = createMemo(() => flattenTree(state.tree, state.expanded))
-  const folderNotes = createMemo(() => {
-    const map = new Map<string, string | null>()
-    const visit = (folder: TFolder): void => {
-      const folderPath = folder.path
-      const primary = folderPath ? `${folderPath}/${nameOf(folderPath)}.md` : 'index.md'
-      const index = folderPath ? `${folderPath}/index.md` : null
-      let hasPrimary = false
-      let hasIndex = false
-      for (const child of folder.children) {
-        if (child.kind === 'folder') {
-          visit(child)
-        } else if (child.path === primary) {
-          hasPrimary = true
-        } else if (index && child.path === index) {
-          hasIndex = true
-        }
-      }
-      map.set(folderPath, hasPrimary ? primary : hasIndex && index ? index : null)
+  const folderNotes = createMemo(() => collectFolderNotes(state.tree))
+
+  const [iconTheme, setIconTheme] = createSignal(getIconTheme(state.settings.iconTheme))
+  createEffect(() => {
+    const themeId = resolveIconThemeId(state.settings.iconTheme)
+    const loaded = loadIconTheme(themeId)
+    if (loaded instanceof Promise) {
+      setIconTheme(getIconTheme(themeId))
+      void loaded
+        .then((theme) => {
+          if (resolveIconThemeId(state.settings.iconTheme) === theme.id) setIconTheme(theme)
+        })
+        .catch(() => {
+          if (resolveIconThemeId(state.settings.iconTheme) === themeId) {
+            setIconTheme(getIconTheme(themeId))
+          }
+        })
+    } else {
+      setIconTheme(loaded)
     }
-    if (state.tree) visit(state.tree)
-    return map
   })
   const folderNoteFor = (folderPath: string): string | null => folderNotes().get(folderPath) ?? null
 
@@ -425,7 +449,7 @@ export const Explorer: Component = () => {
                               </Show>
                             </button>
                           </Show>
-                          <FileIcon entry={entry()} expanded={!!expanded()} />
+                          <FileIcon entry={entry()} expanded={!!expanded()} theme={iconTheme()} />
                           <Show
                             when={isRenaming()}
                             fallback={<span class="ex-name">{label()}</span>}

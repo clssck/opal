@@ -1,18 +1,70 @@
-import { type Component, createEffect, on, Show } from 'solid-js'
-import { setLeftWidth, setRightWidth, setSidebarWidthVar, state } from '../store'
-import { CommandPalette } from './CommandPalette'
-import { CreateDialog } from './CreateDialog'
-import { EditorPane } from './EditorPane'
+import type { Component } from 'solid-js'
+import { createEffect, lazy, on, Show, Suspense } from 'solid-js'
+import { dismissNotice, setLeftWidth, setRightWidth, setSidebarWidthVar, state } from '../store'
 import { Explorer } from './Explorer'
-import { GraphView } from './GraphView'
-import { QuickSwitcher } from './QuickSwitcher'
-import { ReadingView } from './ReadingView'
 import { RightSidebar } from './RightSidebar'
-import { SearchPanel } from './SearchPanel'
-import { Settings } from './Settings'
 import { StatusBar } from './StatusBar'
 import { Topbar } from './Topbar'
 import './AppShell.css'
+
+type LazyModule<
+  K extends string,
+  P extends Record<string, unknown> = Record<string, never>,
+> = Record<K, Component<P>>
+
+type ModuleLoader<M> = () => Promise<M>
+
+function requireLoader<M>(loaders: Record<string, ModuleLoader<M>>, path: string): ModuleLoader<M> {
+  const loader = loaders[path]
+  if (!loader) throw new Error(`Lazy loader missing: ${path}`)
+  return loader
+}
+
+const editorPaneLoader = requireLoader(
+  import.meta.glob<LazyModule<'EditorPane'>>('./EditorPane.tsx'),
+  './EditorPane.tsx',
+)
+const readingViewLoader = requireLoader(
+  import.meta.glob<LazyModule<'ReadingView'>>('./ReadingView.tsx'),
+  './ReadingView.tsx',
+)
+const graphViewLoader = requireLoader(
+  import.meta.glob<LazyModule<'GraphView'>>('./GraphView.tsx'),
+  './GraphView.tsx',
+)
+const commandPaletteLoader = requireLoader(
+  import.meta.glob<LazyModule<'CommandPalette'>>('./CommandPalette.tsx'),
+  './CommandPalette.tsx',
+)
+const quickSwitcherLoader = requireLoader(
+  import.meta.glob<LazyModule<'QuickSwitcher'>>('./QuickSwitcher.tsx'),
+  './QuickSwitcher.tsx',
+)
+const searchPanelLoader = requireLoader(
+  import.meta.glob<LazyModule<'SearchPanel'>>('./SearchPanel.tsx'),
+  './SearchPanel.tsx',
+)
+const settingsLoader = requireLoader(
+  import.meta.glob<LazyModule<'Settings'>>('./Settings.tsx'),
+  './Settings.tsx',
+)
+const createDialogLoader = requireLoader(
+  import.meta.glob<LazyModule<'CreateDialog', { kind: 'note' | 'folder'; folder: string }>>(
+    './CreateDialog.tsx',
+  ),
+  './CreateDialog.tsx',
+)
+
+const EditorPane = lazy(() => editorPaneLoader().then((m) => ({ default: m.EditorPane })))
+const ReadingView = lazy(() => readingViewLoader().then((m) => ({ default: m.ReadingView })))
+const GraphView = lazy(() => graphViewLoader().then((m) => ({ default: m.GraphView })))
+const CommandPalette = lazy(() =>
+  commandPaletteLoader().then((m) => ({ default: m.CommandPalette })),
+)
+const QuickSwitcher = lazy(() => quickSwitcherLoader().then((m) => ({ default: m.QuickSwitcher })))
+const SearchPanel = lazy(() => searchPanelLoader().then((m) => ({ default: m.SearchPanel })))
+const Settings = lazy(() => settingsLoader().then((m) => ({ default: m.Settings })))
+const CreateDialog = lazy(() => createDialogLoader().then((m) => ({ default: m.CreateDialog })))
 
 export const AppShell: Component = () => {
   let mainEl: HTMLElement | undefined
@@ -79,6 +131,16 @@ export const AppShell: Component = () => {
   return (
     <div class="opal-shell" ref={shellEl}>
       <Topbar />
+      <Show when={state.notice}>
+        {(notice) => (
+          <div class="opal-notice" role="status">
+            <span>{notice()}</span>
+            <button type="button" class="opal-notice-dismiss" onClick={dismissNotice}>
+              Dismiss
+            </button>
+          </div>
+        )}
+      </Show>
       <div class="opal-body" ref={bodyEl}>
         <Show when={state.ui.left}>
           <aside class="opal-left">
@@ -88,8 +150,17 @@ export const AppShell: Component = () => {
         </Show>
         <main class="opal-main" ref={mainEl}>
           <Show when={state.doc} fallback={<EmptyState />}>
-            <Show when={state.mode === 'read'} fallback={<EditorPane />}>
-              <ReadingView />
+            <Show
+              when={state.mode === 'read'}
+              fallback={
+                <Suspense fallback={null}>
+                  <EditorPane />
+                </Suspense>
+              }
+            >
+              <Suspense fallback={null}>
+                <ReadingView />
+              </Suspense>
             </Show>
           </Show>
         </main>
@@ -102,22 +173,36 @@ export const AppShell: Component = () => {
       </div>
       <StatusBar />
       <Show when={state.ui.palette}>
-        <CommandPalette />
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
       </Show>
       <Show when={state.ui.switcher}>
-        <QuickSwitcher />
+        <Suspense fallback={null}>
+          <QuickSwitcher />
+        </Suspense>
       </Show>
       <Show when={state.ui.search}>
-        <SearchPanel />
+        <Suspense fallback={null}>
+          <SearchPanel />
+        </Suspense>
       </Show>
       <Show when={state.ui.graph}>
-        <GraphView />
+        <Suspense fallback={null}>
+          <GraphView />
+        </Suspense>
       </Show>
       <Show when={state.ui.settings}>
-        <Settings />
+        <Suspense fallback={null}>
+          <Settings />
+        </Suspense>
       </Show>
       <Show when={state.creator} keyed>
-        {(creator) => <CreateDialog kind={creator.kind} folder={creator.folder} />}
+        {(creator) => (
+          <Suspense fallback={null}>
+            <CreateDialog kind={creator.kind} folder={creator.folder} />
+          </Suspense>
+        )}
       </Show>
     </div>
   )

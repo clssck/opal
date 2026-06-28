@@ -1,10 +1,11 @@
 import { X } from 'lucide-solid'
-import { type Component, createSignal, For } from 'solid-js'
+import { type Component, createSignal, For, Show } from 'solid-js'
 import { Button } from '~/components/ui/button'
 import { Slider } from '~/components/ui/slider'
 import { ICON_THEME_OPTIONS } from '../icons/ids'
 import { ACCENT_OPTIONS, FONT_OPTIONS } from '../settings'
 import {
+  forgetVaultOnThisDevice,
   openSnippetsFile,
   resetSettings,
   setFlavor,
@@ -19,6 +20,21 @@ import './Settings.css'
 // (preset stacks) and the free-text input below it write the SAME key, so the
 // user can pick a system stack or type their own local family — never a web font.
 type FontKey = 'fontUi' | 'fontText' | 'fontMono'
+
+const SETTINGS_MARGIN = 12
+const SETTINGS_WIDTH = 420
+
+function initialSettingsPos(): { x: number; y: number } {
+  const width = Math.min(SETTINGS_WIDTH, window.innerWidth - SETTINGS_MARGIN * 2)
+  const y =
+    window.innerWidth <= 520
+      ? SETTINGS_MARGIN
+      : Math.min(64, Math.max(SETTINGS_MARGIN, window.innerHeight - 80))
+  return {
+    x: Math.max(SETTINGS_MARGIN, window.innerWidth - width - SETTINGS_MARGIN),
+    y,
+  }
+}
 
 const FontRow: Component<{ label: string; field: FontKey }> = (props) => (
   <div class="settings-row settings-row-stack">
@@ -49,8 +65,22 @@ const FontRow: Component<{ label: string; field: FontKey }> = (props) => (
 export const Settings: Component = () => {
   // Non-modal floating window: drag it by the header, keep it open while you
   // watch the theme/layout change live behind it.
-  const [pos, setPos] = createSignal({ x: Math.max(16, window.innerWidth - 392), y: 64 })
+  const [pos, setPos] = createSignal(initialSettingsPos())
   let win: HTMLDivElement | undefined
+  const [privacyBusy, setPrivacyBusy] = createSignal(false)
+  const [privacyError, setPrivacyError] = createSignal<string | null>(null)
+
+  const onForgetVault = async (): Promise<void> => {
+    setPrivacyBusy(true)
+    setPrivacyError(null)
+    try {
+      await forgetVaultOnThisDevice()
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPrivacyBusy(false)
+    }
+  }
 
   const onDragStart = (e: PointerEvent) => {
     const handle = e.currentTarget
@@ -62,7 +92,7 @@ export const Settings: Component = () => {
     const startY = e.clientY
     const origin = pos()
     const width = el.offsetWidth
-    const maxX = window.innerWidth - width - 8
+    const maxX = Math.max(8, window.innerWidth - width - 8)
     let pendingDx = 0
     let pendingDy = 0
     let rafId: number | undefined
@@ -126,6 +156,34 @@ export const Settings: Component = () => {
       </header>
 
       <div class="settings-body">
+        <section class="settings-section settings-privacy">
+          <h3 class="settings-h">Privacy &amp; safety</h3>
+          <p class="settings-privacy-summary">
+            Saved vault access and Opal’s local search/index cache live in this browser. Use this
+            action to revoke the saved folder handle and clear Opal’s local cache without deleting
+            vault files.
+          </p>
+          <div class="settings-privacy-action">
+            <Button
+              type="button"
+              variant="secondary"
+              class="settings-forget-btn"
+              disabled={privacyBusy()}
+              onClick={() => void onForgetVault()}
+            >
+              {privacyBusy() ? 'Forgetting…' : 'Forget this browser’s saved vault access/cache'}
+            </Button>
+            <p class="settings-privacy-note">
+              Full Privacy / Security details are on the vault selector before folder access.
+            </p>
+            <Show when={privacyError()}>
+              <p class="settings-error" role="alert">
+                {privacyError()}
+              </p>
+            </Show>
+          </div>
+        </section>
+
         <section class="settings-section">
           <h3 class="settings-h">Appearance</h3>
 

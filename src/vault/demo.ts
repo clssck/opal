@@ -20,8 +20,8 @@ created: 2026-06-24
 
 # Welcome to Opal
 
-Opal edits your **Obsidian** vault right in the browser — nothing is installed,
-and nothing ever leaves this device.
+Opal edits your **Obsidian** vault right in the browser — nothing is installed.
+Production builds do not send vault content to the app host.
 
 ## Try these
 

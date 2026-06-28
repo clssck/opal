@@ -69,6 +69,33 @@ describe('parseMarkdown title resolution', () => {
   })
 })
 
+describe('parseMarkdown fields', () => {
+  it('merges frontmatter with lowercased inline fields and masks code spans', () => {
+    const meta = parseMarkdown(
+      'x.md',
+      [
+        '---',
+        'title: Frontmatter',
+        'status: draft',
+        'tags: [fm]',
+        '---',
+        'Status:: published',
+        '(Due Date:: 2026-01-01)',
+        '`Hidden:: no`',
+      ].join('\n'),
+    )
+
+    expect(meta.frontmatter).toEqual({ title: 'Frontmatter', status: 'draft', tags: ['fm'] })
+    expect(meta.fields).toMatchObject({
+      title: 'Frontmatter',
+      status: 'published',
+      tags: ['fm'],
+      'due date': '2026-01-01',
+    })
+    expect(meta.fields).not.toHaveProperty('hidden')
+  })
+})
+
 describe('slugify', () => {
   it('lowercases, drops punctuation, and hyphenates', () => {
     expect(slugify('Hello, World!')).toBe('hello-world')

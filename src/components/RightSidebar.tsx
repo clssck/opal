@@ -110,20 +110,21 @@ export const RightSidebar: Component = () => {
   })
 
   const [backlinks] = createResource(
-    () => ({ path: state.activeFile, v: state.indexVersion }),
+    () => (tab() === 'backlinks' ? { path: state.activeFile, v: state.indexVersion } : null),
     async (s) => (s.path ? ((await getMetadata()?.backlinks(s.path)) ?? []) : []),
   )
   const [tags] = createResource(
-    () => state.indexVersion,
+    () => (tab() === 'tags' ? state.indexVersion : null),
     async () => (await getMetadata()?.tags()) ?? [],
   )
 
-  // Focus: every vault task, grouped relative to today. Keyed on indexVersion so
-  // a completed task (toggling reindexes) drops off on the next pass. `today` is
-  // captured once — it never changes during the panel's life.
+  // Focus: every vault task, grouped relative to today. Keyed on indexVersion
+  // only while the Focus tab is visible so inactive sidebar tabs do not wake the
+  // metadata worker on every index update. `today` is captured once — it never
+  // changes during the panel's life.
   const today = localToday()
   const [tasks] = createResource(
-    () => state.indexVersion,
+    () => (tab() === 'focus' ? state.indexVersion : null),
     async () => (await getMetadata()?.tasks()) ?? [],
   )
   const groups = createMemo(() => focusGroups(tasks() ?? [], today))

@@ -13,6 +13,7 @@ export type WorkerRequest =
   | { type: 'graph'; id: number }
   | { type: 'tasks'; id: number }
   | { type: 'pages'; id: number }
+  | { type: 'purge-local-indexes'; id: number }
 
 // Omit must distribute across the union, or per-variant fields collapse away.
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never

@@ -8,6 +8,7 @@ import {
   findFolder,
   firstMarkdown,
   flattenTree,
+  folderNotePath,
   uniqueChildName,
 } from '../src/tree'
 import type { TFolder } from '../src/types'
@@ -52,6 +53,49 @@ const tree: TFolder = {
   ],
 }
 
+const mdFile = (path: string) => {
+  const name = path.split('/').pop() ?? path
+  return {
+    kind: 'file' as const,
+    path,
+    name,
+    basename: name.replace(/\.md$/i, ''),
+    ext: 'md',
+    stat: { size: 0, mtimeMs: 0 },
+  }
+}
+
+const folderNotesTree: TFolder = {
+  kind: 'folder',
+  path: '',
+  name: 'vault',
+  children: [
+    mdFile('index.md'),
+    {
+      kind: 'folder',
+      path: 'Projects',
+      name: 'Projects',
+      children: [
+        mdFile('Projects/Projects.md'),
+        mdFile('Projects/index.md'),
+        mdFile('Projects/overview.md'),
+      ],
+    },
+    {
+      kind: 'folder',
+      path: 'Daily',
+      name: 'Daily',
+      children: [mdFile('Daily/index.md'), mdFile('Daily/log.md')],
+    },
+    {
+      kind: 'folder',
+      path: 'Empty',
+      name: 'Empty',
+      children: [],
+    },
+  ],
+}
+
 describe('flattenTree', () => {
   it('shows only top-level rows when nothing is expanded', () => {
     expect(flattenTree(tree, {}).map((r) => [r.entry.path, r.depth])).toEqual([
@@ -67,6 +111,12 @@ describe('flattenTree', () => {
       ['notes/pic.png', 1],
       ['root.md', 0],
     ])
+  })
+
+  it('hides a folder’s own folder note while keeping regular children', () => {
+    expect(
+      flattenTree(folderNotesTree, { Projects: true, Daily: true }).map((r) => r.entry.path),
+    ).toEqual(['index.md', 'Projects', 'Projects/overview.md', 'Daily', 'Daily/log.md', 'Empty'])
   })
 })
 
@@ -147,5 +197,19 @@ describe('entryNameError', () => {
   it('rejects a missing destination folder', () => {
     expect(entryNameError(null, 'note', 'fresh')).toMatch(/folder/i)
     expect(entryNameError(findFolder(tree, 'gone'), 'folder', 'x')).toMatch(/folder/i)
+  })
+})
+
+describe('folderNotePath', () => {
+  it('resolves root and folder note candidates in priority order', () => {
+    expect(folderNotePath(folderNotesTree, '')).toBe('index.md')
+    expect(folderNotePath(folderNotesTree, 'Projects')).toBe('Projects/Projects.md')
+    expect(folderNotePath(folderNotesTree, 'Daily')).toBe('Daily/index.md')
+  })
+
+  it('returns null when there is no folder note candidate', () => {
+    expect(folderNotePath(folderNotesTree, 'Empty')).toBeNull()
+    expect(folderNotePath(folderNotesTree, 'Projects/overview.md')).toBeNull()
+    expect(folderNotePath(folderNotesTree, 'Missing')).toBeNull()
   })
 })

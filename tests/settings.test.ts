@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest'
+import {
+  ACCENT_OPTIONS,
+  DEFAULT_SETTINGS,
+  parseStoredSettings,
+  type OpalSettings,
+} from '../src/settings'
+import { ICON_THEME_IDS } from '../src/icons/ids'
+
+type NumericSetting = 'fontSize' | 'lineWidth' | 'lineHeight' | 'headingScale'
+type StringSetting = 'snippetsPath' | 'fontUi' | 'fontText' | 'fontMono'
+
+const validStoredSettings: OpalSettings = {
+  accent: 'lavender',
+  iconTheme: 'vscode-icons',
+  snippetsPath: 'config/snippets.yaml',
+  fontUi: 'ui-sans-serif',
+  fontText: 'Georgia, serif',
+  fontMono: 'ui-monospace',
+  fontSize: 18,
+  lineWidth: 900,
+  lineHeight: 1.8,
+  headingScale: 1.15,
+}
+
+describe('parseStoredSettings', () => {
+  it('returns defaults for non-object or corrupt persisted values', () => {
+    for (const input of [null, undefined, false, 42, 'not settings', ['accent']]) {
+      expect(parseStoredSettings(input)).toEqual(DEFAULT_SETTINGS)
+    }
+  })
+
+  it('merges valid partial persisted settings with defaults', () => {
+    const partial = {
+      accent: 'blue',
+      iconTheme: 'catppuccin',
+      fontText: 'Georgia, serif',
+      fontSize: 20,
+      lineHeight: 1.9,
+    }
+
+    expect(parseStoredSettings(partial)).toEqual({
+      ...DEFAULT_SETTINGS,
+      ...partial,
+    })
+  })
+
+  it('drops unknown persisted keys from returned settings', () => {
+    const parsed = parseStoredSettings({
+      accent: 'teal',
+      legacySetting: true,
+      nested: { enabled: true },
+    })
+
+    expect(parsed).toEqual({
+      ...DEFAULT_SETTINGS,
+      accent: 'teal',
+    })
+    expect(parsed).not.toHaveProperty('legacySetting')
+    expect(parsed).not.toHaveProperty('nested')
+  })
+
+  it('accepts every valid accent and icon theme', () => {
+    const picklistCases = [
+      { setting: 'accent', values: ACCENT_OPTIONS },
+      { setting: 'iconTheme', values: ICON_THEME_IDS },
+    ] as const
+
+    for (const { setting, values } of picklistCases) {
+      for (const value of values) {
+        expect(parseStoredSettings({ [setting]: value })[setting]).toBe(value)
+      }
+    }
+  })
+
+  it('preserves empty and custom string settings', () => {
+    const stringSettingValues = {
+      snippetsPath: ['', 'templates/custom-snippets.yaml'],
+      fontUi: ['', 'Inter Variable, system-ui'],
+      fontText: ['', 'Literata, serif'],
+      fontMono: ['', 'JetBrains Mono, monospace'],
+    } as const satisfies Record<StringSetting, readonly [string, string]>
+
+    for (const [setting, values] of Object.entries(stringSettingValues) as Array<
+      [StringSetting, readonly [string, string]]
+    >) {
+      for (const value of values) {
+        expect(parseStoredSettings({ [setting]: value })[setting]).toBe(value)
+      }
+    }
+  })
+
+  it('keeps defaults for missing keys in partial invalid persisted objects', () => {
+    const partialInvalidCases = [
+      [{ accent: 'ultraviolet', fontMono: 'JetBrains Mono' }, { fontMono: 'JetBrains Mono' }],
+      [
+        { iconTheme: 'minimal', lineWidth: 900.5, headingScale: 1.2 },
+        { iconTheme: 'minimal', headingScale: 1.2 },
+      ],
+    ] as const
+
+    for (const [input, validOverrides] of partialInvalidCases) {
+      expect(parseStoredSettings(input)).toEqual({
+        ...DEFAULT_SETTINGS,
+        ...validOverrides,
+      })
+    }
+  })
+
+  it('falls back invalid fields individually while preserving valid fields', () => {
+    expect(
+      parseStoredSettings({
+        ...validStoredSettings,
+        accent: 'ultraviolet',
+        iconTheme: 'unknown-icons',
+        snippetsPath: 7,
+        fontUi: null,
+      }),
+    ).toEqual({
+      ...validStoredSettings,
+      accent: DEFAULT_SETTINGS.accent,
+      iconTheme: DEFAULT_SETTINGS.iconTheme,
+      snippetsPath: DEFAULT_SETTINGS.snippetsPath,
+      fontUi: DEFAULT_SETTINGS.fontUi,
+    })
+  })
+
+  it('preserves valid numeric boundary values', () => {
+    const boundaryValues = {
+      fontSize: 12,
+      lineWidth: 1100,
+      lineHeight: 1.3,
+      headingScale: 1.4,
+    }
+
+    expect(parseStoredSettings(boundaryValues)).toEqual({
+      ...DEFAULT_SETTINGS,
+      ...boundaryValues,
+    })
+  })
+
+  it('rejects numeric values outside allowed ranges or shape', () => {
+    const invalidNumericValues: Record<NumericSetting, unknown[]> = {
+      fontSize: [11, 23, 18.5, Number.NaN, Number.POSITIVE_INFINITY],
+      lineWidth: [559, 1101, 900.5, Number.NaN, Number.NEGATIVE_INFINITY],
+      lineHeight: [1.29, 2.21, Number.NaN, Number.POSITIVE_INFINITY],
+      headingScale: [0.84, 1.41, Number.NaN, Number.NEGATIVE_INFINITY],
+    }
+
+    for (const [setting, invalidValues] of Object.entries(invalidNumericValues) as Array<
+      [NumericSetting, unknown[]]
+    >) {
+      for (const invalidValue of invalidValues) {
+        expect(
+          parseStoredSettings({
+            ...validStoredSettings,
+            [setting]: invalidValue,
+          }),
+        ).toEqual({
+          ...validStoredSettings,
+          [setting]: DEFAULT_SETTINGS[setting],
+        })
+      }
+    }
+  })
+})

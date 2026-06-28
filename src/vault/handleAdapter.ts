@@ -1,5 +1,6 @@
 import type { FileStat, TFolder } from '../types'
 import {
+  type BinaryWriteData,
   ConflictError,
   ExistsError,
   type ReadBinaryResult,
@@ -66,6 +67,11 @@ export class HandleAdapter implements VaultAdapter {
     return this.write(path, content, undefined, false)
   }
 
+  async createBinary(path: string, data: BinaryWriteData): Promise<FileStat> {
+    if (await this.exists(path)) throw new ExistsError(path)
+    return this.writeBinary(path, data, false)
+  }
+
   async createFolder(path: string): Promise<void> {
     // Create only the leaf folder; its parent must already exist, so an
     // externally-deleted parent is never silently recreated (the recursive
@@ -119,11 +125,16 @@ export class HandleAdapter implements VaultAdapter {
     }
   }
 
-  private async writeBinary(path: string, data: ArrayBuffer): Promise<void> {
-    const handle = await resolveFile(this.root, path, true)
+  private async writeBinary(
+    path: string,
+    data: BinaryWriteData,
+    createParents = true,
+  ): Promise<FileStat> {
+    const handle = await resolveFile(this.root, path, true, createParents)
     const writable = await handle.createWritable()
     await writable.write(data)
     await writable.close()
+    return statOf(await handle.getFile())
   }
 }
 

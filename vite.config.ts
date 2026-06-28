@@ -4,11 +4,10 @@ import { defineConfig, type Plugin } from 'vite'
 import solid from 'vite-plugin-solid'
 
 // Privacy-first Content-Security-Policy. The keystone is `connect-src 'none'`:
-// the shipped app cannot make ANY network request (no fetch/XHR/WebSocket/
-// beacon), to its own static host or anywhere else, so a user's vault content
-// can never leave their device. Remote images are blocked too (no tracking
-// pixels); local attachments load via blob: URLs. Module/worker/style/image
-// asset loads are governed by script-/worker-/style-/img-src, not connect-src.
+// the production app cannot use connection APIs (fetch/XHR/WebSocket/beacon) to
+// send vault content to its own static host or elsewhere. Remote images are
+// blocked too (no tracking pixels); local attachments load via blob: URLs.
+// Module/worker/style/font asset loads are governed by their own CSP directives.
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
@@ -37,9 +36,8 @@ const cspPlugin: Plugin = {
 }
 
 // Inline a .wasm import (`...?inline-bytes`) as a Uint8Array baked into the JS
-// bundle, so SQLite is instantiated from memory (Module.wasmBinary) and the app
-// never fetches the binary at runtime — required because the CSP above sets
-// `connect-src 'none'`. ~1.1MB base64 lives in the worker chunk; no network.
+// bundle, so SQLite is instantiated from memory (Module.wasmBinary) and no
+// runtime connection is needed for the binary under `connect-src 'none'`.
 const WASM_SUFFIX = '?inline-bytes'
 function inlineWasm(): Plugin {
   return {
@@ -60,6 +58,35 @@ function inlineWasm(): Plugin {
   }
 }
 
+const MARKDOWN_CHUNK_MAX = 420 * 1024
+const markdownChunkGroups = [
+  {
+    name: 'markdown-parser',
+    test: /node_modules[\\/](?:markdown-it(?:[\\/]|-)|linkify-it[\\/]|mdurl[\\/]|uc\.micro[\\/]|entities[\\/])/,
+    maxSize: MARKDOWN_CHUNK_MAX,
+  },
+  {
+    name: 'markdown-highlight',
+    test: /node_modules[\\/]highlight\.js[\\/]/,
+    maxSize: MARKDOWN_CHUNK_MAX,
+  },
+  {
+    name: 'markdown-katex',
+    test: /node_modules[\\/]katex[\\/]/,
+    maxSize: MARKDOWN_CHUNK_MAX,
+  },
+  {
+    name: 'markdown-sanitize',
+    test: /node_modules[\\/]dompurify[\\/]/,
+    maxSize: MARKDOWN_CHUNK_MAX,
+  },
+  {
+    name: 'markdown-yaml',
+    test: /node_modules[\\/]js-yaml[\\/]/,
+    maxSize: MARKDOWN_CHUNK_MAX,
+  },
+]
+
 // base: './' keeps asset URLs relative so Opal works on any static host
 // (GitHub Pages subpaths, Netlify, Vercel) with zero config.
 // es2022 target parses on enterprise-lagged Edge so feature detection can run.
@@ -68,5 +95,12 @@ export default defineConfig({
   resolve: { alias: { '~': fileURLToPath(new URL('./src', import.meta.url)) } },
   plugins: [inlineWasm(), solid(), cspPlugin],
   worker: { format: 'es', plugins: () => [inlineWasm()] },
-  build: { target: 'es2022' },
+  build: {
+    target: 'es2022',
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: markdownChunkGroups },
+      },
+    },
+  },
 })

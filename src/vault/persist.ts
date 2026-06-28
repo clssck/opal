@@ -1,7 +1,7 @@
 import { del, get, set } from 'idb-keyval'
 
 // FileSystemDirectoryHandle is structured-cloneable, so IndexedDB can persist
-// it. This lives only in the user's own browser — never sent anywhere.
+// it. This handle lives in the user's browser profile; Opal does not transmit it.
 const HANDLE_KEY = 'opal:vault-handle'
 const VAULT_ID_KEY = 'opal:vault-id'
 
@@ -21,8 +21,8 @@ export async function saveVaultId(id: string): Promise<void> {
   await set(VAULT_ID_KEY, id)
 }
 
-export async function clearVaultHandle(): Promise<void> {
-  await del(HANDLE_KEY)
+export async function clearPersistedVault(): Promise<void> {
+  await Promise.all([del(HANDLE_KEY), del(VAULT_ID_KEY)])
 }
 
 export async function queryPermission(

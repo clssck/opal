@@ -6,6 +6,34 @@
   color: var(--text);
 }
 
+.opal-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--yellow);
+  background: color-mix(in srgb, var(--yellow) 12%, var(--bg-alt));
+  border-bottom: 1px solid color-mix(in srgb, var(--yellow) 35%, transparent);
+}
+
+.opal-notice-dismiss {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.opal-notice-dismiss:hover {
+  background: color-mix(in srgb, var(--yellow) 18%, transparent);
+}
+
 .opal-body {
   flex: 1;
   display: flex;
@@ -17,10 +45,6 @@
   cursor: col-resize;
 }
 
-.is-resizing .opal-left,
-.is-resizing .opal-right {
-  will-change: width;
-}
 
 .opal-left {
   width: var(--sidebar-w);
@@ -51,6 +75,11 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.is-resizing .opal-left,
+.is-resizing .opal-right {
+  will-change: width;
 }
 
 .resize-handle {

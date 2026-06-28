@@ -1,7 +1,7 @@
 import { acceptCompletion, autocompletion } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
-import { languages } from '@codemirror/language-data'
+import type { LanguageDescription } from '@codemirror/language'
 import { searchKeymap } from '@codemirror/search'
 import type { Extension } from '@codemirror/state'
 import {
@@ -29,11 +29,14 @@ const formatBinding = (key: string, action: FormatAction): KeyBinding => ({
   },
 })
 
-// Static editor extensions shared by every document. The Catppuccin theme is
-// applied separately through a Compartment so it can swap on flavor change.
-// autocompletion() bundles Enter/arrow keys; Tab->accept is added in the keymap below.
+// Markdown syntax support is compartmentalized by EditorPane so the broad
+// fenced-code language registry can load after the first editor paint.
+// Tables stay enabled in both the initial and upgraded configs.
+export function markdownExtension(codeLanguages: readonly LanguageDescription[] = []): Extension {
+  return markdown({ codeLanguages, extensions: [Table] })
+}
+
 export const baseExtensions: Extension[] = [
-  markdown({ codeLanguages: languages, extensions: [Table] }),
   EditorView.lineWrapping,
   history(),
   drawSelection(),

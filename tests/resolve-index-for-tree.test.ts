@@ -15,6 +15,15 @@ function file(path: string) {
   }
 }
 
+function folder(path: string, children: TFolder['children']): TFolder {
+  return {
+    kind: 'folder',
+    path,
+    name: path.split('/').pop() ?? path,
+    children,
+  }
+}
+
 function vault(paths: string[]): TFolder {
   return {
     kind: 'folder',
@@ -42,5 +51,38 @@ describe('resolveIndexForTree', () => {
 
     expect(second).not.toBe(first)
     expect(second.byPath.get('a')).toBe('a.md')
+  })
+
+  it('indexes files recursively, including folder notes hidden from the tree UI', () => {
+    const tree: TFolder = {
+      kind: 'folder',
+      path: '',
+      name: 'vault',
+      children: [
+        file('Root.md'),
+        folder('Projects', [
+          file('Projects/Projects.md'),
+          folder('Projects/Sub', [file('Projects/Sub/Deep.md')]),
+        ]),
+      ],
+    }
+
+    const index = resolveIndexForTree(tree)
+
+    expect(index.byPath.get('root')).toBe('Root.md')
+    expect(index.byPath.get('projects/projects')).toBe('Projects/Projects.md')
+    expect(index.byPath.get('projects/sub/deep')).toBe('Projects/Sub/Deep.md')
+    expect(index.byName.get('deep')).toEqual(['Projects/Sub/Deep.md'])
+  })
+
+  it('does not leak a previous tree index through the null-tree cache entry', () => {
+    resolveIndexForTree(vault(['stale.md']))
+
+    const empty = resolveIndexForTree(null)
+
+    expect(empty.byPath.size).toBe(0)
+    expect(empty.byName.size).toBe(0)
+    expect(resolveIndexForTree(null)).toBe(empty)
+    expect(resolveIndexForTree(vault(['fresh.md'])).byPath.get('fresh')).toBe('fresh.md')
   })
 })

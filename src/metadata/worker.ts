@@ -4,8 +4,14 @@ import { parseTasks } from '../tasks'
 import { basenameOf, extOf, nameOf, parentPath, walkFiles } from '../vault/walk'
 import { parseMarkdown } from './parse'
 import type { WorkerRequest } from './protocol'
-import { buildResolveIndex, keyOf, resolveLink, targetNameKey } from './resolve'
-import { type OpenedDb, openVaultDb, reopenVaultDb } from './sqlite/db'
+import { buildResolveIndex, keyOf, resolveLink, targetNameKey, type ResolveIndex } from './resolve'
+import {
+  closeOpenedDb,
+  type OpenedDb,
+  openVaultDb,
+  purgeAllVaultDbs,
+  reopenVaultDb,
+} from './sqlite/db'
 import { ftsMatchQuery, ftsQueryTerms } from './sqlite/fts'
 import { SCHEMA_SQL, SCHEMA_VERSION } from './sqlite/schema'
 import type {
@@ -14,6 +20,7 @@ import type {
   GraphData,
   GraphEdge,
   IndexProgress,
+  LinkRef,
   SearchHit,
   TagCount,
   TaskItem,
@@ -27,6 +34,7 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope
 
 // Bumped on each init; an in-flight index aborts when it sees a newer token.
 let indexToken = 0
+let purgeCutoffToken = 0
 let currentVaultId = ''
 let opened: OpenedDb | null = null
 let paused = false
@@ -49,6 +57,11 @@ const READ_CHUNK = 12
 const WRITE_BATCH = 500
 const MAX_NODES = 800
 const MAX_EDGES = 2500
+const SEARCH_MARK_START = '\u0001'
+const SEARCH_MARK_END = '\u0002'
+const SEARCH_EXCERPT_MAX = 220
+const SEARCH_SNIPPET_TOKENS = 32
+const SEARCH_LINE_TERM_LIMIT = 8
 
 type Row = Record<string, unknown>
 
@@ -100,10 +113,17 @@ interface RenameStatements extends WriteStatements {
   updateNotePath: PreparedStatement
 }
 
-interface TermHit {
-  at: number
-  len: number
+interface CachedResolveIndex {
+  db: Database
+  index: ResolveIndex
 }
+
+interface HighlightedExcerpt {
+  excerpt: string
+  ranges: [number, number][]
+}
+
+let cachedResolveIndex: CachedResolveIndex | null = null
 
 ctx.onmessage = (e: MessageEvent) => {
   if (isWorkerRequest(e.data)) void handle(e.data)
@@ -120,90 +140,121 @@ function isWorkerRequest(data: unknown): data is WorkerRequest {
   )
 }
 
+type RequestType = WorkerRequest['type']
+type RequestOf<T extends RequestType> = Extract<WorkerRequest, { type: T }>
+type RequestHandler<T extends RequestType> = (req: RequestOf<T>) => Promise<void>
+
+const requestHandlers = {
+  init: handleInit,
+  'purge-local-indexes': handlePurgeLocalIndexes,
+  pause: handlePause,
+  resume: handleResume,
+  update: handleUpdate,
+  remove: handleRemove,
+  rename: handleRename,
+  search: handleSearch,
+  backlinks: handleBacklinks,
+  tags: handleTags,
+  graph: handleGraph,
+  tasks: handleTasks,
+  pages: handlePages,
+} satisfies { [K in RequestType]: RequestHandler<K> }
+
 async function handle(req: WorkerRequest): Promise<void> {
   try {
-    switch (req.type) {
-      case 'init': {
-        const d = deferred<Database | null>()
-        dbReady = d.promise
-        try {
-          await reindexAll(req.id, req.root, req.vaultId, d.resolve)
-        } finally {
-          d.resolve(currentVaultId === req.vaultId ? (opened?.db ?? null) : null)
-        }
-        break
-      }
-      case 'pause': {
-        await pauseDb()
-        respond(req.id, null)
-        break
-      }
-      case 'resume': {
-        await resumeDb()
-        respond(req.id, null)
-        break
-      }
-      case 'update': {
-        const db = await dbReady
-        if (db) {
-          updateNote(db, req.path, req.content)
-          emitChanged()
-        }
-        respond(req.id, null)
-        break
-      }
-      case 'remove': {
-        const db = await dbReady
-        if (db) {
-          deleteNotePaths(db, [req.path])
-          emitChanged()
-        }
-        respond(req.id, null)
-        break
-      }
-      case 'rename': {
-        const db = await dbReady
-        if (db) {
-          renameInDb(db, req.from, req.to)
-          emitChanged()
-        }
-        respond(req.id, null)
-        break
-      }
-      case 'search': {
-        const db = await dbReady
-        respond(req.id, db ? search(db, req.query, req.limit) : [])
-        break
-      }
-      case 'backlinks': {
-        const db = await dbReady
-        respond(req.id, db ? backlinks(db, req.path) : [])
-        break
-      }
-      case 'tags': {
-        const db = await dbReady
-        respond(req.id, db ? tagCounts(db) : [])
-        break
-      }
-      case 'graph': {
-        const db = await dbReady
-        respond(req.id, db ? graph(db) : { nodes: [], edges: [] })
-        break
-      }
-      case 'tasks': {
-        const db = await dbReady
-        respond(req.id, db ? taskItems(db) : [])
-        break
-      }
-      case 'pages': {
-        const db = await dbReady
-        respond(req.id, db ? pages(db) : [])
-        break
-      }
-    }
+    await requestHandlers[req.type](req as never)
   } catch (err) {
     respondError(req.id, err instanceof Error ? err.message : String(err))
   }
+}
+
+async function handleInit(req: RequestOf<'init'>): Promise<void> {
+  const d = deferred<Database | null>()
+  dbReady = d.promise
+  try {
+    await reindexAll(req.id, req.root, req.vaultId, d.resolve)
+  } finally {
+    d.resolve(currentVaultId === req.vaultId ? (opened?.db ?? null) : null)
+  }
+}
+
+async function handlePurgeLocalIndexes(req: RequestOf<'purge-local-indexes'>): Promise<void> {
+  await purgeLocalIndexData()
+  respond(req.id, null)
+}
+
+async function handlePause(req: RequestOf<'pause'>): Promise<void> {
+  await pauseDb()
+  respond(req.id, null)
+}
+
+async function handleResume(req: RequestOf<'resume'>): Promise<void> {
+  await resumeDb()
+  respond(req.id, null)
+}
+
+async function handleUpdate(req: RequestOf<'update'>): Promise<void> {
+  await mutateDb(req.id, (db) => updateNote(db, req.path, req.content))
+}
+
+async function handleRemove(req: RequestOf<'remove'>): Promise<void> {
+  await mutateDb(req.id, (db) => deleteNotePaths(db, [req.path]))
+}
+
+async function handleRename(req: RequestOf<'rename'>): Promise<void> {
+  await mutateDb(req.id, (db) => renameInDb(db, req.from, req.to))
+}
+
+async function handleSearch(req: RequestOf<'search'>): Promise<void> {
+  await respondFromDb(req.id, [], (db) => search(db, req.query, req.limit))
+}
+
+async function handleBacklinks(req: RequestOf<'backlinks'>): Promise<void> {
+  await respondFromDb(req.id, [], (db) => backlinks(db, req.path))
+}
+
+async function handleTags(req: RequestOf<'tags'>): Promise<void> {
+  await respondFromDb(req.id, [], tagCounts)
+}
+
+async function handleGraph(req: RequestOf<'graph'>): Promise<void> {
+  await respondFromDb(req.id, { nodes: [], edges: [] }, graph)
+}
+
+async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
+  await respondFromDb(req.id, [], taskItems)
+}
+
+async function handlePages(req: RequestOf<'pages'>): Promise<void> {
+  await respondFromDb(req.id, [], pages)
+}
+
+async function mutateDb(id: number, write: (db: Database) => void): Promise<void> {
+  const db = await dbReady
+  if (db) {
+    write(db)
+    emitChanged()
+  }
+  respond(id, null)
+}
+
+async function respondFromDb<T>(id: number, fallback: T, read: (db: Database) => T): Promise<void> {
+  const db = await dbReady
+  respond(id, db ? read(db) : fallback)
+}
+
+async function purgeLocalIndexData(): Promise<void> {
+  const token = ++indexToken
+  purgeCutoffToken = Math.max(purgeCutoffToken, token)
+  const staleOpened = opened
+  opened = null
+  currentVaultId = ''
+  invalidateResolveIndex()
+  dbReady = Promise.resolve(null)
+  paused = false
+  await purgeAllVaultDbs(staleOpened)
+  postProgress({ indexed: 0, total: 0, done: true })
+  emitChanged()
 }
 
 async function pauseDb(): Promise<void> {
@@ -214,6 +265,7 @@ async function pauseDb(): Promise<void> {
     opened.pool.pauseVfs()
   }
   dbReady = Promise.resolve(null)
+  invalidateResolveIndex()
   paused = true
 }
 
@@ -236,123 +288,171 @@ async function reindexAll(
   onReady: (db: Database) => void,
 ): Promise<void> {
   const token = ++indexToken
-  let db: Database | null
-  try {
-    db = await ensureVaultDb(vaultId, token)
-  } catch (err) {
-    if (token !== indexToken) return
-    throw err
-  }
+  const db = await openReindexDb(vaultId, token)
   if (!db || token !== indexToken) return
   onReady(db)
 
-  const entries: FileEntry[] = []
-  for await (const f of walkFiles(root)) {
-    if (extOf(f.path) === 'md') entries.push({ path: f.path, handle: f.handle })
-  }
+  const entries = await collectMarkdownEntries(root)
   if (token !== indexToken) return
 
   const total = entries.length
   postProgress({ indexed: 0, total, done: total === 0 })
 
-  const walkedFiles: WalkedFile[] = []
-  for (let i = 0; i < entries.length; i += STAT_CHUNK) {
-    const stats = await Promise.all(
-      entries.slice(i, i + STAT_CHUNK).map(async (entry): Promise<WalkedFile | null> => {
-        try {
-          const file = await entry.handle.getFile()
-          return { path: entry.path, mtime: file.lastModified, size: file.size, file }
-        } catch {
-          return null
-        }
-      }),
-    )
-    for (const stat of stats) if (stat) walkedFiles.push(stat)
-    if (token !== indexToken) return
-  }
+  const walkedFiles = await statMarkdownEntries(entries, token)
+  if (!walkedFiles || token !== indexToken) return
 
-  const existing = loadNoteKeys(db)
-  const walkedByPath = new Map(walkedFiles.map((entry) => [entry.path, entry]))
-  const walkedPaths = new Set(walkedByPath.keys())
-  const toRead: WalkedFile[] = []
-  const evict: string[] = []
-  let indexed = total - walkedFiles.length
-
-  const advanceProgress = (): void => {
-    indexed++
-    if (indexed % 64 === 0 && indexed < total) postProgress({ indexed, total, done: false })
-  }
-
-  for (const entry of walkedFiles) {
-    const prev = existing.get(entry.path)
-    if (prev && prev.mtime === entry.mtime && prev.size === entry.size) {
-      advanceProgress()
-    } else {
-      toRead.push(entry)
-    }
-  }
-
-  for (const path of existing.keys()) {
-    if (!walkedPaths.has(path)) evict.push(path)
-  }
-
+  const plan = planReindex(walkedFiles, loadNoteKeys(db), total)
   if (token !== indexToken) return
-  deleteNotePaths(db, evict)
+  deleteNotePaths(db, plan.evict)
 
-  const pending: ParsedNote[] = []
-  for (let i = 0; i < toRead.length; i += READ_CHUNK) {
-    const parsed = await Promise.all(
-      toRead.slice(i, i + READ_CHUNK).map(async (entry): Promise<ParsedNote | null> => {
-        try {
-          const text = await entry.file.text()
-          const meta = parseMarkdown(entry.path, text)
-          const tasks = parseTasks(entry.path, text)
-          return {
-            path: entry.path,
-            mtime: entry.mtime,
-            size: entry.size,
-            content: text,
-            meta,
-            tasks,
-          }
-        } catch {
-          return null
-        }
-      }),
-    )
-    if (token !== indexToken) return
-    for (const note of parsed) {
-      if (note) pending.push(note)
-      advanceProgress()
-    }
-    if (pending.length >= WRITE_BATCH) {
-      applyParsedNotes(db, pending)
-      pending.length = 0
-    }
-    if (token !== indexToken) return
-  }
+  const indexed = await parseAndApplyChangedNotes(db, plan, total, token)
+  if (indexed === null || token !== indexToken) return
 
-  if (token !== indexToken) return
-  applyParsedNotes(db, pending)
   postProgress({ indexed, total, done: true })
   respond(id, { count: indexed })
   emitChanged()
 }
 
+async function openReindexDb(vaultId: string, token: number): Promise<Database | null> {
+  try {
+    return await ensureVaultDb(vaultId, token)
+  } catch (err) {
+    if (token !== indexToken) return null
+    throw err
+  }
+}
+
+async function collectMarkdownEntries(root: FileSystemDirectoryHandle): Promise<FileEntry[]> {
+  const entries: FileEntry[] = []
+  for await (const f of walkFiles(root)) {
+    if (extOf(f.path) === 'md') entries.push({ path: f.path, handle: f.handle })
+  }
+  return entries
+}
+
+async function statMarkdownEntries(
+  entries: FileEntry[],
+  token: number,
+): Promise<WalkedFile[] | null> {
+  const walkedFiles: WalkedFile[] = []
+  for (let i = 0; i < entries.length; i += STAT_CHUNK) {
+    const stats = await Promise.all(entries.slice(i, i + STAT_CHUNK).map(statMarkdownEntry))
+    for (const stat of stats) if (stat) walkedFiles.push(stat)
+    if (token !== indexToken) return null
+  }
+  return walkedFiles
+}
+
+async function statMarkdownEntry(entry: FileEntry): Promise<WalkedFile | null> {
+  try {
+    const file = await entry.handle.getFile()
+    return { path: entry.path, mtime: file.lastModified, size: file.size, file }
+  } catch {
+    return null
+  }
+}
+
+interface ReindexPlan {
+  toRead: WalkedFile[]
+  evict: string[]
+  newPaths: Set<string>
+  indexed: number
+}
+
+function planReindex(
+  walkedFiles: WalkedFile[],
+  existing: Map<string, NoteKey>,
+  total: number,
+): ReindexPlan {
+  const walkedPaths = new Set(walkedFiles.map((entry) => entry.path))
+  const toRead: WalkedFile[] = []
+  const newPaths = new Set<string>()
+  let indexed = total - walkedFiles.length
+
+  for (const entry of walkedFiles) {
+    const prev = existing.get(entry.path)
+    if (prev && prev.mtime === entry.mtime && prev.size === entry.size) {
+      indexed = advanceReindexProgress(indexed, total)
+      continue
+    }
+    toRead.push(entry)
+    if (!prev) newPaths.add(entry.path)
+  }
+
+  const evict = [...existing.keys()].filter((path) => !walkedPaths.has(path))
+  return { toRead, evict, newPaths, indexed }
+}
+
+function advanceReindexProgress(indexed: number, total: number): number {
+  const next = indexed + 1
+  if (next % 64 === 0 && next < total) postProgress({ indexed: next, total, done: false })
+  return next
+}
+
+async function parseAndApplyChangedNotes(
+  db: Database,
+  plan: ReindexPlan,
+  total: number,
+  token: number,
+): Promise<number | null> {
+  const pending: ParsedNote[] = []
+  let indexed = plan.indexed
+
+  for (let i = 0; i < plan.toRead.length; i += READ_CHUNK) {
+    const parsed = await Promise.all(plan.toRead.slice(i, i + READ_CHUNK).map(parseWalkedFile))
+    if (token !== indexToken) return null
+    for (const note of parsed) {
+      if (note) pending.push(note)
+      indexed = advanceReindexProgress(indexed, total)
+    }
+    if (pending.length >= WRITE_BATCH) flushParsedNotes(db, pending, plan.newPaths)
+    if (token !== indexToken) return null
+  }
+
+  flushParsedNotes(db, pending, plan.newPaths)
+  return indexed
+}
+
+async function parseWalkedFile(entry: WalkedFile): Promise<ParsedNote | null> {
+  try {
+    const text = await entry.file.text()
+    const meta = parseMarkdown(entry.path, text)
+    const tasks = parseTasks(entry.path, text)
+    return {
+      path: entry.path,
+      mtime: entry.mtime,
+      size: entry.size,
+      content: text,
+      meta,
+      tasks,
+    }
+  } catch {
+    return null
+  }
+}
+
+function flushParsedNotes(db: Database, pending: ParsedNote[], newPaths: Set<string>): void {
+  if (pending.length === 0) return
+  applyParsedNotes(
+    db,
+    pending,
+    pending.some((note) => newPaths.has(note.path)),
+  )
+  pending.length = 0
+}
+
 async function ensureVaultDb(vaultId: string, token: number): Promise<Database | null> {
   if (opened && currentVaultId === vaultId && opened.db.isOpen()) return opened.db
 
-  if (opened?.db.isOpen()) {
-    try {
-      opened.db.close()
-    } catch {
-      // Closing is best-effort; opening the new vault below will surface real failures.
-    }
-  }
+  if (opened) closeOpenedDb(opened)
 
   const next = await openVaultDbWithRetry(vaultId)
   if (token !== indexToken) {
-    next.db.close()
+    if (token <= purgeCutoffToken) {
+      await purgeAllVaultDbs(next)
+    } else {
+      closeOpenedDb(next)
+    }
     return null
   }
   opened = next
@@ -425,10 +525,16 @@ function updateNote(db: Database, path: string, content: string): void {
     meta: parseMarkdown(path, content),
     tasks: parseTasks(path, content),
   }
-  applyParsedNotes(db, [note])
+  const insertsNewPath =
+    (
+      db.selectObjects('SELECT 1 AS ok FROM notes WHERE path = ? LIMIT 1', [
+        path,
+      ] as BindingSpec) as Row[]
+    ).length === 0
+  applyParsedNotes(db, [note], insertsNewPath)
 }
 
-function applyParsedNotes(db: Database, notes: ParsedNote[]): void {
+function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = false): void {
   if (notes.length === 0) return
 
   const stmts = makeWriteStatements(db)
@@ -439,6 +545,7 @@ function applyParsedNotes(db: Database, notes: ParsedNote[]): void {
   } finally {
     finalizeWriteStatements(stmts)
   }
+  if (noteSetChanged) invalidateResolveIndex()
 }
 
 function makeWriteStatements(db: Database): WriteStatements {
@@ -486,10 +593,16 @@ function refreshNote(stmts: WriteStatements, note: ParsedNote): void {
   stmts.deleteTags.bind([note.path]).stepReset()
   stmts.deleteTasks.bind([note.path]).stepReset()
 
-  for (const link of note.meta.links) {
+  insertLinks(stmts, note.path, note.meta.links)
+  insertTags(stmts, note.path, note.meta.tags)
+  insertTasks(stmts, note.tasks)
+}
+
+function insertLinks(stmts: WriteStatements, path: string, links: LinkRef[]): void {
+  for (const link of links) {
     stmts.insertLink
       .bind([
-        note.path,
+        path,
         link.target,
         targetNameKey(link.target),
         link.display ?? null,
@@ -498,10 +611,16 @@ function refreshNote(stmts: WriteStatements, note: ParsedNote): void {
       ])
       .stepReset()
   }
-  for (const tag of note.meta.tags) {
-    stmts.insertTag.bind([note.path, tag]).stepReset()
+}
+
+function insertTags(stmts: WriteStatements, path: string, tags: string[]): void {
+  for (const tag of tags) {
+    stmts.insertTag.bind([path, tag]).stepReset()
   }
-  for (const task of note.tasks) {
+}
+
+function insertTasks(stmts: WriteStatements, tasks: TaskItem[]): void {
+  for (const task of tasks) {
     stmts.insertTask
       .bind([
         task.path,
@@ -552,6 +671,7 @@ function deleteNotePaths(db: Database, paths: string[]): void {
     stmts.deleteTasks.finalize()
     stmts.deleteNote.finalize()
   }
+  invalidateResolveIndex()
 }
 
 function makeDeleteStatements(db: Database): DeleteStatements {
@@ -572,67 +692,55 @@ function renameInDb(db: Database, from: string, to: string): void {
 
   const stmts = makeRenameStatements(db)
   try {
-    runTransaction(db, () => {
-      for (const row of rows) {
-        const oldPath = stringValue(row.path)
-        const newPath = oldPath === from ? to : to + oldPath.slice(from.length)
-        const text = stringValue(row.content)
-        const meta = parseMarkdown(newPath, text)
-        const tasks = parseTasks(newPath, text)
-
-        stmts.updateNotePath
-          .bind([
-            newPath,
-            meta.title,
-            meta.frontmatter === null ? null : stringifyJson(meta.frontmatter, null),
-            stringifyJson(meta.fields, '{}'),
-            oldPath,
-          ])
-          .stepReset()
-        stmts.deleteLinks.bind([oldPath]).stepReset()
-        stmts.deleteTags.bind([oldPath]).stepReset()
-        stmts.deleteTasks.bind([oldPath]).stepReset()
-
-        for (const link of meta.links) {
-          stmts.insertLink
-            .bind([
-              newPath,
-              link.target,
-              targetNameKey(link.target),
-              link.display ?? null,
-              link.embed ? 1 : 0,
-              link.line,
-            ])
-            .stepReset()
-        }
-        for (const tag of meta.tags) {
-          stmts.insertTag.bind([newPath, tag]).stepReset()
-        }
-        for (const task of tasks) {
-          stmts.insertTask
-            .bind([
-              task.path,
-              task.line,
-              task.checked ? 1 : 0,
-              task.status,
-              task.text,
-              task.raw,
-              task.due ?? null,
-              task.done ?? null,
-              task.scheduled ?? null,
-              task.start ?? null,
-              task.created ?? null,
-              task.recurring ?? null,
-              task.priority,
-              stringifyJson(task.tags, '[]'),
-            ])
-            .stepReset()
-        }
-      }
-    })
+    runTransaction(db, () => renameRows(stmts, rows, from, to))
   } finally {
     finalizeRenameStatements(stmts)
   }
+  invalidateResolveIndex()
+}
+
+function renameRows(stmts: RenameStatements, rows: Row[], from: string, to: string): void {
+  for (const row of rows) {
+    const oldPath = stringValue(row.path)
+    const newPath = oldPath === from ? to : to + oldPath.slice(from.length)
+    const text = stringValue(row.content)
+    const meta = parseMarkdown(newPath, text)
+    const tasks = parseTasks(newPath, text)
+    updateRenamedNote(stmts, oldPath, newPath, meta)
+    replaceRenamedMetadata(stmts, oldPath, newPath, meta, tasks)
+  }
+}
+
+function updateRenamedNote(
+  stmts: RenameStatements,
+  oldPath: string,
+  newPath: string,
+  meta: FileMeta,
+): void {
+  stmts.updateNotePath
+    .bind([
+      newPath,
+      meta.title,
+      meta.frontmatter === null ? null : stringifyJson(meta.frontmatter, null),
+      stringifyJson(meta.fields, '{}'),
+      oldPath,
+    ])
+    .stepReset()
+}
+
+function replaceRenamedMetadata(
+  stmts: RenameStatements,
+  oldPath: string,
+  newPath: string,
+  meta: FileMeta,
+  tasks: TaskItem[],
+): void {
+  stmts.deleteLinks.bind([oldPath]).stepReset()
+  stmts.deleteTags.bind([oldPath]).stepReset()
+  stmts.deleteTasks.bind([oldPath]).stepReset()
+  insertLinks(stmts, newPath, meta.links)
+  insertTags(stmts, newPath, meta.tags)
+  insertTasks(stmts, tasks)
 }
 
 function makeRenameStatements(db: Database): RenameStatements {
@@ -677,102 +785,142 @@ function search(db: Database, query: string, limit: number): SearchHit[] {
   const cappedLimit = Math.max(0, Math.floor(limit))
   if (cappedLimit === 0) return []
 
+  const lineTerms = ftsQueryTerms(query).slice(0, SEARCH_LINE_TERM_LIMIT)
+  const lineTermBindings = lineTerms.flatMap((term) => [term, term])
   const rows = db.selectObjects(
-    `SELECT n.path, n.title, n.content, bm25(notes_fts) AS rank
-     FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
-     WHERE notes_fts MATCH ?
-     ORDER BY rank
-     LIMIT ?`,
-    [match, cappedLimit] as BindingSpec,
+    `SELECT path, title, rank, title_excerpt, content_excerpt,
+            CASE
+              WHEN content_at > 0 THEN
+                length(substr(content, 1, content_at)) -
+                length(replace(substr(content, 1, content_at), char(10), ''))
+              ELSE 0
+            END AS line
+       FROM (
+         SELECT n.path AS path,
+                n.title AS title,
+                n.content AS content,
+                bm25(notes_fts) AS rank,
+                highlight(notes_fts, 0, ?, ?) AS title_excerpt,
+                snippet(notes_fts, 1, ?, ?, '…', ?) AS content_excerpt,
+                ${contentMatchPositionSql(lineTerms.length)} AS content_at
+           FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+          WHERE notes_fts MATCH ?
+          ORDER BY rank
+          LIMIT ?
+       )`,
+    [
+      SEARCH_MARK_START,
+      SEARCH_MARK_END,
+      SEARCH_MARK_START,
+      SEARCH_MARK_END,
+      SEARCH_SNIPPET_TOKENS,
+      ...lineTermBindings,
+      match,
+      cappedLimit,
+    ] as BindingSpec,
   ) as Row[]
-  const q = query.trim().toLowerCase()
-  const terms = ftsQueryTerms(query)
-  return rows.map((row) => searchHitFromRow(row, q, terms))
+  return rows.map(searchHitFromRow)
 }
 
-function searchHitFromRow(row: Row, q: string, terms: string[]): SearchHit {
+function contentMatchPositionSql(termCount: number): string {
+  if (termCount === 0) return '0'
+  return `CASE ${Array.from(
+    { length: termCount },
+    () => 'WHEN instr(lower(n.content), ?) > 0 THEN instr(lower(n.content), ?)',
+  ).join(' ')} ELSE 0 END`
+}
+
+function searchHitFromRow(row: Row): SearchHit {
   const path = stringValue(row.path)
   const title = stringValue(row.title) || nameOf(path)
-  const content = stringValue(row.content)
   let score = -numberValue(row.rank)
   if (!Number.isFinite(score)) score = 0
 
-  const titleAt = title.toLowerCase().indexOf(q)
-  if (titleAt !== -1) {
+  const titleHit = markedExcerpt(stringValue(row.title_excerpt))
+  if (titleHit.ranges.length > 0) {
     return {
       path,
       title,
-      excerpt: title,
-      ranges: [[titleAt, titleAt + q.length]],
+      excerpt: titleHit.excerpt || title,
+      ranges: titleHit.ranges,
       score,
       line: 0,
     }
   }
 
-  const lowerContent = content.toLowerCase()
-  let at = lowerContent.indexOf(q)
-  let len = q.length
-  if (at === -1) {
-    const termHit = firstTermHit(lowerContent, terms)
-    if (termHit) {
-      at = termHit.at
-      len = termHit.len
-    }
-  }
-  if (at !== -1) return { path, title, score, ...lineAround(content, at, len) }
-
-  const titleTermHit = firstTermHit(title.toLowerCase(), terms)
-  if (titleTermHit) {
+  const contentHit = markedExcerpt(stringValue(row.content_excerpt))
+  if (contentHit.excerpt) {
     return {
       path,
       title,
-      excerpt: title,
-      ranges: [[titleTermHit.at, titleTermHit.at + titleTermHit.len]],
+      excerpt: contentHit.excerpt,
+      ranges: contentHit.ranges,
       score,
-      line: 0,
+      line: Math.max(0, Math.floor(numberValue(row.line))),
     }
   }
 
   return { path, title, excerpt: title, ranges: [], score, line: 0 }
 }
 
-function firstTermHit(text: string, terms: string[]): TermHit | null {
-  let best: TermHit | null = null
-  for (const term of terms) {
-    const at = text.indexOf(term)
-    if (at === -1) continue
-    if (!best || at < best.at) best = { at, len: term.length }
+function markedExcerpt(marked: string): HighlightedExcerpt {
+  let excerpt = ''
+  let activeStart: number | null = null
+  const ranges: [number, number][] = []
+
+  for (let i = 0; i < marked.length; i++) {
+    const ch = marked.charAt(i)
+    if (ch === SEARCH_MARK_START) {
+      if (activeStart === null) activeStart = excerpt.length
+      continue
+    }
+    if (ch === SEARCH_MARK_END) {
+      if (activeStart !== null && activeStart < excerpt.length) {
+        ranges.push([activeStart, excerpt.length])
+      }
+      activeStart = null
+      continue
+    }
+    excerpt += ch
   }
-  return best
+
+  return limitHighlightedExcerpt({ excerpt, ranges })
 }
 
-function lineAround(
-  text: string,
-  at: number,
-  qlen: number,
-): { excerpt: string; ranges: [number, number][]; line: number } {
-  const lineStart = text.lastIndexOf('\n', at - 1) + 1
-  let lineEnd = text.indexOf('\n', at)
-  if (lineEnd === -1) lineEnd = text.length
-  let line = 0
-  for (let i = 0; i < lineStart; i++) if (text.charCodeAt(i) === 10) line++
+function limitHighlightedExcerpt(hit: HighlightedExcerpt): HighlightedExcerpt {
+  if (hit.excerpt.length <= SEARCH_EXCERPT_MAX) return hit
 
-  let excerpt = text.slice(lineStart, lineEnd)
-  let start = at - lineStart
-  const MAX = 220
-  if (excerpt.length > MAX) {
-    const from = Math.max(0, start - 60)
-    const prefix = from > 0 ? '…' : ''
-    excerpt = prefix + excerpt.slice(from, from + MAX)
-    start = prefix.length + (start - from)
+  const focus = hit.ranges[0]?.[0] ?? 0
+  const from = Math.max(0, focus - 60)
+  const to = Math.min(hit.excerpt.length, from + SEARCH_EXCERPT_MAX)
+  const prefix = from > 0 ? '…' : ''
+  const suffix = to < hit.excerpt.length ? '…' : ''
+  const ranges: [number, number][] = []
+  for (const [start, end] of hit.ranges) {
+    const clippedStart = Math.max(start, from)
+    const clippedEnd = Math.min(end, to)
+    if (clippedStart < clippedEnd) {
+      ranges.push([prefix.length + clippedStart - from, prefix.length + clippedEnd - from])
+    }
   }
-  return { excerpt, ranges: [[start, start + qlen]], line }
+  return { excerpt: prefix + hit.excerpt.slice(from, to) + suffix, ranges }
+}
+
+function resolveIndexForDb(db: Database): ResolveIndex {
+  if (cachedResolveIndex?.db === db) return cachedResolveIndex.index
+  const index = buildResolveIndex(notePaths(db))
+  cachedResolveIndex = { db, index }
+  return index
+}
+
+function invalidateResolveIndex(): void {
+  cachedResolveIndex = null
 }
 
 function backlinks(db: Database, target: string): Backlink[] {
   if (!db.isOpen()) return []
 
-  const index = buildResolveIndex(notePaths(db))
+  const index = resolveIndexForDb(db)
   // Every link that resolves to this note shares its basename, so fetch just the
   // links whose name_key matches — not every link in the vault — then confirm each
   // with resolveLink (exact vs relative vs shortest-basename precedence).

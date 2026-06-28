@@ -1,9 +1,8 @@
 import type { Database, SAHPoolUtil, Sqlite3Static } from '@sqlite.org/sqlite-wasm'
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm'
 // Embedded WASM bytes (see the inlineWasm plugin in vite.config.ts): SQLite is
-// instantiated from these in-memory bytes, so the app NEVER fetches the .wasm at
-// runtime. The shipped CSP sets `connect-src 'none'` (no network requests of any
-// kind), which would block a runtime fetch; embedding keeps that guarantee.
+// instantiated from these in-memory bytes, so no runtime connection is needed for
+// the .wasm binary under the production `connect-src 'none'` CSP.
 import sqliteWasmBinary from '@sqlite.org/sqlite-wasm/sqlite3.wasm?inline-bytes'
 import { SCHEMA_SQL } from './schema'
 
@@ -92,4 +91,47 @@ export async function openVaultDb(vaultId: string): Promise<OpenedDb> {
   const db = reopenVaultDb(pool, vaultId)
   db.exec(SCHEMA_SQL)
   return { sqlite3, pool, db }
+}
+
+export function closeOpenedDb(opened: OpenedDb): void {
+  closeDb(opened.db)
+}
+
+export async function purgeAllVaultDbs(opened?: OpenedDb | null): Promise<void> {
+  if (opened) closeDb(opened.db)
+
+  const poolResults = await Promise.allSettled([
+    ...poolPromises.values(),
+    ...(opened ? [Promise.resolve(opened.pool)] : []),
+  ])
+  const pools = new Set<SAHPoolUtil>()
+  for (const result of poolResults) {
+    if (result.status === 'fulfilled') pools.add(result.value)
+  }
+
+  await Promise.allSettled([...pools].map(removePoolVfs))
+  poolPromises.clear()
+  await removeOpfsEntry(VFS_DIR)
+}
+
+function closeDb(db: Database): void {
+  try {
+    if (db.isOpen()) db.close()
+  } catch {
+    // Best effort: a failed close will surface as an OPFS removal failure below.
+  }
+}
+
+async function removePoolVfs(pool: SAHPoolUtil): Promise<void> {
+  if (pool.isPaused()) await pool.unpauseVfs()
+  await pool.removeVfs()
+}
+
+async function removeOpfsEntry(name: string): Promise<void> {
+  const root = await navigator.storage.getDirectory()
+  try {
+    await root.removeEntry(name, { recursive: true })
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'NotFoundError')) throw err
+  }
 }

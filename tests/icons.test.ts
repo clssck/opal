@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import * as url from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { extensionCandidates } from '../src/icons/match'
+import { ICON_THEME_IDS, ICON_THEME_OPTIONS, isIconThemeId } from '../src/icons/ids'
 import {
   defaults as catppuccinDefaults,
   fileExtensions as catppuccinFileExtensions,
@@ -80,6 +81,24 @@ function svgBasenames(dir: string): string[] {
     .map((name) => name.slice(0, -'.svg'.length))
     .sort()
 }
+
+describe('icon theme ID contract', () => {
+  it('keeps option IDs in exact source-of-truth order', () => {
+    expect(ICON_THEME_OPTIONS.map((option) => option.id)).toEqual(ICON_THEME_IDS)
+  })
+
+  it('accepts every declared icon theme ID', () => {
+    for (const id of ICON_THEME_IDS) {
+      expect(isIconThemeId(id)).toBe(true)
+    }
+  })
+
+  it('rejects non-icon-theme IDs', () => {
+    for (const value of ['', 'Material', 'vscode_icons', 'missing', null, undefined, 0, {}, []]) {
+      expect(isIconThemeId(value)).toBe(false)
+    }
+  })
+})
 
 describe('extensionCandidates', () => {
   it('lists compound extensions longest-first', () => {

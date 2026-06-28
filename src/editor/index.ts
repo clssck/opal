@@ -1,5 +1,4 @@
 export * from './format'
-export * from './livePreview'
 export * from './setup'
 export * from './snippets'
 export * from './theme'

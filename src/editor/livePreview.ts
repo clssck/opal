@@ -22,6 +22,12 @@ import { getAdapter, getMetadata, openFile, openFileAtHeading, setOverlay, state
 import { attachTaskStatusMenu } from '../taskStatusMenu'
 import { statusFromChar } from '../tasks'
 import { resolveIndexForTree } from '../tree'
+import {
+  type BlockMathRange,
+  collectBlockMathRanges as collectBlockMathRangesFromDoc,
+  type TextRange,
+} from './blockMath'
+import { type CommentLine, revealedCommentLines } from './livePreviewComments'
 
 type SyntaxNodeRef = Parameters<Parameters<ReturnType<typeof syntaxTree>['iterate']>[0]['enter']>[0]
 
@@ -381,12 +387,6 @@ const TAG = /#[\w/-]+/g
 const TASK_RE = /^([ \t>]*)((?:[-*+]|\d+[.)])\s+)\[([ xX/-])\]\s/
 const TASK_DUE = /📅\s*(\d{4}-\d{2}-\d{2})/u
 const CALLOUT_RE = /^(\s*)>\s*\[!([\w-]+)\]([+-]?)\s*(.*)$/
-const MATH_BLOCK_OPEN = /^(\s*)\$\$\s*(.*)$/
-
-interface TextRange {
-  from: number
-  to: number
-}
 
 // A pending replace (hide or widget). Collected separately from mark/line
 // decorations because replace ranges may NOT overlap each other.
@@ -394,17 +394,8 @@ interface PendingReplace extends TextRange {
   deco: Decoration
 }
 
-interface BlockMathRange extends TextRange {
-  tex: string
-}
-
 type FrontmatterRange = { to: number; closeTo: number } | null
 type SyntaxTreeSnapshot = ReturnType<typeof syntaxTree>
-
-interface CommentLine extends TextRange {
-  begin?: string
-  end?: string
-}
 
 let frontmatterRangeCache: { doc: Text; value: FrontmatterRange } | null = null
 let protectedRangesCache: { tree: SyntaxTreeSnapshot; value: TextRange[] } | null = null
@@ -504,13 +495,6 @@ function findClosingSingleDollar(text: string, from: number): number {
   return -1
 }
 
-function findUnescapedDoubleDollar(text: string, from: number): number {
-  for (let index = text.indexOf('$$', from); index >= 0; index = text.indexOf('$$', index + 1)) {
-    if (!isEscaped(text, index)) return index
-  }
-  return -1
-}
-
 function collectProtectedRanges(state: EditorState): TextRange[] {
   const tree = syntaxTree(state)
   if (protectedRangesCache?.tree === tree) return protectedRangesCache.value
@@ -527,80 +511,6 @@ function collectProtectedRanges(state: EditorState): TextRange[] {
   return ranges
 }
 
-interface SameLineBlockMathMatch {
-  range: BlockMathRange | null
-}
-
-interface MultilineBlockMathMatch extends SameLineBlockMathMatch {
-  nextLineNumber: number
-}
-
-function isFrontmatterLine(line: Line, fm: ReturnType<typeof frontmatterRange>): boolean {
-  return fm !== null && line.from < fm.to
-}
-
-function blockMathOpenerOffset(line: Line): number | null {
-  const open = MATH_BLOCK_OPEN.exec(line.text)
-  if (!open) return null
-  return (open[1] ?? '').length
-}
-
-function blockMathOpenerOverlapsProtected(
-  line: Line,
-  openerOffset: number,
-  protectedRanges: readonly TextRange[],
-): boolean {
-  const openerFrom = line.from + openerOffset
-  return rangesOverlap(openerFrom, openerFrom + 2, protectedRanges)
-}
-
-function hasOnlyTrailingWhitespace(text: string, from: number): boolean {
-  return /^\s*$/.test(text.slice(from))
-}
-
-function collectSameLineBlockMath(
-  line: Line,
-  contentStartOffset: number,
-): SameLineBlockMathMatch | null {
-  const sameLineClose = findUnescapedDoubleDollar(line.text, contentStartOffset)
-  if (sameLineClose < 0 || !hasOnlyTrailingWhitespace(line.text, sameLineClose + 2)) return null
-
-  const tex = line.text.slice(contentStartOffset, sameLineClose).trim()
-  return { range: tex ? { from: line.from, to: line.to, tex } : null }
-}
-
-function collectMultilineBlockMath(
-  doc: Text,
-  line: Line,
-  lineNumber: number,
-  contentStartOffset: number,
-): MultilineBlockMathMatch | null {
-  const parts = [line.text.slice(contentStartOffset)]
-  let closeTo: number | null = null
-  let nextLineNumber = lineNumber + 1
-  for (; nextLineNumber <= doc.lines; nextLineNumber++) {
-    const closeLine = doc.line(nextLineNumber)
-    const closeOffset = findUnescapedDoubleDollar(closeLine.text, 0)
-    if (closeOffset >= 0 && hasOnlyTrailingWhitespace(closeLine.text, closeOffset + 2)) {
-      parts.push(closeLine.text.slice(0, closeOffset))
-      closeTo = closeLine.to
-      break
-    }
-    parts.push(closeLine.text)
-  }
-
-  if (closeTo === null) return null
-  const tex = parts.join('\n').trim()
-  return {
-    range: tex ? { from: line.from, to: closeTo, tex } : null,
-    nextLineNumber,
-  }
-}
-
-function addBlockMathRange(ranges: BlockMathRange[], range: BlockMathRange | null): void {
-  if (range) ranges.push(range)
-}
-
 function collectBlockMathRanges(state: EditorState): BlockMathRange[] {
   const { doc } = state
   const tree = syntaxTree(state)
@@ -610,38 +520,10 @@ function collectBlockMathRanges(state: EditorState): BlockMathRange[] {
 
   const fm = frontmatterRange(state)
   const protectedRanges = collectProtectedRanges(state)
-  const ranges: BlockMathRange[] = []
-  let lineNumber = 1
-  while (lineNumber <= doc.lines) {
-    const line = doc.line(lineNumber)
-    if (isFrontmatterLine(line, fm)) {
-      lineNumber++
-      continue
-    }
-
-    const openerOffset = blockMathOpenerOffset(line)
-    if (openerOffset === null) {
-      lineNumber++
-      continue
-    }
-    if (blockMathOpenerOverlapsProtected(line, openerOffset, protectedRanges)) {
-      lineNumber++
-      continue
-    }
-
-    const contentStartOffset = openerOffset + 2
-    const sameLine = collectSameLineBlockMath(line, contentStartOffset)
-    if (sameLine) {
-      addBlockMathRange(ranges, sameLine.range)
-      lineNumber++
-      continue
-    }
-
-    const multiline = collectMultilineBlockMath(doc, line, lineNumber, contentStartOffset)
-    if (!multiline) break
-    addBlockMathRange(ranges, multiline.range)
-    lineNumber = multiline.nextLineNumber + 1
-  }
+  const ranges = collectBlockMathRangesFromDoc(doc, {
+    isLineSkipped: (line) => fm !== null && line.from < fm.to,
+    protectedRanges,
+  })
   blockMathRangesCache = { doc, tree, value: ranges }
   return ranges
 }
@@ -1155,34 +1037,29 @@ function collectCommentLines(state: EditorState): CommentLine[] {
   return comments
 }
 
-const commentHide = EditorView.decorations.compute(['doc', 'selection'], (state) => {
-  const { doc } = state
-  const comments = collectCommentLines(state)
-  const selIn = (from: number, to: number): boolean =>
-    state.selection.ranges.some((r) => r.from <= to && r.to >= from)
-  if (comments.length === 0) return Decoration.none
-  const reveal = new Array<boolean>(comments.length).fill(false)
-  const usedEnd = new Set<number>()
-  for (let i = 0; i < comments.length; i++) {
-    const c = comments[i]
-    if (!c.begin) continue
-    const j = comments.findIndex((x, k) => k > i && !usedEnd.has(k) && x.end === c.begin)
-    if (j >= 0) {
-      usedEnd.add(j)
-      if (selIn(c.from, comments[j].to)) reveal[i] = reveal[j] = true
-    } else if (selIn(c.from, c.to)) reveal[i] = true
-  }
-  for (let i = 0; i < comments.length; i++) {
-    if (comments[i].begin || usedEnd.has(i)) continue
-    if (selIn(comments[i].from, comments[i].to)) reveal[i] = true
-  }
+function hiddenCommentDecorations(
+  doc: Text,
+  comments: CommentLine[],
+  reveal: boolean[],
+): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = []
   for (let i = 0; i < comments.length; i++) {
     if (reveal[i]) continue
     const to = Math.min(comments[i].to + 1, doc.length)
-    if (to > comments[i].from)
+    if (to > comments[i].from) {
       decorations.push(Decoration.replace({ block: true }).range(comments[i].from, to))
+    }
   }
+  return decorations
+}
+const commentHide = EditorView.decorations.compute(['doc', 'selection'], (state) => {
+  const comments = collectCommentLines(state)
+  if (comments.length === 0) return Decoration.none
+  const decorations = hiddenCommentDecorations(
+    state.doc,
+    comments,
+    revealedCommentLines(state, comments),
+  )
   return decorations.length > 0 ? Decoration.set(decorations, true) : Decoration.none
 })
 

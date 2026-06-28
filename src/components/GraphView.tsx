@@ -32,6 +32,11 @@ const NEIGHBOR_OFFSETS: [number, number][] = [
 // Shared empty bucket so a missing neighbour cell iterates zero times without
 // a per-frame allocation or an extra guard branch in the hot repulsion loop.
 const NO_NEIGHBORS: number[] = []
+const MAX_NODE_RADIUS = 22
+const PICK_RADIUS_PADDING = 4
+// Cell size exceeds the maximum padded pick radius, so every possible hit is in
+// the pointer bucket or one of its immediate neighbours.
+const HIT_TEST_CELL = 32
 const SPATIAL_HASH_OFFSET = 0x8000
 const SPATIAL_HASH_MASK = 0xffff
 
@@ -54,7 +59,7 @@ interface SimNode {
 // Radius grows with link count but is capped so hubs don't dominate. Used by
 // the renderer (circle + label offset) and hit-testing, so it stays a function.
 function nodeRadius(degree: number): number {
-  return Math.min(22, 4 + Math.sqrt(degree) * 2.4)
+  return Math.min(MAX_NODE_RADIUS, 4 + Math.sqrt(degree) * 2.4)
 }
 
 function withAlpha(hex: string, a: number): string {
@@ -76,6 +81,8 @@ export const GraphView: Component = () => {
 
   let nodes: SimNode[] = []
   let edges: [number, number][] = []
+  let hitBuckets = new Map<number, number[]>()
+  let hitIndexDirty = true
 
   let raf = 0
   let running = false
@@ -83,6 +90,10 @@ export const GraphView: Component = () => {
   let dpr = 1
   let reduce = false
   let resizeRaf = 0
+  let drawRaf = 0
+  let hoverRaf = 0
+  let hoverX = 0
+  let hoverY = 0
   let pausedForVisibility = false
   let canvasRect: DOMRectReadOnly | null = null
 
@@ -146,6 +157,36 @@ export const GraphView: Component = () => {
     resizeRaf = requestAnimationFrame(runScheduledResize)
   }
 
+  function runScheduledDraw(): void {
+    drawRaf = 0
+    if (running) return
+    draw()
+  }
+
+  function scheduleDraw(): void {
+    if (running || drawRaf) return
+    drawRaf = requestAnimationFrame(runScheduledDraw)
+  }
+
+  function runScheduledHover(): void {
+    hoverRaf = 0
+    if (!canvas || pressNode || panning) return
+    updateHover(canvas, hoverX, hoverY)
+  }
+
+  function scheduleHover(sx: number, sy: number): void {
+    hoverX = sx
+    hoverY = sy
+    if (hoverRaf) return
+    hoverRaf = requestAnimationFrame(runScheduledHover)
+  }
+
+  function cancelScheduledHover(): void {
+    if (!hoverRaf) return
+    cancelAnimationFrame(hoverRaf)
+    hoverRaf = 0
+  }
+
   function onVisibilityChange(): void {
     if (document.hidden) {
       if (running) {
@@ -185,6 +226,7 @@ export const GraphView: Component = () => {
       const t = indexOf.get(e.target)
       if (s !== undefined && t !== undefined && s !== t) edges.push([s, t])
     }
+    invalidateHitIndex()
   }
 
   function tick(): void {
@@ -201,6 +243,7 @@ export const GraphView: Component = () => {
     applyRepulsion(buckets, repulse, cell)
     applySprings(springLen, springK)
     applyGravity(gravity, damping)
+    invalidateHitIndex()
   }
 
   // Bucket nodes into a spatial hash so repulsion stays ~linear on big vaults.
@@ -214,6 +257,25 @@ export const GraphView: Component = () => {
       else buckets.set(key, [i])
     }
     return buckets
+  }
+
+  function invalidateHitIndex(): void {
+    hitIndexDirty = true
+  }
+
+  function currentHitBuckets(): Map<number, number[]> {
+    if (!hitIndexDirty) return hitBuckets
+    const buckets = new Map<number, number[]>()
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]
+      const key = bucketKey(Math.floor(node.x / HIT_TEST_CELL), Math.floor(node.y / HIT_TEST_CELL))
+      const arr = buckets.get(key)
+      if (arr) arr.push(i)
+      else buckets.set(key, [i])
+    }
+    hitBuckets = buckets
+    hitIndexDirty = false
+    return hitBuckets
   }
 
   function applyRepulsion(buckets: Map<number, number[]>, repulse: number, cell: number): void {
@@ -319,51 +381,38 @@ export const GraphView: Component = () => {
   function drawNodes(c: CanvasRenderingContext2D, pal: Palette): void {
     const activeFile = state.activeFile
 
-    c.fillStyle = pal.blue
-    c.beginPath()
-    let hasDefault = false
-    for (const node of nodes) {
-      if (node.id === activeFile || node === hoverNode) continue
-      const r = nodeRadius(node.degree)
-      c.moveTo(node.x + r, node.y)
-      c.arc(node.x, node.y, r, 0, TAU)
-      hasDefault = true
+    drawNodeGroup(c, pal.blue, (node) => node.id !== activeFile && node !== hoverNode)
+    if (drawNodeGroup(c, pal.mauve, (node) => node === hoverNode && node.id !== activeFile)) {
+      strokeFocusedNodes(c)
     }
-    if (hasDefault) c.fill()
+    if (drawNodeGroup(c, pal.peach, (node) => node.id === activeFile)) {
+      strokeFocusedNodes(c)
+    }
+  }
 
-    c.fillStyle = pal.mauve
+  function drawNodeGroup(
+    c: CanvasRenderingContext2D,
+    fillStyle: string,
+    shouldDraw: (node: SimNode) => boolean,
+  ): boolean {
+    c.fillStyle = fillStyle
     c.beginPath()
-    let hasHover = false
+    let hasNodes = false
     for (const node of nodes) {
-      if (node !== hoverNode || node.id === activeFile) continue
+      if (!shouldDraw(node)) continue
       const r = nodeRadius(node.degree)
       c.moveTo(node.x + r, node.y)
       c.arc(node.x, node.y, r, 0, TAU)
-      hasHover = true
+      hasNodes = true
     }
-    if (hasHover) {
-      c.fill()
-      c.lineWidth = 2 / scale
-      c.strokeStyle = focusStrokeStyle
-      c.stroke()
-    }
+    if (hasNodes) c.fill()
+    return hasNodes
+  }
 
-    c.fillStyle = pal.peach
-    c.beginPath()
-    let hasActive = false
-    for (const node of nodes) {
-      if (node.id !== activeFile) continue
-      const r = nodeRadius(node.degree)
-      c.moveTo(node.x + r, node.y)
-      c.arc(node.x, node.y, r, 0, TAU)
-      hasActive = true
-    }
-    if (hasActive) {
-      c.fill()
-      c.lineWidth = 2 / scale
-      c.strokeStyle = focusStrokeStyle
-      c.stroke()
-    }
+  function strokeFocusedNodes(c: CanvasRenderingContext2D): void {
+    c.lineWidth = 2 / scale
+    c.strokeStyle = focusStrokeStyle
+    c.stroke()
   }
 
   // Labels only where they stay legible: focus nodes always, hubs when zoomed,
@@ -423,7 +472,7 @@ export const GraphView: Component = () => {
 
   function reheat(): void {
     if (reduce) {
-      draw()
+      scheduleDraw()
       return
     }
     alpha = Math.max(alpha, 0.6)
@@ -462,16 +511,23 @@ export const GraphView: Component = () => {
   function pick(sx: number, sy: number): SimNode | null {
     const wx = (sx - offsetX) / scale
     const wy = (sy - offsetY) / scale
+    const gx = Math.floor(wx / HIT_TEST_CELL)
+    const gy = Math.floor(wy / HIT_TEST_CELL)
+    const buckets = currentHitBuckets()
     let best: SimNode | null = null
     let bestD = Infinity
-    for (const node of nodes) {
-      const r = nodeRadius(node.degree) + 4
-      const dx = node.x - wx
-      const dy = node.y - wy
-      const d2 = dx * dx + dy * dy
-      if (d2 <= r * r && d2 < bestD) {
-        bestD = d2
-        best = node
+    for (const [ox, oy] of NEIGHBOR_OFFSETS) {
+      const arr = buckets.get(bucketKey(gx + ox, gy + oy)) ?? NO_NEIGHBORS
+      for (const i of arr) {
+        const node = nodes[i]
+        const r = nodeRadius(node.degree) + PICK_RADIUS_PADDING
+        const dx = node.x - wx
+        const dy = node.y - wy
+        const d2 = dx * dx + dy * dy
+        if (d2 <= r * r && d2 < bestD) {
+          bestD = d2
+          best = node
+        }
       }
     }
     return best
@@ -479,6 +535,7 @@ export const GraphView: Component = () => {
 
   function onPointerDown(e: PointerEvent): void {
     if (!canvas) return
+    cancelScheduledHover()
     canvas.setPointerCapture(e.pointerId)
     const rect = currentCanvasRect()
     if (!rect) return
@@ -509,7 +566,7 @@ export const GraphView: Component = () => {
       dragOrPan(sx, sy)
       return
     }
-    updateHover(canvas, sx, sy)
+    scheduleHover(sx, sy)
   }
 
   function dragOrPan(sx: number, sy: number): void {
@@ -523,11 +580,12 @@ export const GraphView: Component = () => {
       dragNode.y = (sy - offsetY) / scale
       dragNode.vx = 0
       dragNode.vy = 0
+      invalidateHitIndex()
       reheat()
     } else if (didDrag && panning) {
       offsetX += sx - lastX
       offsetY += sy - lastY
-      if (!running) draw()
+      scheduleDraw()
     }
     lastX = sx
     lastY = sy
@@ -538,7 +596,7 @@ export const GraphView: Component = () => {
     if (hit !== hoverNode) {
       hoverNode = hit
       c.style.cursor = hit ? 'pointer' : 'grab'
-      if (!running) draw()
+      scheduleDraw()
     }
   }
 
@@ -560,11 +618,12 @@ export const GraphView: Component = () => {
   }
 
   function onPointerLeave(): void {
+    cancelScheduledHover()
     if (panning || pressNode) return
     if (hoverNode) {
       hoverNode = null
       if (canvas) canvas.style.cursor = 'grab'
-      if (!running) draw()
+      scheduleDraw()
     }
   }
 
@@ -582,7 +641,7 @@ export const GraphView: Component = () => {
     offsetX = sx - wx * scale
     offsetY = sy - wy * scale
     userMoved = true
-    if (!running) draw()
+    scheduleDraw()
   }
 
   function resize(): void {
@@ -665,6 +724,8 @@ export const GraphView: Component = () => {
   onCleanup(() => {
     cancelAnimationFrame(raf)
     cancelAnimationFrame(resizeRaf)
+    cancelAnimationFrame(drawRaf)
+    cancelScheduledHover()
     running = false
     pausedForVisibility = false
     ro?.disconnect()

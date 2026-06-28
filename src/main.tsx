@@ -1,5 +1,7 @@
+const devLoaders = import.meta.glob('./dev/reactGrab.ts')
+
 if (import.meta.env.DEV) {
-  void import('react-grab')
+  void devLoaders['./dev/reactGrab.ts']?.()
 }
 
 import { render } from 'solid-js/web'

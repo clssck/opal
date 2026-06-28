@@ -2,15 +2,20 @@ import { type Component, createMemo, Match, Switch } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { state } from '../store'
 import type { TAbstractFile } from '../types'
-import { getIconTheme } from './registry'
+import type { IconTheme } from './types'
 
 // Resolves the active icon theme for one tree entry and renders it: an inlined
-// SVG (Material) or a lucide glyph tinted via tone-* (Minimal / Colorful). The
-// memos split the discriminated union so each <Match> child gets a narrowed value.
-export const FileIcon: Component<{ entry: TAbstractFile; expanded: boolean }> = (props) => {
+// SVG for loaded asset themes or a lucide glyph for synchronous/fallback themes.
+// Explorer owns the one async theme load for the selected theme; each row stays a
+// synchronous render against the current cached/fallback theme.
+export const FileIcon: Component<{
+  entry: TAbstractFile
+  expanded: boolean
+  theme: IconTheme
+}> = (props) => {
   const resolved = createMemo(() => {
     const e = props.entry
-    return getIconTheme(state.settings.iconTheme).resolve({
+    return props.theme.resolve({
       kind: e.kind,
       name: e.name,
       ext: e.kind === 'file' ? e.ext.toLowerCase() : '',

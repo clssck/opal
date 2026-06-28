@@ -10,6 +10,8 @@ describe('targetNameKey', () => {
     expect(targetNameKey('Foo#Heading')).toBe('foo')
     expect(targetNameKey('Foo^block')).toBe('foo')
     expect(targetNameKey('./sub/Bar')).toBe('bar')
+    expect(targetNameKey('dir/Foo.md#Heading')).toBe('foo')
+    expect(targetNameKey('./sub/Bar.md^block')).toBe('bar')
   })
 })
 

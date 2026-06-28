@@ -1,11 +1,29 @@
-import { DEFAULT_ICON_THEME, type IconThemeId } from './icons/ids'
+import * as v from 'valibot'
+import { DEFAULT_ICON_THEME, ICON_THEME_IDS, type IconThemeId } from './icons/ids'
 import type { CatppuccinColor } from './theme/catppuccin'
 
 // User-tunable appearance, applied as CSS custom properties (see store.applySettings)
 // and persisted locally. No remote/web fonts — only system stacks or a name the
 // user types, keeping the privacy guarantee intact.
 
-export type Accent = CatppuccinColor | 'default'
+export const ACCENT_OPTIONS = [
+  'default',
+  'mauve',
+  'blue',
+  'sapphire',
+  'sky',
+  'teal',
+  'green',
+  'yellow',
+  'peach',
+  'maroon',
+  'red',
+  'pink',
+  'flamingo',
+  'lavender',
+] as const satisfies readonly (CatppuccinColor | 'default')[]
+
+export type Accent = (typeof ACCENT_OPTIONS)[number]
 
 export interface OpalSettings {
   accent: Accent
@@ -42,6 +60,63 @@ export const DEFAULT_SETTINGS: OpalSettings = {
 
 export const SETTINGS_STORAGE_KEY = 'opal-settings'
 
+const OpalSettingsSchema = v.object({
+  accent: v.optional(
+    v.fallback(v.picklist(ACCENT_OPTIONS), DEFAULT_SETTINGS.accent),
+    DEFAULT_SETTINGS.accent,
+  ),
+  iconTheme: v.optional(
+    v.fallback(v.picklist(ICON_THEME_IDS), DEFAULT_SETTINGS.iconTheme),
+    DEFAULT_SETTINGS.iconTheme,
+  ),
+  snippetsPath: v.optional(
+    v.fallback(v.string(), DEFAULT_SETTINGS.snippetsPath),
+    DEFAULT_SETTINGS.snippetsPath,
+  ),
+  fontUi: v.optional(v.fallback(v.string(), DEFAULT_SETTINGS.fontUi), DEFAULT_SETTINGS.fontUi),
+  fontText: v.optional(
+    v.fallback(v.string(), DEFAULT_SETTINGS.fontText),
+    DEFAULT_SETTINGS.fontText,
+  ),
+  fontMono: v.optional(
+    v.fallback(v.string(), DEFAULT_SETTINGS.fontMono),
+    DEFAULT_SETTINGS.fontMono,
+  ),
+  fontSize: v.optional(
+    v.fallback(
+      v.pipe(v.number(), v.finite(), v.integer(), v.minValue(12), v.maxValue(22)),
+      DEFAULT_SETTINGS.fontSize,
+    ),
+    DEFAULT_SETTINGS.fontSize,
+  ),
+  lineWidth: v.optional(
+    v.fallback(
+      v.pipe(v.number(), v.finite(), v.integer(), v.minValue(560), v.maxValue(1100)),
+      DEFAULT_SETTINGS.lineWidth,
+    ),
+    DEFAULT_SETTINGS.lineWidth,
+  ),
+  lineHeight: v.optional(
+    v.fallback(
+      v.pipe(v.number(), v.finite(), v.minValue(1.3), v.maxValue(2.2)),
+      DEFAULT_SETTINGS.lineHeight,
+    ),
+    DEFAULT_SETTINGS.lineHeight,
+  ),
+  headingScale: v.optional(
+    v.fallback(
+      v.pipe(v.number(), v.finite(), v.minValue(0.85), v.maxValue(1.4)),
+      DEFAULT_SETTINGS.headingScale,
+    ),
+    DEFAULT_SETTINGS.headingScale,
+  ),
+})
+
+export function parseStoredSettings(input: unknown): OpalSettings {
+  const result = v.safeParse(OpalSettingsSchema, input)
+  return result.success ? result.output : { ...DEFAULT_SETTINGS }
+}
+
 export interface FontOption {
   label: string
   value: string
@@ -67,21 +142,4 @@ export const FONT_OPTIONS: FontOption[] = [
     label: 'Monospace',
     value: "ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace",
   },
-]
-
-export const ACCENT_OPTIONS: Accent[] = [
-  'default',
-  'mauve',
-  'blue',
-  'sapphire',
-  'sky',
-  'teal',
-  'green',
-  'yellow',
-  'peach',
-  'maroon',
-  'red',
-  'pink',
-  'flamingo',
-  'lavender',
 ]

@@ -57,6 +57,10 @@ export class MetadataClient {
     return this.request<DvPage[]>({ type: 'pages' })
   }
 
+  purgeLocalIndexes(): Promise<void> {
+    return this.request<void>({ type: 'purge-local-indexes' })
+  }
+
   onProgress(cb: (p: IndexProgress) => void): () => void {
     this.progressCbs.add(cb)
     return () => this.progressCbs.delete(cb)

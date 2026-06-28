@@ -19,7 +19,10 @@ import {
 
 // AppShell pulls in the full editor/markdown/KaTeX/highlight.js stack; defer it
 // behind the gate so the StartScreen first paint ships a minimal bundle.
-const AppShell = lazy(() => import('./components/AppShell').then((m) => ({ default: m.AppShell })))
+const appShellLoaders = import.meta.glob<{ AppShell: Component }>('./components/AppShell.tsx')
+const appShellLoader = appShellLoaders['./components/AppShell.tsx']
+if (!appShellLoader) throw new Error('AppShell lazy loader missing')
+const AppShell = lazy(() => appShellLoader().then((m) => ({ default: m.AppShell })))
 
 const App: Component = () => {
   onMount(() => {

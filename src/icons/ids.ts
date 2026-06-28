@@ -2,7 +2,15 @@
 // (no theme/asset modules) so the store, settings, and node tests can reference
 // the id type/default without pulling the SVG glob or lucide components in.
 
-export type IconThemeId = 'material' | 'minimal' | 'colorful' | 'catppuccin' | 'vscode-icons'
+export const ICON_THEME_IDS = [
+  'material',
+  'minimal',
+  'colorful',
+  'catppuccin',
+  'vscode-icons',
+] as const
+
+export type IconThemeId = (typeof ICON_THEME_IDS)[number]
 
 export const DEFAULT_ICON_THEME: IconThemeId = 'material'
 
@@ -15,11 +23,5 @@ export const ICON_THEME_OPTIONS: { id: IconThemeId; label: string }[] = [
 ]
 
 export function isIconThemeId(v: unknown): v is IconThemeId {
-  return (
-    v === 'material' ||
-    v === 'minimal' ||
-    v === 'colorful' ||
-    v === 'catppuccin' ||
-    v === 'vscode-icons'
-  )
+  return typeof v === 'string' && (ICON_THEME_IDS as readonly string[]).includes(v)
 }
