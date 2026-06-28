@@ -12,7 +12,8 @@ import { escapeHtml, loadEmbeddedImages, parseTasks, renderDocument } from '../m
 import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
 import type { TaskItem, TaskPriority } from '../metadata/types'
 import { getMarkdownPostProcessors } from '../plugins/api'
-import { getMetadata, openFileAtHeading, setOverlay, state, toggleTaskAt } from '../store'
+import { getMetadata, openFileAtHeading, setOverlay, state } from '../store'
+import { attachTaskStatusMenu, hideTaskStatusMenu } from '../taskStatusMenu'
 import { resolveIndexForTree } from '../tree'
 import type { TFolder } from '../types'
 import './ReadingView.css'
@@ -139,11 +140,17 @@ function decorateTasks(root: HTMLElement, path: string, content: string): void {
     if (li.closest('.dv-tasklist')) return
     const item = items[taskIndex++]
     if (!item) return
-    const box = li.querySelector('input.task-list-item-checkbox')
+    const box = li.querySelector<HTMLElement>('input.task-list-item-checkbox')
     if (!box) return
     box.setAttribute('data-task-line', String(item.line))
     box.setAttribute('data-task-status', item.status)
-    if (box instanceof HTMLInputElement) box.checked = item.status === 'done'
+    if (box instanceof HTMLInputElement) {
+      box.checked = item.status === 'done'
+      box.disabled = false
+      box.removeAttribute('disabled')
+      box.setAttribute('aria-label', `Set task status: ${item.text}`)
+    }
+    attachTaskStatusMenu(box, { path, line: item.line, status: item.status })
     li.setAttribute('data-task-status', item.status)
     const today = new Date().toLocaleDateString('en-CA')
     const overdue =
@@ -210,13 +217,12 @@ function renderDataviewBlocks(html: string, pages: readonly DvPage[]): string {
   return template.innerHTML
 }
 
-// Interactive task checkbox: drive purely from source, no native toggle.
+// Task boxes are status-palette anchors; prevent a native checkbox toggle if a
+// click bubbles here, but never cycle source state from the delegated handler.
 function handleTaskCheckbox(target: HTMLElement, event: MouseEvent): boolean {
-  if (!(target instanceof HTMLInputElement && target.type === 'checkbox')) return false
+  const box = target.closest('input.task-list-item-checkbox')
+  if (!(box instanceof HTMLInputElement)) return false
   event.preventDefault()
-  const attr = target.getAttribute('data-task-line')
-  const path = state.doc?.path
-  if (attr !== null && path) void toggleTaskAt(path, Number(attr))
   return true
 }
 
@@ -330,6 +336,7 @@ export const ReadingView: Component = () => {
     const result = rendered()
     const el = markdownEl
     if (!el || !result) return
+    hideTaskStatusMenu()
     el.innerHTML = result.html
     decorateTasks(el, result.path, result.content)
     for (const process of getMarkdownPostProcessors()) {
@@ -379,6 +386,7 @@ export const ReadingView: Component = () => {
   })
 
   onCleanup(() => {
+    hideTaskStatusMenu()
     markdownEl?.removeEventListener('click', onClick)
     window.removeEventListener('opal:scroll-to-line', onScrollToLine)
     for (const url of created) URL.revokeObjectURL(url)

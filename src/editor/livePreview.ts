@@ -18,15 +18,8 @@ import { extensionOf, isImagePath } from '../markdown/util'
 import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
 import { resolveLink } from '../metadata/resolve'
 import type { TaskStatus } from '../metadata/types'
-import {
-  getAdapter,
-  getMetadata,
-  openFile,
-  openFileAtHeading,
-  setOverlay,
-  state,
-  toggleTaskAt,
-} from '../store'
+import { getAdapter, getMetadata, openFile, openFileAtHeading, setOverlay, state } from '../store'
+import { attachTaskStatusMenu } from '../taskStatusMenu'
 import { statusFromChar } from '../tasks'
 import { resolveIndexForTree } from '../tree'
 
@@ -174,9 +167,11 @@ class BulletWidget extends WidgetType {
   }
 }
 
-// A checkbox standing in for a "[ ]"/"[x]" task marker. Clicking toggles the
-// task line in the store (Obsidian behavior); the editor ignores the click
-// (default ignoreEvent) so it does not move the cursor or reveal the raw text.
+// A checkbox standing in for a "[ ]"/"[x]" task marker. Hover/focus opens the
+// shared exact-status palette; direct clicks are consumed so the editor does not
+// move the cursor or reveal the raw task marker.
+const taskWidgetDetachers = new WeakMap<HTMLElement, () => void>()
+
 class TaskWidget extends WidgetType {
   constructor(
     readonly status: TaskStatus,
@@ -191,11 +186,17 @@ class TaskWidget extends WidgetType {
     const el = document.createElement('span')
     el.className = 'cm-lp-task'
     el.dataset.status = this.status
-    el.onclick = (e) => {
-      e.preventDefault()
-      if (state.doc) void toggleTaskAt(state.doc.path, this.line)
-    }
+    el.dataset.taskLine = String(this.line)
+    const detach = attachTaskStatusMenu(el, () => {
+      const doc = state.doc
+      return doc ? { path: doc.path, line: this.line, status: this.status } : null
+    })
+    taskWidgetDetachers.set(el, detach)
     return el
+  }
+  destroy(dom: HTMLElement): void {
+    taskWidgetDetachers.get(dom)?.()
+    taskWidgetDetachers.delete(dom)
   }
 }
 

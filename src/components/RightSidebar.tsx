@@ -32,8 +32,8 @@ import {
   type RightTab,
   setOverlay,
   setRightTab,
+  setTaskStatusAt,
   state,
-  toggleTaskAt,
 } from '../store'
 import { focusGroups } from '../tasks'
 import './RightSidebar.css'
@@ -300,8 +300,9 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
       checked={false}
       aria-label={`Complete: ${props.task.text}`}
       onClick={(e) => {
+        e.preventDefault()
         e.stopPropagation()
-        void toggleTaskAt(props.task.path, props.task.line)
+        void setTaskStatusAt(props.task.path, props.task.line, 'done')
       }}
     />
     <button

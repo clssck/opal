@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { focusGroups, parseTasks, toggleTaskDone, toggleTaskLine } from '../src/tasks'
+import {
+  focusGroups,
+  parseTasks,
+  setTaskStatusLine,
+  toggleTaskDone,
+  toggleTaskLine,
+} from '../src/tasks'
 
 describe('parseTasks', () => {
   it('parses Obsidian Tasks emoji metadata', () => {
@@ -41,6 +47,33 @@ describe('toggleTaskDone', () => {
 describe('toggleTaskLine', () => {
   it('flips the box with no date stamp', () => {
     expect(toggleTaskLine('  - [ ] nested', 0)).toBe('  - [x] nested')
+  })
+})
+
+describe('setTaskStatusLine', () => {
+  const today = '2026-06-25'
+
+  it('writes the canonical source marker for each status', () => {
+    expect(setTaskStatusLine('- [x] task ✅ 2026-06-01', 0, 'todo', today)).toBe('- [ ] task')
+    expect(setTaskStatusLine('- [ ] task', 0, 'doing', today)).toBe('- [/] task')
+    expect(setTaskStatusLine('- [ ] task', 0, 'done', today)).toBe('- [x] task ✅ 2026-06-25')
+    expect(setTaskStatusLine('- [ ] task', 0, 'cancelled', today)).toBe('- [-] task')
+  })
+
+  it('preserves an existing done stamp when selecting done again', () => {
+    expect(setTaskStatusLine('- [x] task ✅ 2026-06-01', 0, 'done', today)).toBe(
+      '- [x] task ✅ 2026-06-01',
+    )
+  })
+
+  it('strips existing done stamps from every non-done status', () => {
+    expect(setTaskStatusLine('- [x] task ✅ 2026-06-01', 0, 'todo', today)).toBe('- [ ] task')
+    expect(setTaskStatusLine('- [x] task ✅ 2026-06-01', 0, 'doing', today)).toBe('- [/] task')
+    expect(setTaskStatusLine('- [x] task ✅ 2026-06-01', 0, 'cancelled', today)).toBe('- [-] task')
+  })
+
+  it('returns null for a non-task line', () => {
+    expect(setTaskStatusLine('not a task', 0, 'done', today)).toBeNull()
   })
 })
 

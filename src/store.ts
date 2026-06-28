@@ -2,10 +2,10 @@ import { batch } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { DEFAULT_ICON_THEME, isIconThemeId } from './icons/ids'
 import { MetadataClient } from './metadata'
-import type { IndexProgress } from './metadata/types'
+import type { IndexProgress, TaskStatus } from './metadata/types'
 import { DEFAULT_SETTINGS, type OpalSettings, SETTINGS_STORAGE_KEY } from './settings'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from './snippets'
-import { cycleTaskLine } from './tasks'
+import { cycleTaskLine, setTaskStatusLine } from './tasks'
 import { DEFAULT_FLAVOR, FLAVOR_STORAGE_KEY, type Flavor, isFlavor } from './theme/catppuccin'
 import { findHeadingLine, generateTocList, hasToc, parseHeadings, updateTocInContent } from './toc'
 import { entryNameError, findEntry, findFolder, firstMarkdown, folderNotePath } from './tree'
@@ -751,6 +751,33 @@ export async function toggleTaskAt(path: string, line: number): Promise<void> {
   try {
     const { content, stat } = await adapter.read(path)
     const next = cycleTaskLine(content, line, today)
+    if (next === null) return
+    await adapter.write(path, next, stat)
+    void metadata?.update(path, next)
+  } catch (err) {
+    notify(`Couldn't update task: ${errMsg(err)}`)
+  }
+}
+
+// Set a task anywhere in the vault to an explicit status. Active doc ->
+// in-memory (normal autosave); background file -> read + set +
+// conflict-checked write + reindex.
+export async function setTaskStatusAt(
+  path: string,
+  line: number,
+  status: TaskStatus,
+): Promise<void> {
+  if (!adapter) return
+  await ownership?.whenActive()
+  const today = localToday()
+  if (state.doc?.path === path) {
+    const next = setTaskStatusLine(state.doc.content, line, status, today)
+    if (next !== null) setDocContent(next)
+    return
+  }
+  try {
+    const { content, stat } = await adapter.read(path)
+    const next = setTaskStatusLine(content, line, status, today)
     if (next === null) return
     await adapter.write(path, next, stat)
     void metadata?.update(path, next)

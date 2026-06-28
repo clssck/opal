@@ -27,11 +27,25 @@ const PRIORITIES: [string, TaskPriority][] = [
   ['⏬', 'lowest'],
 ]
 
-// Checkbox chars in click-cycle order: todo -> in progress -> done -> cancelled.
-const STATUS_CYCLE = [' ', '/', 'x', '-']
+// Checkbox statuses in click-cycle order: todo -> in progress -> done -> cancelled.
+const STATUS_CYCLE: TaskStatus[] = ['todo', 'doing', 'done', 'cancelled']
+
 export function statusFromChar(char: string): TaskStatus {
   const c = char.toLowerCase()
   return c === 'x' ? 'done' : c === '/' ? 'doing' : c === '-' ? 'cancelled' : 'todo'
+}
+
+export function statusToChar(status: TaskStatus): ' ' | '/' | 'x' | '-' {
+  switch (status) {
+    case 'doing':
+      return '/'
+    case 'done':
+      return 'x'
+    case 'cancelled':
+      return '-'
+    case 'todo':
+      return ' '
+  }
 }
 
 export interface TaskLine {
@@ -95,6 +109,29 @@ export function toggleTaskDone(content: string, line: number, today: string): st
   return lines.join('\n')
 }
 
+// Set a task's lifecycle state exactly, writing the canonical source marker.
+// Done adds a completion stamp when absent; non-done states remove it.
+export function setTaskStatusLine(
+  content: string,
+  line: number,
+  status: TaskStatus,
+  today: string,
+): string | null {
+  const lines = content.split('\n')
+  if (line < 0 || line >= lines.length) return null
+  const m = TASK_LINE.exec(lines[line])
+  if (!m) return null
+  const afterBracket = m[3].slice(2)
+  const text =
+    status === 'done'
+      ? DONE_RE.test(afterBracket)
+        ? afterBracket
+        : `${afterBracket.trimEnd()} ✅ ${today}`
+      : afterBracket.replace(DONE_STRIP, '')
+  lines[line] = `${m[1]}${statusToChar(status)}] ${text}`
+  return lines.join('\n')
+}
+
 // Advance a task to the next lifecycle state (todo -> doing -> done -> cancelled
 // -> todo). Stamps "✅ <today>" on reaching done, strips it otherwise.
 export function cycleTaskLine(content: string, line: number, today: string): string | null {
@@ -102,12 +139,9 @@ export function cycleTaskLine(content: string, line: number, today: string): str
   if (line < 0 || line >= lines.length) return null
   const m = TASK_LINE.exec(lines[line])
   if (!m) return null
-  const cur = m[2].toLowerCase() === 'x' ? 'x' : m[2]
+  const cur = statusFromChar(m[2])
   const next = STATUS_CYCLE[(STATUS_CYCLE.indexOf(cur) + 1) % STATUS_CYCLE.length]
-  const afterBracket = m[3].slice(2).replace(DONE_STRIP, '')
-  const text = next === 'x' ? `${afterBracket.trimEnd()} ✅ ${today}` : afterBracket
-  lines[line] = `${m[1]}${next}] ${text}`
-  return lines.join('\n')
+  return setTaskStatusLine(content, line, next, today)
 }
 
 export interface TaskMeta {
