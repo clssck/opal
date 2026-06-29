@@ -23,13 +23,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip
 import { cn } from '~/lib/utils'
 import { FileIcon } from '../icons/FileIcon'
 import { getIconTheme, loadIconTheme, resolveIconThemeId } from '../icons/registry'
+import { printNotePdf, type PdfExportMode } from '../pdfExport'
 import {
   createFolderNote,
   deleteEntry,
   moveEntry,
+  notify,
   openCreator,
   openFile,
   parentPath,
+  readNoteForExport,
   renameEntry,
   state,
   toggleFolder,
@@ -166,10 +169,34 @@ export const Explorer: Component = () => {
     if (window.confirm(`Delete ${what}? This can't be undone.`)) void deleteEntry(entry.path)
   }
 
+  const exportPdf = async (path: string, mode: PdfExportMode): Promise<void> => {
+    setMenu(null)
+    try {
+      const { content } = await readNoteForExport(path)
+      await printNotePdf({ path, content, tree: state.tree, mode })
+    } catch (err) {
+      notify(`Couldn't export ${path}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const pdfItems = (path: string): MenuItem[] => [
+    {
+      label: 'Export PDF (paginated)',
+      icon: FileText,
+      onSelect: () => void exportPdf(path, 'paginated'),
+    },
+    {
+      label: 'Export PDF (infinite scroll)',
+      icon: FileText,
+      onSelect: () => void exportPdf(path, 'scroll'),
+    },
+  ]
+
   // --- context-menu builder ----------------------------------------------
   const openMenu = (e: MouseEvent, entry: TAbstractFile): void => {
     e.preventDefault()
     e.stopPropagation()
+    const folderNote = entry.kind === 'folder' ? folderNoteFor(entry.path) : null
     const items: MenuItem[] =
       entry.kind === 'folder'
         ? [
@@ -179,8 +206,8 @@ export const Explorer: Component = () => {
               icon: FolderPlus,
               onSelect: () => openCreator('folder', entry.path),
             },
-            ...(folderNoteFor(entry.path)
-              ? []
+            ...(folderNote
+              ? pdfItems(folderNote)
               : [
                   {
                     label: 'Create folder note',
@@ -194,6 +221,7 @@ export const Explorer: Component = () => {
           ]
         : [
             { label: 'Open', icon: FileText, onSelect: () => void openFile(entry.path) },
+            ...(entry.ext === 'md' ? pdfItems(entry.path) : []),
             { separator: true },
             { label: 'Rename', icon: Pencil, onSelect: () => startRename(entry) },
             { label: 'Delete', icon: Trash2, danger: true, onSelect: () => confirmDelete(entry) },
