@@ -45,7 +45,6 @@
   cursor: col-resize;
 }
 
-
 .opal-left {
   width: var(--sidebar-w);
   flex: 0 0 auto;
