@@ -1,7 +1,7 @@
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
-import { stripComments } from '../src/markdown/obsidian'
 import { type CommentLine, revealedCommentLines } from '../src/editor/livePreviewComments'
+import { stripComments } from '../src/markdown/obsidian'
 
 function revealComments(
   doc: string,

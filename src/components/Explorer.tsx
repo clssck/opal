@@ -23,7 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip
 import { cn } from '~/lib/utils'
 import { FileIcon } from '../icons/FileIcon'
 import { getIconTheme, loadIconTheme, resolveIconThemeId } from '../icons/registry'
-import { printNotePdf, type PdfExportMode } from '../pdfExport'
+import { type PdfExportMode, printNotePdf } from '../pdfExport'
 import {
   createFolderNote,
   deleteEntry,

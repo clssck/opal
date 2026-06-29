@@ -1,5 +1,4 @@
 import readingViewCss from './components/ReadingView.css?raw'
-import { getMetadata } from './store'
 import {
   DATAVIEW_FENCE_RE,
   decorateRenderedTasks,
@@ -11,12 +10,14 @@ import { escapeHtml } from './markdown/util'
 import { resolveLink } from './metadata/resolve'
 import {
   buildExportHeadingIndex,
+  type ExportHeadingIndex,
   exportHrefForSameNoteTarget,
   PDF_EXPORT_TOP_ID,
-  type ExportHeadingIndex,
 } from './pdfExportTargets'
+import { getMetadata } from './store'
 import { resolveIndexForTree } from './tree'
 import type { TFolder } from './types'
+import { createDeferred } from './vault/ownership'
 
 export type PdfExportMode = 'paginated' | 'scroll'
 
@@ -295,22 +296,6 @@ function applyExportHref(
   }
 }
 
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T | PromiseLike<T>) => void
-  reject: (reason?: unknown) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: Deferred<T>['resolve']
-  let reject!: Deferred<T>['reject']
-  const executor = (ok: Deferred<T>['resolve'], fail: Deferred<T>['reject']): void => {
-    resolve = ok
-    reject = fail
-  }
-  const promise = Reflect.construct(Promise, [executor]) as Promise<T>
-  return { promise, resolve, reject }
-}
 async function waitForPrintDocument(doc: Document, win: Window): Promise<void> {
   await waitForDocumentReady(doc)
   await doc.fonts?.ready.catch(() => undefined)
@@ -320,14 +305,14 @@ async function waitForPrintDocument(doc: Document, win: Window): Promise<void> {
 
 function waitForDocumentReady(doc: Document): Promise<void> {
   if (doc.readyState !== 'loading') return Promise.resolve()
-  const { promise, resolve } = deferred<void>()
+  const { promise, resolve } = createDeferred<void>()
   doc.addEventListener('DOMContentLoaded', () => resolve(), { once: true })
   return promise
 }
 
 function waitForImage(img: HTMLImageElement): Promise<void> {
   if (img.complete) return Promise.resolve()
-  const { promise, resolve } = deferred<void>()
+  const { promise, resolve } = createDeferred<void>()
   const done = (): void => {
     img.removeEventListener('load', done)
     img.removeEventListener('error', done)
@@ -339,7 +324,7 @@ function waitForImage(img: HTMLImageElement): Promise<void> {
 }
 
 function waitForAnimationFrame(win: Window): Promise<void> {
-  const { promise, resolve } = deferred<void>()
+  const { promise, resolve } = createDeferred<void>()
   win.requestAnimationFrame(() => resolve())
   return promise
 }
@@ -359,7 +344,7 @@ function injectInfiniteScrollPageSize(doc: Document): void {
 function printFrame(iframe: HTMLIFrameElement, blobs: readonly string[]): Promise<void> {
   const win = iframe.contentWindow
   if (!win) throw new Error('Could not open PDF export frame.')
-  const { promise, resolve } = deferred<void>()
+  const { promise, resolve } = createDeferred<void>()
   let cleaned = false
   let timer: number | undefined
   const cleanup = (): void => {

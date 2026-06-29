@@ -9,11 +9,11 @@ import {
 import {
   DATAVIEW_FENCE_RE,
   decorateRenderedTasks,
+  type RenderedNote,
+  type RenderNoteSource,
   renderNoteHtml,
   renderToc,
   runMarkdownPostProcessors,
-  type RenderedNote,
-  type RenderNoteSource,
 } from '../markdown'
 import { getMetadata, openFileAtHeading, setOverlay, state } from '../store'
 import { attachTaskStatusMenu, hideTaskStatusMenu } from '../taskStatusMenu'
