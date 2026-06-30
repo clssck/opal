@@ -131,17 +131,28 @@ export async function renderNoteHtml(
   return { html, blobs, path: source.path, content: source.content }
 }
 
+// Cross-realm-safe element check: the PDF export decorates nodes living in a
+// separate iframe realm, where `node instanceof Element` from this realm is
+// false. nodeType (a numeric constant) and tagName are realm-agnostic.
+function isListElement(node: Node): boolean {
+  return (
+    node.nodeType === Node.ELEMENT_NODE &&
+    ((node as Element).tagName === 'UL' || (node as Element).tagName === 'OL')
+  )
+}
+
 // Move the task's own inline content into a .task-text span (so completion
 // strike-through never bleeds into nested sub-tasks) and strip raw emoji metadata.
 function buildTaskText(li: Element, box: Element): HTMLSpanElement {
-  const textSpan = document.createElement('span')
+  const doc = li.ownerDocument
+  const textSpan = doc.createElement('span')
   textSpan.className = 'task-text'
   for (const child of [...li.childNodes]) {
     if (child === box) continue
-    if (child instanceof Element && (child.tagName === 'UL' || child.tagName === 'OL')) continue
+    if (isListElement(child)) continue
     textSpan.appendChild(child)
   }
-  const walker = document.createTreeWalker(textSpan, NodeFilter.SHOW_TEXT)
+  const walker = doc.createTreeWalker(textSpan, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const value = node.nodeValue ?? ''
     const cleaned = value.replace(TASK_EMOJI, '').replace(/[ \t]{2,}/g, ' ')
@@ -156,17 +167,18 @@ function buildTaskText(li: Element, box: Element): HTMLSpanElement {
 function appendTaskMeta(textSpan: HTMLSpanElement, item: TaskItem): void {
   const chips = taskChips(item)
   if (chips.length === 0) return
-  const meta = document.createElement('span')
+  const doc = textSpan.ownerDocument
+  const meta = doc.createElement('span')
   meta.className = 'task-meta'
   for (const spec of chips) {
-    const chip = document.createElement('span')
+    const chip = doc.createElement('span')
     chip.className = `task-chip ${spec.cls}`
-    const icon = document.createElement('span')
+    const icon = doc.createElement('span')
     icon.className = 'task-chip-icon'
     icon.textContent = spec.icon
     chip.appendChild(icon)
     if (spec.label) {
-      const label = document.createElement('span')
+      const label = doc.createElement('span')
       label.className = 'task-chip-label'
       label.textContent = spec.label
       chip.appendChild(label)
@@ -194,22 +206,20 @@ export function decorateRenderedTasks(
     if (li.closest('.dv-tasklist')) return
     const item = items[taskIndex++]
     if (!item) return
-    const box = li.querySelector<HTMLElement>('input.task-list-item-checkbox')
+    const box = li.querySelector<HTMLInputElement>('input.task-list-item-checkbox')
     if (!box) return
     box.setAttribute('data-task-line', String(item.line))
     box.setAttribute('data-task-status', item.status)
-    if (box instanceof HTMLInputElement) {
-      box.toggleAttribute('checked', item.status === 'done')
-      box.checked = item.status === 'done'
-      box.disabled = !interactive
-      if (interactive) {
-        box.removeAttribute('disabled')
-        box.setAttribute('aria-label', `Set task status: ${item.text}`)
-        options.onTaskBox?.(box, item)
-      } else {
-        box.setAttribute('disabled', '')
-        box.setAttribute('aria-label', item.text)
-      }
+    box.toggleAttribute('checked', item.status === 'done')
+    box.checked = item.status === 'done'
+    box.disabled = !interactive
+    if (interactive) {
+      box.removeAttribute('disabled')
+      box.setAttribute('aria-label', `Set task status: ${item.text}`)
+      options.onTaskBox?.(box, item)
+    } else {
+      box.setAttribute('disabled', '')
+      box.setAttribute('aria-label', item.text)
     }
     li.setAttribute('data-task-status', item.status)
     const overdue =
@@ -229,6 +239,7 @@ export function decorateRenderedTasks(
 export function renderToc(root: HTMLElement): void {
   const blocks = root.querySelectorAll('pre > code.language-toc')
   if (blocks.length === 0) return
+  const doc = root.ownerDocument
   const headings: HTMLElement[] = []
   root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6').forEach((h, i) => {
     h.dataset.tocId = `toc-${i}`
@@ -238,14 +249,14 @@ export function renderToc(root: HTMLElement): void {
   for (const code of blocks) {
     const pre = code.parentElement
     if (!pre) continue
-    const nav = document.createElement('nav')
+    const nav = doc.createElement('nav')
     nav.className = 'toc'
     if (headings.length === 0) {
       nav.classList.add('toc-empty')
       nav.textContent = 'No headings in this note'
     } else {
       for (const h of headings) {
-        const link = document.createElement('a')
+        const link = doc.createElement('a')
         link.className = 'toc-link'
         link.setAttribute('data-toc-target', h.dataset.tocId ?? '')
         link.style.paddingLeft = `${(Number(h.tagName[1]) - minLevel) * 16}px`

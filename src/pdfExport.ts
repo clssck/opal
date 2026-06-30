@@ -1,3 +1,4 @@
+import katexCss from 'katex/dist/katex.min.css?inline'
 import readingViewCss from './components/ReadingView.css?raw'
 import {
   DATAVIEW_FENCE_RE,
@@ -8,6 +9,7 @@ import {
 } from './markdown/renderNote'
 import { escapeHtml } from './markdown/util'
 import { resolveLink } from './metadata/resolve'
+import { absolutizeCssUrls } from './pdfExportCss'
 import {
   buildExportHeadingIndex,
   type ExportHeadingIndex,
@@ -242,6 +244,7 @@ function printDocumentHtml(path: string, mode: PdfExportMode, html: string): str
 <meta charset="utf-8">
 <title>${escapeHtml(path)} PDF export</title>
 <style>${readingViewCss}</style>
+<style>${absolutizeCssUrls(katexCss, document.baseURI)}</style>
 <style>${EXPORT_CSS}</style>
 </head>
 <body data-mode="${mode}">
