@@ -2,8 +2,9 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as url from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { extensionCandidates } from '../src/icons/match'
 import { ICON_THEME_IDS, ICON_THEME_OPTIONS, isIconThemeId } from '../src/icons/ids'
+import { extensionCandidates } from '../src/icons/match'
+import { catppuccinTheme } from '../src/icons/themes/catppuccin'
 import {
   defaults as catppuccinDefaults,
   fileExtensions as catppuccinFileExtensions,
@@ -170,6 +171,14 @@ describe('resolveCatppuccinIconId', () => {
     expect(resolveCatppuccinIconId(folder('src', true))).toBe('folder_src_open')
     expect(resolveCatppuccinIconId(folder('whatever'))).toBe('_folder')
     expect(resolveCatppuccinIconId(file('mystery.xyz'))).toBe('_file')
+  })
+
+  it('uses mocha SVGs when the app theme is not a Catppuccin flavor', () => {
+    const githubDark = catppuccinTheme.resolve({ ...file('package.json'), flavor: 'github-dark' })
+    const mocha = catppuccinTheme.resolve({ ...file('package.json'), flavor: 'mocha' })
+
+    expect(githubDark.markup).toBeTruthy()
+    expect(githubDark.markup).toBe(mocha.markup)
   })
 })
 

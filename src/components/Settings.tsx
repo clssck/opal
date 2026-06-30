@@ -188,7 +188,7 @@ export const Settings: Component = () => {
           <h3 class="settings-h">Appearance</h3>
 
           <div class="settings-row">
-            <span class="settings-label">Flavor</span>
+            <span class="settings-label">Theme</span>
             <div class="settings-swatches">
               <For each={FLAVORS}>
                 {(f) => (

@@ -1,15 +1,15 @@
-// Catppuccin — the single source of truth for Opal's palette.
-// Official hex values for all four flavors. theme.css mirrors these as CSS
-// custom properties for the DOM; JS consumers (CodeMirror theme, canvas graph)
-// read them from here.
+// Theme palettes — Catppuccin flavors plus Opal-specific themes.
+// theme.css mirrors these as CSS custom properties for the DOM; JS consumers
+// (CodeMirror theme, canvas graph) read them from here.
 
-export type Flavor = 'latte' | 'frappe' | 'macchiato' | 'mocha'
+export type Flavor = 'latte' | 'frappe' | 'macchiato' | 'mocha' | 'github-dark'
 
 export const FLAVORS: { id: Flavor; label: string; dark: boolean }[] = [
   { id: 'latte', label: 'Latte', dark: false },
   { id: 'frappe', label: 'Frappé', dark: true },
   { id: 'macchiato', label: 'Macchiato', dark: true },
   { id: 'mocha', label: 'Mocha', dark: true },
+  { id: 'github-dark', label: 'GitHub Dark', dark: true },
 ]
 
 export type CatppuccinColor =
@@ -155,11 +155,41 @@ export const PALETTES: Record<Flavor, Palette> = {
     mantle: '#181825',
     crust: '#11111b',
   },
+  'github-dark': {
+    rosewater: '#ffa198',
+    flamingo: '#ff7b72',
+    pink: '#db61a2',
+    mauve: '#2f81f7',
+    red: '#f85149',
+    maroon: '#ff7b72',
+    peach: '#db6d28',
+    yellow: '#d29922',
+    green: '#3fb950',
+    teal: '#39c5cf',
+    sky: '#58a6ff',
+    sapphire: '#1f6feb',
+    blue: '#2f81f7',
+    lavender: '#58a6ff',
+    text: '#e6edf3',
+    subtext1: '#c9d1d9',
+    subtext0: '#7d8590',
+    overlay2: '#7d8590',
+    overlay1: '#6e7681',
+    overlay0: '#30363d',
+    surface2: '#30363d',
+    surface1: '#21262d',
+    surface0: '#161b22',
+    base: '#0d1117',
+    mantle: '#161b22',
+    crust: '#010409',
+  },
 }
 
 export const DEFAULT_FLAVOR: Flavor = 'mocha'
 export const FLAVOR_STORAGE_KEY = 'opal-flavor'
 
 export function isFlavor(v: unknown): v is Flavor {
-  return v === 'latte' || v === 'frappe' || v === 'macchiato' || v === 'mocha'
+  return (
+    v === 'latte' || v === 'frappe' || v === 'macchiato' || v === 'mocha' || v === 'github-dark'
+  )
 }
