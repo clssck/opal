@@ -1,4 +1,4 @@
-// Apply the saved Catppuccin flavor before first paint (avoids a flash).
+// Apply the saved theme before first paint (avoids a flash).
 // Loaded as an external 'self' script so the production CSP needs no inline
 // allowance for scripts.
 ; (function() {

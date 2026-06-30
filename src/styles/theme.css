@@ -1,5 +1,5 @@
-/* Catppuccin raw palettes — mirror of src/theme/catppuccin.ts.
-   Flavor is selected via <html data-flavor="..."> (set pre-paint in index.html). */
+/* Theme raw palettes — mirror of src/theme/catppuccin.ts.
+   Theme is selected via <html data-flavor="..."> (set pre-paint in index.html). */
 
 html[data-flavor="latte"] {
   --ctp-rosewater: #dc8a78;
@@ -116,6 +116,35 @@ html[data-flavor="mocha"] {
   --ctp-base: #1e1e2e;
   --ctp-mantle: #181825;
   --ctp-crust: #11111b;
+}
+
+html[data-flavor="github-dark"] {
+  --ctp-rosewater: #ffa198;
+  --ctp-flamingo: #ff7b72;
+  --ctp-pink: #db61a2;
+  --ctp-mauve: #2f81f7;
+  --ctp-red: #f85149;
+  --ctp-maroon: #ff7b72;
+  --ctp-peach: #db6d28;
+  --ctp-yellow: #d29922;
+  --ctp-green: #3fb950;
+  --ctp-teal: #39c5cf;
+  --ctp-sky: #58a6ff;
+  --ctp-sapphire: #1f6feb;
+  --ctp-blue: #2f81f7;
+  --ctp-lavender: #58a6ff;
+  --ctp-text: #e6edf3;
+  --ctp-subtext1: #c9d1d9;
+  --ctp-subtext0: #7d8590;
+  --ctp-overlay2: #7d8590;
+  --ctp-overlay1: #6e7681;
+  --ctp-overlay0: #30363d;
+  --ctp-surface2: #30363d;
+  --ctp-surface1: #21262d;
+  --ctp-surface0: #161b22;
+  --ctp-base: #0d1117;
+  --ctp-mantle: #161b22;
+  --ctp-crust: #010409;
 }
 
 :root {

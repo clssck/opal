@@ -15,8 +15,8 @@ export const FlavorMenu: Component = () => (
   <DropdownMenu placement="bottom-end">
     <DropdownMenuTrigger
       class={buttonVariants({ variant: 'ghost', size: 'icon' })}
-      title="Catppuccin flavor"
-      aria-label="Catppuccin flavor"
+      title="Theme"
+      aria-label="Theme"
     >
       <Palette size={18} />
     </DropdownMenuTrigger>

@@ -11,7 +11,7 @@ export interface IconCtx {
   ext: string
   /** Folder open state (ignored for files). */
   expanded: boolean
-  /** Active Catppuccin flavor; only the Catppuccin pack reads it (others ignore). */
+  /** Active app theme id; icon packs may ignore or coerce it. */
   flavor?: Flavor
 }
 

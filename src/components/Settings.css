@@ -1,6 +1,6 @@
 /* Settings modal. Reuses .ov-backdrop (Overlay.css) for the scrim; the panel is
    bespoke because it's a scrolling form rather than a command list. Colors come
-   only from theme tokens, so it stays correct across all four flavors. */
+   only from theme tokens, so it stays correct across all themes. */
 
 .settings-window {
   position: fixed;
@@ -124,7 +124,7 @@
   color: var(--red);
 }
 
-/* --- swatches (flavor + accent) --- */
+/* --- swatches (theme + accent) --- */
 
 .settings-swatches {
   flex: 1;
