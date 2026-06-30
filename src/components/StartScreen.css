@@ -46,7 +46,6 @@
   gap: 8px;
 }
 
-
 .start-reopen-primary {
   flex: 1 1 auto;
   min-width: 0;
@@ -122,6 +121,41 @@
   outline-offset: 2px;
 }
 
+.start-changes {
+  width: min(100%, 340px);
+  margin: -2px auto 2px;
+  text-align: left;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 56%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.start-changes-summary {
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.start-changes-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.start-changes-list {
+  margin: 0;
+  padding: 0 12px 10px 28px;
+}
+
+.start-changes-item {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .start-security-card {
   width: min(560px, 92vw);
   gap: 16px;
@@ -142,7 +176,7 @@
 
 .start-back:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--surface0) 70%, transparent);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
 
 .start-back:focus-visible {
@@ -179,7 +213,7 @@
 
 .start-security-item {
   padding: 12px;
-  background: color-mix(in srgb, var(--surface0) 62%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }

@@ -275,6 +275,15 @@ export function getMetadata(): MetadataClient | null {
   return metadata
 }
 
+export async function readNoteForExport(path: string): Promise<{ path: string; content: string }> {
+  if (state.doc?.path === path && state.doc.dirty) {
+    return { path, content: state.doc.content }
+  }
+  if (!adapter) throw new Error('No vault is open.')
+  const { content } = await adapter.read(path)
+  return { path, content }
+}
+
 export async function forgetVaultOnThisDevice(): Promise<void> {
   if (adapter && !(await flushPendingSaveAsync())) {
     throw new Error(
@@ -802,7 +811,7 @@ export function dismissNotice(): void {
   setState('notice', null)
 }
 
-function notify(message: string): void {
+export function notify(message: string): void {
   setState('notice', message)
 }
 

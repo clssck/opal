@@ -13,8 +13,8 @@ import {
   setDocContent,
   state,
 } from '../store'
-import { ExistsError, type VaultAdapter } from '../vault/adapter'
 import { PALETTES } from '../theme/catppuccin'
+import { ExistsError, type VaultAdapter } from '../vault/adapter'
 import { EditorToolbar } from './EditorToolbar'
 import './EditorPane.css'
 
