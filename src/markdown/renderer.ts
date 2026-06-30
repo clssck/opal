@@ -1,5 +1,4 @@
 import DOMPurify from 'dompurify'
-import hljs from 'highlight.js/lib/common'
 import katex from 'katex'
 import MarkdownIt from 'markdown-it'
 import footnote from 'markdown-it-footnote'
@@ -7,24 +6,8 @@ import taskLists from 'markdown-it-task-lists'
 import texmath from 'markdown-it-texmath'
 import 'katex/dist/katex.min.css'
 import type { ResolveIndex } from '../metadata/resolve'
+import { highlightCodeBlock } from './codeBlock'
 import { obsidianPlugin, type RenderContext } from './obsidian'
-import { escapeHtml } from './util'
-
-// Syntax-highlight fenced code locally (highlight.js), never a remote theme —
-// token colors are themed via Catppuccin CSS variables in ReadingView.css.
-function highlightCode(code: string, lang: string): string {
-  let inner = ''
-  try {
-    inner =
-      lang && hljs.getLanguage(lang)
-        ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-        : escapeHtml(code)
-  } catch {
-    inner = escapeHtml(code)
-  }
-  const langClass = lang ? ` language-${escapeHtml(lang)}` : ''
-  return `<pre class="hljs"><code class="hljs${langClass}">${inner}</code></pre>`
-}
 
 const TASK_FENCE = /^\s*(```|~~~)/
 const TASK_ALT_STATUS = /^([ \t>]*(?:[-*+]|\d+[.)])[ \t]+\[)[/-](\] )/
@@ -50,7 +33,7 @@ const md = new MarkdownIt({
   html: true,
   linkify: true,
   typographer: true,
-  highlight: highlightCode,
+  highlight: highlightCodeBlock,
 })
 
 md.use(footnote)

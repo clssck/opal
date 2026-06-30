@@ -36,6 +36,11 @@ export function extensionOf(path: string): string {
   return path.slice(dot + 1).toLowerCase()
 }
 
+export function isYamlPath(path: string): boolean {
+  const ext = extensionOf(path)
+  return ext === 'yaml' || ext === 'yml'
+}
+
 export function isImagePath(path: string): boolean {
   return IMAGE_EXTENSIONS.includes(extensionOf(path))
 }
