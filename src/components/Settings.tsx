@@ -1,9 +1,9 @@
 import { X } from 'lucide-solid'
-import { type Component, createSignal, For, Show } from 'solid-js'
+import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { Button } from '~/components/ui/button'
 import { Slider } from '~/components/ui/slider'
 import { ICON_THEME_OPTIONS } from '../icons/ids'
-import { ACCENT_OPTIONS, FONT_OPTIONS } from '../settings'
+import { ACCENT_OPTIONS, FONT_OPTIONS, type SettingsWindowBounds } from '../settings'
 import {
   forgetVaultOnThisDevice,
   openSnippetsFile,
@@ -11,6 +11,7 @@ import {
   setFlavor,
   setSetting,
   setSettingsOpen,
+  setSettingsWindowBounds,
   state,
 } from '../store'
 import { FLAVORS, PALETTES } from '../theme/catppuccin'
@@ -22,19 +23,42 @@ import './Settings.css'
 type FontKey = 'fontUi' | 'fontText' | 'fontMono'
 
 const SETTINGS_MARGIN = 12
-const SETTINGS_WIDTH = 420
+const SETTINGS_DEFAULT_WIDTH = 420
+const SETTINGS_DEFAULT_HEIGHT = 640
+const SETTINGS_MIN_WIDTH = 320
+const SETTINGS_MIN_HEIGHT = 300
 
-function initialSettingsPos(): { x: number; y: number } {
-  const width = Math.min(SETTINGS_WIDTH, window.innerWidth - SETTINGS_MARGIN * 2)
+
+function clampSettingsBounds(bounds: SettingsWindowBounds): SettingsWindowBounds {
+  const maxWidth = Math.max(SETTINGS_MIN_WIDTH, window.innerWidth - SETTINGS_MARGIN * 2)
+  const maxHeight = Math.max(SETTINGS_MIN_HEIGHT, window.innerHeight - SETTINGS_MARGIN * 2)
+  const width = Math.round(Math.min(maxWidth, Math.max(SETTINGS_MIN_WIDTH, bounds.width)))
+  const height = Math.round(Math.min(maxHeight, Math.max(SETTINGS_MIN_HEIGHT, bounds.height)))
+  const maxX = Math.max(SETTINGS_MARGIN, window.innerWidth - width - SETTINGS_MARGIN)
+  const maxY = Math.max(SETTINGS_MARGIN, window.innerHeight - height - SETTINGS_MARGIN)
+  return {
+    x: Math.round(Math.min(maxX, Math.max(SETTINGS_MARGIN, bounds.x))),
+    y: Math.round(Math.min(maxY, Math.max(SETTINGS_MARGIN, bounds.y))),
+    width,
+    height,
+  }
+}
+
+function defaultSettingsBounds(): SettingsWindowBounds {
+  const width = Math.min(SETTINGS_DEFAULT_WIDTH, window.innerWidth - SETTINGS_MARGIN * 2)
+  const height = Math.min(SETTINGS_DEFAULT_HEIGHT, window.innerHeight - SETTINGS_MARGIN * 2)
   const y =
     window.innerWidth <= 520
       ? SETTINGS_MARGIN
-      : Math.min(64, Math.max(SETTINGS_MARGIN, window.innerHeight - 80))
-  return {
+      : Math.min(64, Math.max(SETTINGS_MARGIN, window.innerHeight - height - SETTINGS_MARGIN))
+  return clampSettingsBounds({
     x: Math.max(SETTINGS_MARGIN, window.innerWidth - width - SETTINGS_MARGIN),
     y,
-  }
+    width,
+    height,
+  })
 }
+
 
 const FontRow: Component<{ label: string; field: FontKey }> = (props) => (
   <div class="settings-row settings-row-stack">
@@ -65,10 +89,31 @@ const FontRow: Component<{ label: string; field: FontKey }> = (props) => (
 export const Settings: Component = () => {
   // Non-modal floating window: drag it by the header, keep it open while you
   // watch the theme/layout change live behind it.
-  const [pos, setPos] = createSignal(initialSettingsPos())
+  const [bounds, setBounds] = createSignal(
+    state.settings.settingsWindowBounds
+      ? clampSettingsBounds(state.settings.settingsWindowBounds)
+      : defaultSettingsBounds(),
+  )
   let win: HTMLDivElement | undefined
   const [privacyBusy, setPrivacyBusy] = createSignal(false)
   const [privacyError, setPrivacyError] = createSignal<string | null>(null)
+
+  const commitBounds = (next: SettingsWindowBounds): void => {
+    const clamped = clampSettingsBounds(next)
+    setBounds(clamped)
+    setSettingsWindowBounds(clamped)
+  }
+
+  const resetAllSettings = (): void => {
+    resetSettings()
+    setBounds(defaultSettingsBounds())
+  }
+
+  onMount(() => {
+    const onViewportResize = () => setBounds((current) => clampSettingsBounds(current))
+    window.addEventListener('resize', onViewportResize)
+    onCleanup(() => window.removeEventListener('resize', onViewportResize))
+  })
 
   const onForgetVault = async (): Promise<void> => {
     setPrivacyBusy(true)
@@ -90,47 +135,101 @@ export const Settings: Component = () => {
 
     const startX = e.clientX
     const startY = e.clientY
-    const origin = pos()
-    const width = el.offsetWidth
-    const maxX = Math.max(8, window.innerWidth - width - 8)
-    let pendingDx = 0
-    let pendingDy = 0
+    const origin = bounds()
+    let pending = origin
     let rafId: number | undefined
 
-    const nextDelta = (ev: PointerEvent) => {
-      const x = Math.max(8, Math.min(maxX, origin.x + ev.clientX - startX))
-      const y = Math.max(8, Math.min(window.innerHeight - 44, origin.y + ev.clientY - startY))
-      pendingDx = x - origin.x
-      pendingDy = y - origin.y
+    const nextBounds = (ev: PointerEvent) => {
+      pending = clampSettingsBounds({
+        ...origin,
+        x: origin.x + ev.clientX - startX,
+        y: origin.y + ev.clientY - startY,
+      })
     }
     const schedule = () => {
       if (rafId !== undefined) return
       rafId = requestAnimationFrame(() => {
         rafId = undefined
-        el.style.transform = `translate(${pendingDx}px, ${pendingDy}px)`
+        el.style.transform = `translate(${pending.x - origin.x}px, ${pending.y - origin.y}px)`
       })
     }
     const move = (ev: PointerEvent) => {
-      nextDelta(ev)
+      nextBounds(ev)
       schedule()
     }
-    const up = (ev: PointerEvent) => {
-      nextDelta(ev)
+    const finish = (ev: PointerEvent) => {
+      nextBounds(ev)
       if (rafId !== undefined) {
         cancelAnimationFrame(rafId)
         rafId = undefined
       }
-      setPos({ x: origin.x + pendingDx, y: origin.y + pendingDy })
+      commitBounds(pending)
       el.style.transform = 'none'
       el.classList.remove('is-dragging')
       window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
     }
 
     el.classList.add('is-dragging')
     handle.setPointerCapture(e.pointerId)
     window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+  }
+
+  const onResizeStart = (e: PointerEvent) => {
+    const handle = e.currentTarget
+    const el = win
+    if (!(handle instanceof HTMLElement) || !el) return
+    e.preventDefault()
+    e.stopPropagation()
+
+    const startX = e.clientX
+    const startY = e.clientY
+    const origin = bounds()
+    let pending = origin
+    let rafId: number | undefined
+
+    const nextBounds = (ev: PointerEvent) => {
+      pending = clampSettingsBounds({
+        ...origin,
+        width: origin.width + ev.clientX - startX,
+        height: origin.height + ev.clientY - startY,
+      })
+    }
+    const schedule = () => {
+      if (rafId !== undefined) return
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined
+        el.style.left = `${pending.x}px`
+        el.style.top = `${pending.y}px`
+        el.style.width = `${pending.width}px`
+        el.style.height = `${pending.height}px`
+      })
+    }
+    const move = (ev: PointerEvent) => {
+      nextBounds(ev)
+      schedule()
+    }
+    const finish = (ev: PointerEvent) => {
+      nextBounds(ev)
+      if (rafId !== undefined) {
+        cancelAnimationFrame(rafId)
+        rafId = undefined
+      }
+      commitBounds(pending)
+      el.classList.remove('is-resizing')
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+    }
+
+    el.classList.add('is-resizing')
+    handle.setPointerCapture(e.pointerId)
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
   }
 
   return (
@@ -139,7 +238,12 @@ export const Settings: Component = () => {
       class="settings-window"
       role="dialog"
       aria-label="Settings"
-      style={{ left: `${pos().x}px`, top: `${pos().y}px` }}
+      style={{
+        left: `${bounds().x}px`,
+        top: `${bounds().y}px`,
+        width: `${bounds().width}px`,
+        height: `${bounds().height}px`,
+      }}
     >
       <header class="settings-header" onPointerDown={onDragStart}>
         <span class="settings-title">Settings</span>
@@ -362,10 +466,11 @@ export const Settings: Component = () => {
       </div>
 
       <footer class="settings-footer">
-        <Button type="button" variant="secondary" onClick={() => resetSettings()}>
+        <Button type="button" variant="secondary" onClick={resetAllSettings}>
           Reset to defaults
         </Button>
       </footer>
+      <div class="settings-resize-handle" aria-hidden="true" onPointerDown={onResizeStart} />
     </div>
   )
 }

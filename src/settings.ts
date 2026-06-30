@@ -25,6 +25,13 @@ export const ACCENT_OPTIONS = [
 
 export type Accent = (typeof ACCENT_OPTIONS)[number]
 
+export interface SettingsWindowBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface OpalSettings {
   accent: Accent
   /** File-explorer icon theme (see src/icons). */
@@ -43,6 +50,8 @@ export interface OpalSettings {
   lineHeight: number
   /** Heading size ramp multiplier. */
   headingScale: number
+  /** Floating Settings window bounds in CSS pixels; null = default placement. */
+  settingsWindowBounds: SettingsWindowBounds | null
 }
 
 export const DEFAULT_SETTINGS: OpalSettings = {
@@ -56,9 +65,17 @@ export const DEFAULT_SETTINGS: OpalSettings = {
   lineWidth: 760,
   lineHeight: 1.7,
   headingScale: 1,
+  settingsWindowBounds: null,
 }
 
 export const SETTINGS_STORAGE_KEY = 'opal-settings'
+
+const SettingsWindowBoundsSchema = v.object({
+  x: v.pipe(v.number(), v.finite()),
+  y: v.pipe(v.number(), v.finite()),
+  width: v.pipe(v.number(), v.finite(), v.minValue(1)),
+  height: v.pipe(v.number(), v.finite(), v.minValue(1)),
+})
 
 const OpalSettingsSchema = v.object({
   accent: v.optional(
@@ -109,6 +126,10 @@ const OpalSettingsSchema = v.object({
       DEFAULT_SETTINGS.headingScale,
     ),
     DEFAULT_SETTINGS.headingScale,
+  ),
+  settingsWindowBounds: v.optional(
+    v.fallback(v.nullable(SettingsWindowBoundsSchema), DEFAULT_SETTINGS.settingsWindowBounds),
+    DEFAULT_SETTINGS.settingsWindowBounds,
   ),
 })
 

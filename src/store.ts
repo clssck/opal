@@ -5,6 +5,7 @@ import type { IndexProgress, TaskStatus } from './metadata/types'
 import {
   DEFAULT_SETTINGS,
   type OpalSettings,
+  type SettingsWindowBounds,
   parseStoredSettings,
   SETTINGS_STORAGE_KEY,
 } from './settings'
@@ -867,6 +868,11 @@ export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSett
   applySettings(state.settings)
   persistSettings()
   if (key === 'snippetsPath') void loadSnippets()
+}
+
+export function setSettingsWindowBounds(bounds: SettingsWindowBounds | null): void {
+  setState('settings', 'settingsWindowBounds', bounds)
+  persistSettings()
 }
 
 export function resetSettings(): void {

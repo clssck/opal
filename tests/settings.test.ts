@@ -21,6 +21,7 @@ const validStoredSettings: OpalSettings = {
   lineWidth: 900,
   lineHeight: 1.8,
   headingScale: 1.15,
+  settingsWindowBounds: { x: 40, y: 48, width: 520, height: 460 },
 }
 
 describe('parseStoredSettings', () => {
@@ -88,6 +89,13 @@ describe('parseStoredSettings', () => {
         expect(parseStoredSettings({ [setting]: value })[setting]).toBe(value)
       }
     }
+  })
+
+  it('preserves nullable settings window bounds', () => {
+    const bounds = { x: 32.5, y: 48, width: 512, height: 420 }
+
+    expect(parseStoredSettings({ settingsWindowBounds: bounds }).settingsWindowBounds).toEqual(bounds)
+    expect(parseStoredSettings({ settingsWindowBounds: null }).settingsWindowBounds).toBeNull()
   })
 
   it('keeps defaults for missing keys in partial invalid persisted objects', () => {
@@ -161,6 +169,26 @@ describe('parseStoredSettings', () => {
           [setting]: DEFAULT_SETTINGS[setting],
         })
       }
+    }
+  })
+
+  it('falls back invalid settings window bounds to null', () => {
+    const invalidBounds = [
+      true,
+      {},
+      { x: 0, y: 0, width: 420 },
+      { x: 0, y: 0, width: 0, height: 420 },
+      { x: Number.NaN, y: 0, width: 420, height: 420 },
+      { x: 0, y: 0, width: 420, height: Number.POSITIVE_INFINITY },
+    ]
+
+    for (const settingsWindowBounds of invalidBounds) {
+      expect(
+        parseStoredSettings({
+          ...validStoredSettings,
+          settingsWindowBounds,
+        }).settingsWindowBounds,
+      ).toBeNull()
     }
   })
 })
