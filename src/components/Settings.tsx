@@ -29,10 +29,12 @@ const SETTINGS_MIN_WIDTH = 320
 const SETTINGS_MIN_HEIGHT = 300
 
 function clampSettingsBounds(bounds: SettingsWindowBounds): SettingsWindowBounds {
-  const maxWidth = Math.max(SETTINGS_MIN_WIDTH, window.innerWidth - SETTINGS_MARGIN * 2)
-  const maxHeight = Math.max(SETTINGS_MIN_HEIGHT, window.innerHeight - SETTINGS_MARGIN * 2)
-  const width = Math.round(Math.min(maxWidth, Math.max(SETTINGS_MIN_WIDTH, bounds.width)))
-  const height = Math.round(Math.min(maxHeight, Math.max(SETTINGS_MIN_HEIGHT, bounds.height)))
+  const availWidth = Math.max(1, window.innerWidth - SETTINGS_MARGIN * 2)
+  const availHeight = Math.max(1, window.innerHeight - SETTINGS_MARGIN * 2)
+  const minWidth = Math.min(SETTINGS_MIN_WIDTH, availWidth)
+  const minHeight = Math.min(SETTINGS_MIN_HEIGHT, availHeight)
+  const width = Math.round(Math.min(availWidth, Math.max(minWidth, bounds.width)))
+  const height = Math.round(Math.min(availHeight, Math.max(minHeight, bounds.height)))
   const maxX = Math.max(SETTINGS_MARGIN, window.innerWidth - width - SETTINGS_MARGIN)
   const maxY = Math.max(SETTINGS_MARGIN, window.innerHeight - height - SETTINGS_MARGIN)
   return {
