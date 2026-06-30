@@ -118,6 +118,16 @@ export const StartScreen: Component = () => {
             <button type="button" class="start-privacy-link" onClick={() => setShowSecurity(true)}>
               Privacy / Security
             </button>
+            <details class="start-changes">
+              <summary class="start-changes-summary">Recent changes</summary>
+              <ul class="start-changes-list">
+                <li class="start-changes-item">Privacy notes now explain local vault access.</li>
+                <li class="start-changes-item">
+                  Saved access and local caches can be cleared together.
+                </li>
+                <li class="start-changes-item">Unsupported browsers get a clearer demo path.</li>
+              </ul>
+            </details>
 
             <Show when={restorable()}>
               {(r) => (
