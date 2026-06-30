@@ -7,6 +7,7 @@ import {
   type OpalSettings,
   parseStoredSettings,
   SETTINGS_STORAGE_KEY,
+  type SettingsWindowBounds,
 } from './settings'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from './snippets'
 import { cycleTaskLine, setTaskStatusLine } from './tasks'
@@ -867,6 +868,11 @@ export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSett
   applySettings(state.settings)
   persistSettings()
   if (key === 'snippetsPath') void loadSnippets()
+}
+
+export function setSettingsWindowBounds(bounds: SettingsWindowBounds | null): void {
+  setState('settings', 'settingsWindowBounds', bounds)
+  persistSettings()
 }
 
 export function resetSettings(): void {
