@@ -94,7 +94,9 @@ describe('parseStoredSettings', () => {
   it('preserves nullable settings window bounds', () => {
     const bounds = { x: 32.5, y: 48, width: 512, height: 420 }
 
-    expect(parseStoredSettings({ settingsWindowBounds: bounds }).settingsWindowBounds).toEqual(bounds)
+    expect(parseStoredSettings({ settingsWindowBounds: bounds }).settingsWindowBounds).toEqual(
+      bounds,
+    )
     expect(parseStoredSettings({ settingsWindowBounds: null }).settingsWindowBounds).toBeNull()
   })
 

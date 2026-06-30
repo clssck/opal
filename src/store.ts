@@ -5,9 +5,9 @@ import type { IndexProgress, TaskStatus } from './metadata/types'
 import {
   DEFAULT_SETTINGS,
   type OpalSettings,
-  type SettingsWindowBounds,
   parseStoredSettings,
   SETTINGS_STORAGE_KEY,
+  type SettingsWindowBounds,
 } from './settings'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from './snippets'
 import { cycleTaskLine, setTaskStatusLine } from './tasks'

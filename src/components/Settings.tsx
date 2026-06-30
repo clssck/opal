@@ -28,7 +28,6 @@ const SETTINGS_DEFAULT_HEIGHT = 640
 const SETTINGS_MIN_WIDTH = 320
 const SETTINGS_MIN_HEIGHT = 300
 
-
 function clampSettingsBounds(bounds: SettingsWindowBounds): SettingsWindowBounds {
   const maxWidth = Math.max(SETTINGS_MIN_WIDTH, window.innerWidth - SETTINGS_MARGIN * 2)
   const maxHeight = Math.max(SETTINGS_MIN_HEIGHT, window.innerHeight - SETTINGS_MARGIN * 2)
@@ -58,7 +57,6 @@ function defaultSettingsBounds(): SettingsWindowBounds {
     height,
   })
 }
-
 
 const FontRow: Component<{ label: string; field: FontKey }> = (props) => (
   <div class="settings-row settings-row-stack">
