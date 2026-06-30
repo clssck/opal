@@ -1,4 +1,4 @@
-import { DEFAULT_ICON_THEME, isIconThemeId, type IconThemeId } from './ids'
+import { DEFAULT_ICON_THEME, type IconThemeId, isIconThemeId } from './ids'
 import { colorfulTheme, minimalTheme } from './themes/lucide'
 import type { IconTheme } from './types'
 

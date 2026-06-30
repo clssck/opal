@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { ICON_THEME_IDS } from '../src/icons/ids'
 import {
   ACCENT_OPTIONS,
   DEFAULT_SETTINGS,
-  parseStoredSettings,
   type OpalSettings,
+  parseStoredSettings,
 } from '../src/settings'
-import { ICON_THEME_IDS } from '../src/icons/ids'
 
 type NumericSetting = 'fontSize' | 'lineWidth' | 'lineHeight' | 'headingScale'
 type StringSetting = 'snippetsPath' | 'fontUi' | 'fontText' | 'fontMono'

@@ -2,8 +2,8 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as url from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { extensionCandidates } from '../src/icons/match'
 import { ICON_THEME_IDS, ICON_THEME_OPTIONS, isIconThemeId } from '../src/icons/ids'
+import { extensionCandidates } from '../src/icons/match'
 import {
   defaults as catppuccinDefaults,
   fileExtensions as catppuccinFileExtensions,
