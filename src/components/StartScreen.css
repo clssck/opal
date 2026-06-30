@@ -126,7 +126,7 @@
   margin: -2px auto 2px;
   text-align: left;
   color: var(--text-muted);
-  background: color-mix(in srgb, var(--surface0) 56%, transparent);
+  background: color-mix(in srgb, var(--surface) 56%, transparent);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -176,7 +176,7 @@
 
 .start-back:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--surface0) 70%, transparent);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
 
 .start-back:focus-visible {
@@ -213,7 +213,7 @@
 
 .start-security-item {
   padding: 12px;
-  background: color-mix(in srgb, var(--surface0) 62%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
