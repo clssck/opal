@@ -1,5 +1,5 @@
 import { X } from 'lucide-solid'
-import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { type Component, createSignal, For, type JSX, onCleanup, onMount, Show } from 'solid-js'
 import { Button } from '~/components/ui/button'
 import { Slider } from '~/components/ui/slider'
 import { ICON_THEME_OPTIONS } from '../icons/ids'
@@ -23,8 +23,8 @@ import './Settings.css'
 type FontKey = 'fontUi' | 'fontText' | 'fontMono'
 
 const SETTINGS_MARGIN = 12
-const SETTINGS_DEFAULT_WIDTH = 420
-const SETTINGS_DEFAULT_HEIGHT = 640
+const SETTINGS_DEFAULT_WIDTH = 720
+const SETTINGS_DEFAULT_HEIGHT = 680
 const SETTINGS_MIN_WIDTH = 320
 const SETTINGS_MIN_HEIGHT = 300
 
@@ -60,10 +60,27 @@ function defaultSettingsBounds(): SettingsWindowBounds {
   })
 }
 
+const SettingsSection: Component<{
+  title: string
+  description?: string
+  class?: string
+  children?: JSX.Element
+}> = (props) => (
+  <section class={`settings-section${props.class ? ` ${props.class}` : ''}`}>
+    <div class="settings-section-header">
+      <h3 class="settings-h">{props.title}</h3>
+      <Show when={props.description}>
+        <p class="settings-description">{props.description}</p>
+      </Show>
+    </div>
+    <div class="settings-section-content">{props.children}</div>
+  </section>
+)
+
 const FontRow: Component<{ label: string; field: FontKey }> = (props) => (
   <div class="settings-row settings-row-stack">
     <span class="settings-label">{props.label}</span>
-    <div class="settings-font">
+    <div class="settings-control settings-font">
       <select
         class="settings-select"
         aria-label={props.label}
@@ -246,12 +263,16 @@ export const Settings: Component = () => {
       }}
     >
       <header class="settings-header" onPointerDown={onDragStart}>
-        <span class="settings-title">Settings</span>
+        <div class="settings-heading">
+          <span class="settings-title">Settings</span>
+          <span class="settings-subtitle">Tune appearance, writing, and layout preferences.</span>
+        </div>
         <Button
           variant="ghost"
           size="icon"
           class="h-7 w-7"
           title="Close (Esc)"
+          aria-label="Close settings"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => setSettingsOpen(false)}
         >
@@ -260,212 +281,230 @@ export const Settings: Component = () => {
       </header>
 
       <div class="settings-body">
-        <section class="settings-section settings-privacy">
-          <h3 class="settings-h">Privacy &amp; safety</h3>
-          <p class="settings-privacy-summary">
-            Saved vault access and Opal’s local search/index cache live in this browser. Use this
-            action to revoke the saved folder handle and clear Opal’s local cache without deleting
-            vault files.
-          </p>
-          <div class="settings-privacy-action">
-            <Button
-              type="button"
-              variant="secondary"
-              class="settings-forget-btn"
-              disabled={privacyBusy()}
-              onClick={() => void onForgetVault()}
-            >
-              {privacyBusy() ? 'Forgetting…' : 'Forget this browser’s saved vault access/cache'}
-            </Button>
-            <p class="settings-privacy-note">
-              Full Privacy / Security details are on the vault selector before folder access.
-            </p>
-            <Show when={privacyError()}>
-              <p class="settings-error" role="alert">
-                {privacyError()}
+        <div class="settings-grid">
+          <SettingsSection
+            title="Privacy & safety"
+            class="settings-section-wide settings-privacy"
+            description="Local vault access and search data stay on this device."
+          >
+            <div class="settings-privacy-layout">
+              <p class="settings-privacy-summary">
+                Saved vault access and Opal’s local search/index cache live in this browser. Use
+                this action to revoke the saved folder handle and clear Opal’s local cache without
+                deleting vault files.
               </p>
-            </Show>
-          </div>
-        </section>
+              <div class="settings-privacy-action">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  class="settings-forget-btn"
+                  disabled={privacyBusy()}
+                  onClick={() => void onForgetVault()}
+                >
+                  {privacyBusy() ? 'Forgetting…' : 'Forget this browser’s saved vault access/cache'}
+                </Button>
+                <p class="settings-privacy-note">
+                  Full Privacy / Security details are on the vault selector before folder access.
+                </p>
+                <Show when={privacyError()}>
+                  <p class="settings-error" role="alert">
+                    {privacyError()}
+                  </p>
+                </Show>
+              </div>
+            </div>
+          </SettingsSection>
 
-        <section class="settings-section">
-          <h3 class="settings-h">Appearance</h3>
+          <SettingsSection
+            title="Appearance"
+            description="Keep Opal’s palette in sync with your preferred accent and icon style."
+          >
+            <div class="settings-row">
+              <span class="settings-label">Theme</span>
+              <div class="settings-control settings-swatches">
+                <For each={FLAVORS}>
+                  {(f) => (
+                    <button
+                      type="button"
+                      class="settings-swatch settings-swatch-flavor"
+                      classList={{ active: state.flavor === f.id }}
+                      title={f.label}
+                      aria-pressed={state.flavor === f.id}
+                      style={{
+                        background: PALETTES[f.id].base,
+                        'border-color': PALETTES[f.id].surface2,
+                      }}
+                      onClick={() => setFlavor(f.id)}
+                    >
+                      <span
+                        class="settings-swatch-dot"
+                        style={{ background: PALETTES[f.id].mauve }}
+                      />
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
 
-          <div class="settings-row">
-            <span class="settings-label">Theme</span>
-            <div class="settings-swatches">
-              <For each={FLAVORS}>
-                {(f) => (
-                  <button
-                    type="button"
-                    class="settings-swatch settings-swatch-flavor"
-                    classList={{ active: state.flavor === f.id }}
-                    title={f.label}
-                    aria-pressed={state.flavor === f.id}
-                    style={{
-                      background: PALETTES[f.id].base,
-                      'border-color': PALETTES[f.id].surface2,
-                    }}
-                    onClick={() => setFlavor(f.id)}
-                  >
-                    <span
-                      class="settings-swatch-dot"
-                      style={{ background: PALETTES[f.id].mauve }}
+            <div class="settings-row">
+              <span class="settings-label">Accent</span>
+              <div class="settings-control settings-swatches">
+                <For each={ACCENT_OPTIONS}>
+                  {(a) => (
+                    <button
+                      type="button"
+                      class="settings-swatch settings-swatch-accent"
+                      classList={{ active: state.settings.accent === a }}
+                      title={a}
+                      aria-pressed={state.settings.accent === a}
+                      style={{ background: a === 'default' ? 'var(--accent)' : `var(--ctp-${a})` }}
+                      onClick={() => setSetting('accent', a)}
                     />
-                  </button>
-                )}
-              </For>
+                  )}
+                </For>
+              </div>
             </div>
-          </div>
 
-          <div class="settings-row">
-            <span class="settings-label">Accent</span>
-            <div class="settings-swatches">
-              <For each={ACCENT_OPTIONS}>
-                {(a) => (
-                  <button
-                    type="button"
-                    class="settings-swatch settings-swatch-accent"
-                    classList={{ active: state.settings.accent === a }}
-                    title={a}
-                    aria-pressed={state.settings.accent === a}
-                    style={{ background: a === 'default' ? 'var(--accent)' : `var(--ctp-${a})` }}
-                    onClick={() => setSetting('accent', a)}
-                  />
-                )}
-              </For>
+            <div class="settings-row">
+              <span class="settings-label">Icons</span>
+              <div class="settings-control settings-seg">
+                <For each={ICON_THEME_OPTIONS}>
+                  {(t) => (
+                    <button
+                      type="button"
+                      class="settings-seg-btn"
+                      classList={{ active: state.settings.iconTheme === t.id }}
+                      aria-pressed={state.settings.iconTheme === t.id}
+                      onClick={() => setSetting('iconTheme', t.id)}
+                    >
+                      {t.label}
+                    </button>
+                  )}
+                </For>
+              </div>
             </div>
-          </div>
+          </SettingsSection>
 
-          <div class="settings-row">
-            <span class="settings-label">Icons</span>
-            <div class="settings-seg">
-              <For each={ICON_THEME_OPTIONS}>
-                {(t) => (
-                  <button
-                    type="button"
-                    class="settings-seg-btn"
-                    classList={{ active: state.settings.iconTheme === t.id }}
-                    aria-pressed={state.settings.iconTheme === t.id}
-                    onClick={() => setSetting('iconTheme', t.id)}
-                  >
-                    {t.label}
-                  </button>
-                )}
-              </For>
+          <SettingsSection
+            title="Writing tools"
+            description="Point Opal at a local snippets file for text expansion."
+          >
+            <div class="settings-row settings-row-stack">
+              <span class="settings-label">Snippets file</span>
+              <div class="settings-control settings-font">
+                <input
+                  class="settings-text"
+                  aria-label="Snippets file"
+                  type="text"
+                  spellcheck={false}
+                  autocomplete="off"
+                  placeholder="snippets.yaml"
+                  value={state.settings.snippetsPath}
+                  onInput={(e) => setSetting('snippetsPath', e.currentTarget.value)}
+                />
+                <span class="settings-help">
+                  YAML file of "trigger: expansion" lines (e.g. btw: by the way). Triggers must be
+                  letters, numbers, or underscore. The file is created on first open.
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  class="settings-snippets-btn"
+                  onClick={() => void openSnippetsFile()}
+                >
+                  Create / open snippets file
+                </Button>
+              </div>
             </div>
-          </div>
-        </section>
+          </SettingsSection>
 
-        <section class="settings-section">
-          <h3 class="settings-h">Fonts</h3>
-          <FontRow label="Interface" field="fontUi" />
-          <FontRow label="Reading" field="fontText" />
-          <FontRow label="Monospace" field="fontMono" />
+          <SettingsSection
+            title="Typography"
+            class="settings-section-wide"
+            description="Use preset stacks or type a local font family for each surface."
+          >
+            <FontRow label="Interface" field="fontUi" />
+            <FontRow label="Reading" field="fontText" />
+            <FontRow label="Monospace" field="fontMono" />
 
-          <div class="settings-row">
-            <span class="settings-label">Font size</span>
-            <div class="flex min-w-0 flex-1 items-center gap-3">
-              <Slider
-                class="min-w-0 flex-1"
-                aria-label="Font size"
-                minValue={12}
-                maxValue={22}
-                step={1}
-                value={[state.settings.fontSize]}
-                onChange={(v) => setSetting('fontSize', v[0])}
-              />
-              <span class="settings-val">{state.settings.fontSize}px</span>
+            <div class="settings-row">
+              <span class="settings-label">Font size</span>
+              <div class="settings-control settings-slider-control">
+                <Slider
+                  class="settings-slider"
+                  aria-label="Font size"
+                  minValue={12}
+                  maxValue={22}
+                  step={1}
+                  value={[state.settings.fontSize]}
+                  onChange={(v) => setSetting('fontSize', v[0])}
+                />
+                <span class="settings-val">{state.settings.fontSize}px</span>
+              </div>
             </div>
-          </div>
-        </section>
+          </SettingsSection>
 
-        <section class="settings-section">
-          <h3 class="settings-h">Editor</h3>
-
-          <div class="settings-row settings-row-stack">
-            <span class="settings-label">Snippets file</span>
-            <div class="settings-font">
-              <input
-                class="settings-text"
-                aria-label="Snippets file"
-                type="text"
-                spellcheck={false}
-                autocomplete="off"
-                placeholder="snippets.yaml"
-                value={state.settings.snippetsPath}
-                onInput={(e) => setSetting('snippetsPath', e.currentTarget.value)}
-              />
-              <span style={{ 'font-size': '12px', color: 'var(--text-muted)' }}>
-                YAML file of "trigger: expansion" lines (e.g. btw: by the way). Triggers must be
-                letters, numbers, or underscore. The file is created on first open.
-              </span>
-              <Button
-                type="button"
-                variant="secondary"
-                class="mt-2 self-start"
-                onClick={() => void openSnippetsFile()}
-              >
-                Create / open snippets file
-              </Button>
+          <SettingsSection
+            title="Reading layout"
+            class="settings-section-wide"
+            description="Adjust measure, rhythm, and heading scale for the editor."
+          >
+            <div class="settings-row">
+              <span class="settings-label">Line width</span>
+              <div class="settings-control settings-slider-control">
+                <Slider
+                  class="settings-slider"
+                  aria-label="Line width"
+                  minValue={560}
+                  maxValue={1100}
+                  step={10}
+                  value={[state.settings.lineWidth]}
+                  onChange={(v) => setSetting('lineWidth', v[0])}
+                />
+                <span class="settings-val">{state.settings.lineWidth}px</span>
+              </div>
             </div>
-          </div>
-        </section>
 
-        <section class="settings-section">
-          <h3 class="settings-h">Layout</h3>
-
-          <div class="settings-row">
-            <span class="settings-label">Line width</span>
-            <div class="flex min-w-0 flex-1 items-center gap-3">
-              <Slider
-                class="min-w-0 flex-1"
-                aria-label="Line width"
-                minValue={560}
-                maxValue={1100}
-                step={10}
-                value={[state.settings.lineWidth]}
-                onChange={(v) => setSetting('lineWidth', v[0])}
-              />
-              <span class="settings-val">{state.settings.lineWidth}px</span>
+            <div class="settings-row">
+              <span class="settings-label">Line height</span>
+              <div class="settings-control settings-slider-control">
+                <Slider
+                  class="settings-slider"
+                  aria-label="Line height"
+                  minValue={1.3}
+                  maxValue={2.2}
+                  step={0.05}
+                  value={[state.settings.lineHeight]}
+                  onChange={(v) => setSetting('lineHeight', v[0])}
+                />
+                <span class="settings-val">{state.settings.lineHeight.toFixed(2)}</span>
+              </div>
             </div>
-          </div>
 
-          <div class="settings-row">
-            <span class="settings-label">Line height</span>
-            <div class="flex min-w-0 flex-1 items-center gap-3">
-              <Slider
-                class="min-w-0 flex-1"
-                aria-label="Line height"
-                minValue={1.3}
-                maxValue={2.2}
-                step={0.05}
-                value={[state.settings.lineHeight]}
-                onChange={(v) => setSetting('lineHeight', v[0])}
-              />
-              <span class="settings-val">{state.settings.lineHeight.toFixed(2)}</span>
+            <div class="settings-row">
+              <span class="settings-label">Heading scale</span>
+              <div class="settings-control settings-slider-control">
+                <Slider
+                  class="settings-slider"
+                  aria-label="Heading scale"
+                  minValue={0.85}
+                  maxValue={1.4}
+                  step={0.05}
+                  value={[state.settings.headingScale]}
+                  onChange={(v) => setSetting('headingScale', v[0])}
+                />
+                <span class="settings-val">{state.settings.headingScale.toFixed(2)}×</span>
+              </div>
             </div>
-          </div>
-
-          <div class="settings-row">
-            <span class="settings-label">Heading scale</span>
-            <div class="flex min-w-0 flex-1 items-center gap-3">
-              <Slider
-                class="min-w-0 flex-1"
-                aria-label="Heading scale"
-                minValue={0.85}
-                maxValue={1.4}
-                step={0.05}
-                value={[state.settings.headingScale]}
-                onChange={(v) => setSetting('headingScale', v[0])}
-              />
-              <span class="settings-val">{state.settings.headingScale.toFixed(2)}×</span>
-            </div>
-          </div>
-        </section>
+          </SettingsSection>
+        </div>
       </div>
 
       <footer class="settings-footer">
+        <div class="settings-footer-copy">
+          <span class="settings-footer-title">Need a clean slate?</span>
+          <span class="settings-footer-text">Restore default preferences and window size.</span>
+        </div>
         <Button type="button" variant="secondary" onClick={resetAllSettings}>
           Reset to defaults
         </Button>
