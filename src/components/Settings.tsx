@@ -386,32 +386,6 @@ export const Settings: Component = () => {
           </SettingsSection>
 
           <SettingsSection
-            title="Typography"
-            class="settings-section-wide"
-            description="Use preset stacks or type a local font family for each surface."
-          >
-            <FontRow label="Interface" field="fontUi" />
-            <FontRow label="Reading" field="fontText" />
-            <FontRow label="Monospace" field="fontMono" />
-
-            <div class="settings-row">
-              <span class="settings-label">Font size</span>
-              <div class="settings-control settings-slider-control">
-                <Slider
-                  class="settings-slider"
-                  aria-label="Font size"
-                  minValue={12}
-                  maxValue={22}
-                  step={1}
-                  value={[state.settings.fontSize]}
-                  onChange={(v) => setSetting('fontSize', v[0])}
-                />
-                <span class="settings-val">{state.settings.fontSize}px</span>
-              </div>
-            </div>
-          </SettingsSection>
-
-          <SettingsSection
             title="Writing tools"
             description="Point Opal at a local snippets file for text expansion."
           >
@@ -440,6 +414,32 @@ export const Settings: Component = () => {
                 >
                   Create / open snippets file
                 </Button>
+              </div>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Typography"
+            class="settings-section-wide"
+            description="Use preset stacks or type a local font family for each surface."
+          >
+            <FontRow label="Interface" field="fontUi" />
+            <FontRow label="Reading" field="fontText" />
+            <FontRow label="Monospace" field="fontMono" />
+
+            <div class="settings-row">
+              <span class="settings-label">Font size</span>
+              <div class="settings-control settings-slider-control">
+                <Slider
+                  class="settings-slider"
+                  aria-label="Font size"
+                  minValue={12}
+                  maxValue={22}
+                  step={1}
+                  value={[state.settings.fontSize]}
+                  onChange={(v) => setSetting('fontSize', v[0])}
+                />
+                <span class="settings-val">{state.settings.fontSize}px</span>
               </div>
             </div>
           </SettingsSection>
