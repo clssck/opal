@@ -5,10 +5,11 @@ import type { TaskItem, TaskPriority } from '../metadata/types'
 import { getMarkdownPostProcessors } from '../plugins/api'
 import { resolveIndexForTree } from '../tree'
 import type { TFolder } from '../types'
+import { highlightCodeBlock } from './codeBlock'
 import { loadEmbeddedImages } from './embeds'
 import { renderDocument } from './renderer'
 import { parseTasks } from './tasks'
-import { escapeHtml } from './util'
+import { escapeHtml, isYamlPath } from './util'
 
 export interface RenderNoteSource {
   content: string
@@ -116,6 +117,17 @@ export async function renderNoteHtml(
   source: RenderNoteSource,
   pages: readonly DvPage[] | Promise<readonly DvPage[]> = [],
 ): Promise<RenderedNote> {
+  // YAML files are standalone code documents, not Markdown notes: render before
+  // frontmatter stripping or embed/dataview/page processing can reinterpret them.
+  if (isYamlPath(source.path)) {
+    return {
+      html: DOMPurify.sanitize(highlightCodeBlock(source.content, 'yaml')),
+      blobs: [],
+      path: source.path,
+      content: source.content,
+    }
+  }
+
   const { data, body, lineOffset } = parseFrontmatter(source.content)
   const resolve = resolveIndexForTree(source.tree)
   const [{ images, blobs }, pageList] = await Promise.all([
