@@ -142,21 +142,20 @@ describe('autoClosingBrackets', () => {
   })
 
   it.each([
-    ['reuses auto-inserted wikilink closers when accepting a completion', false],
-    ['adds wikilink closers when accepting without trailing closers', true],
-  ] as const)('%s', (_name, removeTrailingClosers) => {
+    ['reuses two auto-inserted wikilink closers when accepting a completion', 0],
+    ['normalizes one trailing wikilink closer when accepting a completion', 1],
+    ['adds wikilink closers when accepting without trailing closers', 2],
+  ] as const)('%s', (_name, removedTrailingClosers) => {
     const autoClosed = typeText(typeText(createState(), '['), '[')
 
     expectDocAndCursor(autoClosed, '[[]]', 2)
 
-    const completionState = removeTrailingClosers
-      ? autoClosed.update({
-          changes: {
-            from: autoClosed.selection.main.head,
-            to: autoClosed.doc.length,
-          },
-        }).state
-      : autoClosed
+    const completionState = autoClosed.update({
+      changes: {
+        from: autoClosed.doc.length - removedTrailingClosers,
+        to: autoClosed.doc.length,
+      },
+    }).state
     const completed = acceptNameCompletion(completionState)
 
     expectDocAndCursor(completed, '[[Name]]', 8)

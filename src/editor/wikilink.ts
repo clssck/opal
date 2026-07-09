@@ -22,10 +22,11 @@ function applyWikilinkCompletion(
   from: number,
   to: number,
 ) {
-  const replaceTo =
-    view.state.sliceDoc(to, to + WIKILINK_CLOSE.length) === WIKILINK_CLOSE
-      ? to + WIKILINK_CLOSE.length
-      : to
+  const trailing = view.state.sliceDoc(to, to + WIKILINK_CLOSE.length)
+  let trailingCloseCount = 0
+  if (trailing.startsWith(']')) trailingCloseCount = 1
+  if (trailing === WIKILINK_CLOSE) trailingCloseCount = WIKILINK_CLOSE.length
+  const replaceTo = to + trailingCloseCount
 
   view.dispatch({
     ...insertCompletionText(view.state, `${completion.label}${WIKILINK_CLOSE}`, from, replaceTo),
