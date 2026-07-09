@@ -2,6 +2,8 @@ import {
   type Completion,
   type CompletionContext,
   type CompletionResult,
+  insertCompletionText,
+  pickedCompletion,
   startCompletion,
 } from '@codemirror/autocomplete'
 import { EditorView } from '@codemirror/view'
@@ -12,6 +14,25 @@ import { collectFiles } from '../tree'
 const WIKILINK_OPEN = /\[\[([^\]\n]*)$/
 const STILL_OPEN = /^[^\]\n]*$/
 
+const WIKILINK_CLOSE = ']]'
+
+function applyWikilinkCompletion(
+  view: EditorView,
+  completion: Completion,
+  from: number,
+  to: number,
+) {
+  const replaceTo =
+    view.state.sliceDoc(to, to + WIKILINK_CLOSE.length) === WIKILINK_CLOSE
+      ? to + WIKILINK_CLOSE.length
+      : to
+
+  view.dispatch({
+    ...insertCompletionText(view.state, `${completion.label}${WIKILINK_CLOSE}`, from, replaceTo),
+    annotations: pickedCompletion.of(completion),
+  })
+}
+
 export function wikilinkCompletions(context: CompletionContext): CompletionResult | null {
   const open = context.matchBefore(WIKILINK_OPEN)
   if (!open) return null
@@ -21,8 +42,8 @@ export function wikilinkCompletions(context: CompletionContext): CompletionResul
     label: file.basename,
     detail: file.path,
     type: 'text',
-    // Insert the name and close the brackets, Obsidian-style.
-    apply: `${file.basename}]]`,
+    // Reuse closing brackets already inserted by closeBrackets().
+    apply: applyWikilinkCompletion,
   }))
   return { from: open.from + 2, options, validFor: STILL_OPEN }
 }
