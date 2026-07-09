@@ -1,9 +1,14 @@
-import { acceptCompletion, autocompletion } from '@codemirror/autocomplete'
+import {
+  acceptCompletion,
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+} from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import type { LanguageDescription } from '@codemirror/language'
 import { searchKeymap } from '@codemirror/search'
-import type { Extension } from '@codemirror/state'
+import { EditorState, type Extension, Prec } from '@codemirror/state'
 import {
   drawSelection,
   EditorView,
@@ -36,6 +41,14 @@ export function markdownExtension(codeLanguages: readonly LanguageDescription[] 
   return markdown({ codeLanguages, extensions: [Table] })
 }
 
+export const autoClosingBrackets: Extension = [
+  Prec.highest(
+    EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '<'] } }]),
+  ),
+  closeBrackets(),
+  keymap.of(closeBracketsKeymap),
+]
+
 export const baseExtensions: Extension[] = [
   EditorView.lineWrapping,
   history(),
@@ -47,6 +60,7 @@ export const baseExtensions: Extension[] = [
     interactionDelay: 0,
   }),
   wikilinkTrigger,
+  autoClosingBrackets,
   keymap.of([
     { key: 'Tab', run: acceptCompletion },
     formatBinding('Mod-b', 'bold'),
