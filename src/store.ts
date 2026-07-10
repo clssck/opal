@@ -10,6 +10,16 @@ import {
   type SettingsWindowBounds,
 } from './settings'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from './snippets'
+import { createOpenRequestGate } from './store-tab-race'
+import {
+  closeTab as closeTabModel,
+  deleteTabPaths,
+  limitTabs,
+  type OpenTab,
+  openTab,
+  pinTab as pinTabModel,
+  renameTabPaths,
+} from './tabs'
 import { cycleTaskLine, setTaskStatusLine } from './tasks'
 import { DEFAULT_FLAVOR, FLAVOR_STORAGE_KEY, type Flavor, isFlavor } from './theme/catppuccin'
 import { findHeadingLine, generateTocList, hasToc, parseHeadings, updateTocInContent } from './toc'
@@ -65,6 +75,7 @@ export interface OpalState {
   tree: TFolder | null
   activeFile: string | null
   doc: OpenDoc | null
+  tabs: OpenTab[]
   mode: ViewMode
   flavor: Flavor
   leftWidth: number
@@ -97,6 +108,7 @@ const [state, setState] = createStore<OpalState>({
   tree: null,
   activeFile: null,
   doc: null,
+  tabs: [],
   mode: loadMode(),
   flavor: initialFlavor(),
   leftWidth: loadLeftWidth(),
@@ -128,6 +140,8 @@ let adapter: VaultAdapter | null = null
 let metadata: MetadataClient | null = null
 let ownership: VaultOwnership | null = null
 let saveTimer: number | undefined
+let tabActivitySeq = 0
+const openRequests = createOpenRequestGate()
 
 let metadataStartScheduled = false
 let metadataInitFinished = false
@@ -276,6 +290,65 @@ export function getMetadata(): MetadataClient | null {
   return metadata
 }
 
+function nextTabActivity(): number {
+  tabActivitySeq += 1
+  return tabActivitySeq
+}
+
+function tabLimitOptions() {
+  return { enabled: state.settings.tabOpenLimitEnabled, limit: state.settings.tabOpenLimit }
+}
+
+function setTabsForOpenedPath(path: string, preview: boolean): void {
+  setState('tabs', (tabs) =>
+    openTab(tabs, {
+      path,
+      preview,
+      reusePreview: state.settings.tabReusePreview,
+      activePath: path,
+      activatedAt: nextTabActivity(),
+      limit: tabLimitOptions(),
+    }),
+  )
+}
+
+function clearActiveFile(): void {
+  batch(() => {
+    setState('activeFile', null)
+    setState('doc', null)
+    setState('conflictPath', null)
+  })
+}
+
+function pathWithin(path: string | null, target: string): boolean {
+  return path === target || path?.startsWith(`${target}/`) === true
+}
+
+function renamedOpenPath(path: string | null, from: string, to: string): string | null {
+  if (path === null) return null
+  if (path === from) return to
+  const prefix = `${from}/`
+  return path.startsWith(prefix) ? `${to}${path.slice(from.length)}` : path
+}
+
+function applyOpenPathRename(from: string, to: string): string | null {
+  const active = state.activeFile
+  const docPath = state.doc?.path ?? null
+  const conflict = state.conflictPath
+  const nextActive = renamedOpenPath(active, from, to)
+  const nextDocPath = renamedOpenPath(docPath, from, to)
+  const nextConflict = renamedOpenPath(conflict, from, to)
+
+  if (nextActive === active && nextDocPath === docPath && nextConflict === conflict) return null
+
+  batch(() => {
+    if (nextActive !== active) setState('activeFile', nextActive)
+    if (state.doc && nextDocPath !== docPath) setState('doc', 'path', nextDocPath ?? state.doc.path)
+    if (nextConflict !== conflict) setState('conflictPath', nextConflict)
+  })
+  return nextActive !== active ? nextActive : null
+}
+
 export async function readNoteForExport(path: string): Promise<{ path: string; content: string }> {
   if (state.doc?.path === path && state.doc.dirty) {
     return { path, content: state.doc.content }
@@ -310,6 +383,7 @@ export async function forgetVaultOnThisDevice(): Promise<void> {
 }
 
 function resetVaultSession(): void {
+  openRequests.invalidate()
   cancelPendingSave()
   ownership?.dispose()
   ownership = null
@@ -325,6 +399,7 @@ function resetVaultSession(): void {
     setState('tree', null)
     setState('activeFile', null)
     setState('doc', null)
+    setState('tabs', [])
     setState('conflictPath', null)
     setState('notice', null)
     setState('index', { indexed: 0, total: 0, done: true })
@@ -343,11 +418,16 @@ function resetVaultSession(): void {
 export async function openVault(next: VaultAdapter): Promise<void> {
   ownership?.dispose()
   ownership = null
+  openRequests.invalidate()
   batch(() => {
     setState('status', 'opening')
     setState('vaultName', next.name)
     setState('vaultKind', next.kind)
     setState('active', true)
+    setState('activeFile', null)
+    setState('doc', null)
+    setState('tabs', [])
+    setState('conflictPath', null)
     setState('expanded', {})
     setState('snippets', [])
   })
@@ -397,19 +477,50 @@ export async function refreshTree(): Promise<void> {
 }
 
 export async function openFile(path: string): Promise<void> {
+  const request = openRequests.begin(path)
   if (!adapter) return
   if (!(await flushPendingSaveAsync())) return // keep current note open to resolve its conflict
+  if (!openRequests.isCurrent(request)) return
   try {
     const { content, stat } = await adapter.read(path)
+    if (!openRequests.isCurrent(request)) return
     batch(() => {
       setState('doc', { path, content, stat, dirty: false })
       setState('activeFile', path)
       setState('conflictPath', null)
+      setTabsForOpenedPath(path, state.settings.tabReusePreview)
     })
     markMarkdownOpenedForMetadata(path, content)
   } catch (err) {
+    if (!openRequests.isCurrent(request)) return
     notify(`Couldn't open ${path}: ${errMsg(err)}`)
   }
+}
+
+export async function closeTab(path: string): Promise<void> {
+  if (state.activeFile !== path) {
+    openRequests.invalidatePath(path)
+    const result = closeTabModel(
+      state.tabs,
+      path,
+      state.activeFile,
+      state.settings.tabCloseBehavior,
+    )
+    setState('tabs', result.tabs)
+    return
+  }
+
+  const closeRequest = openRequests.begin(path)
+  if (!(await flushPendingSaveAsync())) return
+  if (!openRequests.isCurrent(closeRequest)) return
+  const result = closeTabModel(state.tabs, path, state.activeFile, state.settings.tabCloseBehavior)
+  setState('tabs', result.tabs)
+  clearActiveFile()
+  if (result.nextPath) await openFile(result.nextPath)
+}
+
+export function pinTab(path: string): void {
+  setState('tabs', (tabs) => pinTabModel(tabs, path))
 }
 
 // Open `path` (if not already active) then scroll to a `#heading` anchor, if any.
@@ -428,6 +539,7 @@ export async function openFileAtHeading(path: string, anchor: string | null): Pr
 export function setDocContent(content: string): void {
   if (!state.doc) return
   batch(() => {
+    setState('tabs', (tabs) => pinTabModel(tabs, state.doc?.path ?? ''))
     setState('doc', 'content', content)
     setState('doc', 'dirty', true)
   })
@@ -526,14 +638,19 @@ export async function reloadFromDisk(): Promise<void> {
       return
     }
     // The file was deleted on disk; drop it from the UI.
+    openRequests.invalidate()
     removeMetadata(path)
     await refreshTree()
     if (state.doc?.path === path) {
-      batch(() => {
-        setState('doc', null)
-        setState('activeFile', null)
-        setState('conflictPath', null)
-      })
+      const result = deleteTabPaths(
+        state.tabs,
+        path,
+        state.activeFile,
+        state.settings.tabCloseBehavior,
+      )
+      setState('tabs', result.tabs)
+      clearActiveFile()
+      if (result.nextPath) await openFile(result.nextPath)
     }
     notify(`"${path}" was deleted on disk.`)
   }
@@ -577,9 +694,11 @@ export async function createNote(folderPath: string, name: string): Promise<bool
     const stat = await adapter.create(path, '')
     await refreshTree()
     updateMetadata(path, '')
+    openRequests.invalidate()
     batch(() => {
       setState('doc', { path, content: '', stat, dirty: false })
       setState('activeFile', path)
+      setTabsForOpenedPath(path, false)
       setState('mode', 'live')
     })
     markMarkdownOpenedForMetadata(path, '')
@@ -621,13 +740,13 @@ export async function createFolder(parent: string, name: string): Promise<boolea
 
 export async function renameEntry(from: string, to: string): Promise<void> {
   if (!adapter || from === to) return
+  openRequests.invalidate()
   await ownership?.whenActive()
-  const wasActive = state.activeFile === from || state.activeFile?.startsWith(`${from}/`)
+  const wasActive = pathWithin(state.activeFile, from)
   if (wasActive && !(await flushPendingSaveAsync())) {
     notify('Resolve the edit conflict on this note before moving it.')
     return
   }
-  let newActive = wasActive && state.activeFile ? to + state.activeFile.slice(from.length) : null
   // Renaming a folder with a name-matched folder note (Folder/Folder.md) should
   // follow-rename that note so it stays the folder note of the new folder.
   const renameFolderNote =
@@ -646,13 +765,18 @@ export async function renameEntry(from: string, to: string): Promise<void> {
       ) {
         await adapter.rename(candidate, renamedNote)
         movedNote = candidate
-        if (newActive === candidate) newActive = renamedNote
       }
     }
     await refreshTree()
+    openRequests.invalidate()
+    applyOpenPathRename(from, to)
     renameMetadata(from, to)
-    if (movedNote) renameMetadata(movedNote, renamedNote)
-    if (newActive) await openFile(newActive)
+    setState('tabs', (tabs) => renameTabPaths(tabs, from, to))
+    if (movedNote) {
+      applyOpenPathRename(movedNote, renamedNote)
+      renameMetadata(movedNote, renamedNote)
+      setState('tabs', (tabs) => renameTabPaths(tabs, movedNote, renamedNote))
+    }
     await refreshWaypointsFor(to)
     await refreshWaypointsFor(parentPath(from))
   } catch (err) {
@@ -667,13 +791,14 @@ export function moveEntry(from: string, toFolder: string): Promise<void> {
 
 export async function deleteEntry(path: string): Promise<void> {
   if (!adapter) return
+  openRequests.invalidate()
   await ownership?.whenActive()
   const entry = findEntry(state.tree, path)
   const isFolder = entry?.kind === 'folder'
-  const affectsActive = state.activeFile === path || state.activeFile?.startsWith(`${path}/`)
-  if (affectsActive)
+  const affectsActive = pathWithin(state.activeFile, path)
+  if (affectsActive) {
     cancelPendingSave() // don't resurrect a file we're deleting
-  else await flushPendingSaveAsync()
+  } else if (!(await flushPendingSaveAsync())) return
   try {
     await adapter.remove(path)
     await refreshTree()
@@ -684,11 +809,18 @@ export async function deleteEntry(path: string): Promise<void> {
     } else {
       removeMetadata(path)
     }
-    if (affectsActive) {
-      batch(() => {
-        setState('activeFile', null)
-        setState('doc', null)
-      })
+    openRequests.invalidate()
+    const currentAffectsActive = pathWithin(state.activeFile, path)
+    const result = deleteTabPaths(
+      state.tabs,
+      path,
+      state.activeFile,
+      state.settings.tabCloseBehavior,
+    )
+    setState('tabs', result.tabs)
+    if (currentAffectsActive) {
+      clearActiveFile()
+      if (result.nextPath) await openFile(result.nextPath)
     }
   } catch (err) {
     notify(`Couldn't delete: ${errMsg(err)}`)
@@ -860,6 +992,8 @@ function applySettings(s: OpalSettings): void {
   set('--opal-font-size', `${s.fontSize}px`)
   set('--readable-width', `${s.lineWidth}px`)
   set('--reading-line-height', `${s.lineHeight}`)
+  set('--tab-width', `${s.tabWidth}px`)
+  set('--tab-max-visible', `${s.maxVisibleTabs}`)
   set('--heading-scale', `${s.headingScale}`)
 }
 
@@ -868,6 +1002,9 @@ export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSett
   applySettings(state.settings)
   persistSettings()
   if (key === 'snippetsPath') void loadSnippets()
+  if (key === 'tabOpenLimitEnabled' || key === 'tabOpenLimit') {
+    setState('tabs', (tabs) => limitTabs(tabs, state.activeFile, tabLimitOptions()))
+  }
 }
 
 export function setSettingsWindowBounds(bounds: SettingsWindowBounds | null): void {

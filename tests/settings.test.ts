@@ -5,9 +5,18 @@ import {
   DEFAULT_SETTINGS,
   type OpalSettings,
   parseStoredSettings,
+  TAB_CLOSE_BEHAVIORS,
+  TAB_WIDTH_MODES,
 } from '../src/settings'
 
-type NumericSetting = 'fontSize' | 'lineWidth' | 'lineHeight' | 'headingScale'
+type NumericSetting =
+  | 'fontSize'
+  | 'lineWidth'
+  | 'lineHeight'
+  | 'headingScale'
+  | 'tabWidth'
+  | 'maxVisibleTabs'
+  | 'tabOpenLimit'
 type StringSetting = 'snippetsPath' | 'fontUi' | 'fontText' | 'fontMono'
 
 const validStoredSettings: OpalSettings = {
@@ -21,6 +30,13 @@ const validStoredSettings: OpalSettings = {
   lineWidth: 900,
   lineHeight: 1.8,
   headingScale: 1.15,
+  tabWidthMode: 'fixed',
+  tabWidth: 220,
+  maxVisibleTabs: 12,
+  tabCloseBehavior: 'recent',
+  tabReusePreview: false,
+  tabOpenLimitEnabled: true,
+  tabOpenLimit: 32,
   settingsWindowBounds: { x: 40, y: 48, width: 520, height: 460 },
 }
 
@@ -61,10 +77,12 @@ describe('parseStoredSettings', () => {
     expect(parsed).not.toHaveProperty('nested')
   })
 
-  it('accepts every valid accent and icon theme', () => {
+  it('accepts every valid picklist setting', () => {
     const picklistCases = [
       { setting: 'accent', values: ACCENT_OPTIONS },
       { setting: 'iconTheme', values: ICON_THEME_IDS },
+      { setting: 'tabWidthMode', values: TAB_WIDTH_MODES },
+      { setting: 'tabCloseBehavior', values: TAB_CLOSE_BEHAVIORS },
     ] as const
 
     for (const { setting, values } of picklistCases) {
@@ -72,6 +90,36 @@ describe('parseStoredSettings', () => {
         expect(parseStoredSettings({ [setting]: value })[setting]).toBe(value)
       }
     }
+  })
+
+  it('preserves valid persisted tab settings', () => {
+    const tabSettings = {
+      tabWidthMode: 'fixed',
+      tabWidth: 240,
+      maxVisibleTabs: 16,
+      tabCloseBehavior: 'left',
+      tabReusePreview: false,
+      tabOpenLimitEnabled: true,
+      tabOpenLimit: 48,
+    } as const
+
+    expect(parseStoredSettings(tabSettings)).toEqual({
+      ...DEFAULT_SETTINGS,
+      ...tabSettings,
+    })
+  })
+
+  it('uses tab defaults when older persisted settings omit them', () => {
+    expect(parseStoredSettings({ accent: 'pink' })).toMatchObject({
+      accent: 'pink',
+      tabWidthMode: DEFAULT_SETTINGS.tabWidthMode,
+      tabWidth: DEFAULT_SETTINGS.tabWidth,
+      maxVisibleTabs: DEFAULT_SETTINGS.maxVisibleTabs,
+      tabCloseBehavior: DEFAULT_SETTINGS.tabCloseBehavior,
+      tabReusePreview: DEFAULT_SETTINGS.tabReusePreview,
+      tabOpenLimitEnabled: DEFAULT_SETTINGS.tabOpenLimitEnabled,
+      tabOpenLimit: DEFAULT_SETTINGS.tabOpenLimit,
+    })
   })
 
   it('preserves empty and custom string settings', () => {
@@ -135,6 +183,24 @@ describe('parseStoredSettings', () => {
     })
   })
 
+  it('falls back invalid tab picklists and booleans individually', () => {
+    expect(
+      parseStoredSettings({
+        ...validStoredSettings,
+        tabWidthMode: 'fluid',
+        tabCloseBehavior: 'middle',
+        tabReusePreview: 'yes',
+        tabOpenLimitEnabled: 1,
+      }),
+    ).toEqual({
+      ...validStoredSettings,
+      tabWidthMode: DEFAULT_SETTINGS.tabWidthMode,
+      tabCloseBehavior: DEFAULT_SETTINGS.tabCloseBehavior,
+      tabReusePreview: DEFAULT_SETTINGS.tabReusePreview,
+      tabOpenLimitEnabled: DEFAULT_SETTINGS.tabOpenLimitEnabled,
+    })
+  })
+
   it('preserves valid numeric boundary values', () => {
     const boundaryValues = {
       fontSize: 12,
@@ -149,12 +215,31 @@ describe('parseStoredSettings', () => {
     })
   })
 
+  it('preserves both numeric boundaries for tab settings', () => {
+    const boundaryCases = {
+      tabWidth: [96, 260],
+      maxVisibleTabs: [1, 30],
+      tabOpenLimit: [1, 60],
+    } as const
+
+    for (const [setting, values] of Object.entries(boundaryCases) as Array<
+      [keyof typeof boundaryCases, readonly [number, number]]
+    >) {
+      for (const value of values) {
+        expect(parseStoredSettings({ [setting]: value })[setting]).toBe(value)
+      }
+    }
+  })
+
   it('rejects numeric values outside allowed ranges or shape', () => {
     const invalidNumericValues: Record<NumericSetting, unknown[]> = {
       fontSize: [11, 23, 18.5, Number.NaN, Number.POSITIVE_INFINITY],
       lineWidth: [559, 1101, 900.5, Number.NaN, Number.NEGATIVE_INFINITY],
       lineHeight: [1.29, 2.21, Number.NaN, Number.POSITIVE_INFINITY],
       headingScale: [0.84, 1.41, Number.NaN, Number.NEGATIVE_INFINITY],
+      tabWidth: [95, 261, 180.5, Number.NaN, Number.POSITIVE_INFINITY],
+      maxVisibleTabs: [0, 31, 8.5, Number.NaN, Number.NEGATIVE_INFINITY],
+      tabOpenLimit: [0, 61, 20.5, Number.NaN, Number.POSITIVE_INFINITY],
     }
 
     for (const [setting, invalidValues] of Object.entries(invalidNumericValues) as Array<
