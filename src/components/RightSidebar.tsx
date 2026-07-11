@@ -310,12 +310,14 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
       type="button"
       class="focus-task-body"
       onClick={() => {
-        void openFile(props.task.path).then(() => {
-          requestAnimationFrame(() =>
+        void openFile(props.task.path).then((opened) => {
+          if (!opened) return
+          requestAnimationFrame(() => {
+            if (state.activeFile !== props.task.path) return
             window.dispatchEvent(
               new CustomEvent('opal:scroll-to-line', { detail: { line: props.task.line } }),
-            ),
-          )
+            )
+          })
         })
       }}
     >

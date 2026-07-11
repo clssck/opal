@@ -25,6 +25,12 @@ export const ACCENT_OPTIONS = [
 
 export type Accent = (typeof ACCENT_OPTIONS)[number]
 
+export const TAB_WIDTH_MODES = ['dynamic', 'fixed'] as const
+export type TabWidthMode = (typeof TAB_WIDTH_MODES)[number]
+
+export const TAB_CLOSE_BEHAVIORS = ['right', 'left', 'recent'] as const
+export type TabCloseBehavior = (typeof TAB_CLOSE_BEHAVIORS)[number]
+
 export interface SettingsWindowBounds {
   x: number
   y: number
@@ -50,6 +56,20 @@ export interface OpalSettings {
   lineHeight: number
   /** Heading size ramp multiplier. */
   headingScale: number
+  /** How editor tabs size themselves in the tab strip. */
+  tabWidthMode: TabWidthMode
+  /** Width of fixed-size tabs in CSS pixels. */
+  tabWidth: number
+  /** Visible-width hint before the tab strip overflows horizontally. */
+  maxVisibleTabs: number
+  /** Which neighboring editor becomes active after closing a tab. */
+  tabCloseBehavior: TabCloseBehavior
+  /** Reuse an unpinned preview tab when opening another note. */
+  tabReusePreview: boolean
+  /** Whether inactive editors are trimmed to tabOpenLimit. */
+  tabOpenLimitEnabled: boolean
+  /** Maximum open editors when the limit is enabled. */
+  tabOpenLimit: number
   /** Floating Settings window bounds in CSS pixels; null = default placement. */
   settingsWindowBounds: SettingsWindowBounds | null
 }
@@ -65,6 +85,13 @@ export const DEFAULT_SETTINGS: OpalSettings = {
   lineWidth: 760,
   lineHeight: 1.7,
   headingScale: 1,
+  tabWidthMode: 'dynamic',
+  tabWidth: 180,
+  maxVisibleTabs: 8,
+  tabCloseBehavior: 'right',
+  tabReusePreview: true,
+  tabOpenLimitEnabled: false,
+  tabOpenLimit: 20,
   settingsWindowBounds: null,
 }
 
@@ -126,6 +153,43 @@ const OpalSettingsSchema = v.object({
       DEFAULT_SETTINGS.headingScale,
     ),
     DEFAULT_SETTINGS.headingScale,
+  ),
+  tabWidthMode: v.optional(
+    v.fallback(v.picklist(TAB_WIDTH_MODES), DEFAULT_SETTINGS.tabWidthMode),
+    DEFAULT_SETTINGS.tabWidthMode,
+  ),
+  tabWidth: v.optional(
+    v.fallback(
+      v.pipe(v.number(), v.finite(), v.integer(), v.minValue(96), v.maxValue(260)),
+      DEFAULT_SETTINGS.tabWidth,
+    ),
+    DEFAULT_SETTINGS.tabWidth,
+  ),
+  maxVisibleTabs: v.optional(
+    v.fallback(
+      v.pipe(v.number(), v.finite(), v.integer(), v.minValue(1), v.maxValue(30)),
+      DEFAULT_SETTINGS.maxVisibleTabs,
+    ),
+    DEFAULT_SETTINGS.maxVisibleTabs,
+  ),
+  tabCloseBehavior: v.optional(
+    v.fallback(v.picklist(TAB_CLOSE_BEHAVIORS), DEFAULT_SETTINGS.tabCloseBehavior),
+    DEFAULT_SETTINGS.tabCloseBehavior,
+  ),
+  tabReusePreview: v.optional(
+    v.fallback(v.boolean(), DEFAULT_SETTINGS.tabReusePreview),
+    DEFAULT_SETTINGS.tabReusePreview,
+  ),
+  tabOpenLimitEnabled: v.optional(
+    v.fallback(v.boolean(), DEFAULT_SETTINGS.tabOpenLimitEnabled),
+    DEFAULT_SETTINGS.tabOpenLimitEnabled,
+  ),
+  tabOpenLimit: v.optional(
+    v.fallback(
+      v.pipe(v.number(), v.finite(), v.integer(), v.minValue(1), v.maxValue(60)),
+      DEFAULT_SETTINGS.tabOpenLimit,
+    ),
+    DEFAULT_SETTINGS.tabOpenLimit,
   ),
   settingsWindowBounds: v.optional(
     v.fallback(v.nullable(SettingsWindowBoundsSchema), DEFAULT_SETTINGS.settingsWindowBounds),

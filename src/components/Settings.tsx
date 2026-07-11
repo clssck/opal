@@ -3,7 +3,13 @@ import { type Component, createSignal, For, type JSX, onCleanup, onMount, Show }
 import { Button } from '~/components/ui/button'
 import { Slider } from '~/components/ui/slider'
 import { ICON_THEME_OPTIONS } from '../icons/ids'
-import { ACCENT_OPTIONS, FONT_OPTIONS, type SettingsWindowBounds } from '../settings'
+import {
+  ACCENT_OPTIONS,
+  FONT_OPTIONS,
+  type SettingsWindowBounds,
+  TAB_CLOSE_BEHAVIORS,
+  TAB_WIDTH_MODES,
+} from '../settings'
 import {
   forgetVaultOnThisDevice,
   openSnippetsFile,
@@ -416,6 +422,152 @@ export const Settings: Component = () => {
                 </Button>
               </div>
             </div>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Tabs"
+            class="settings-section-wide"
+            description="Obsidian-style tabs with VS Code-style behavior controls."
+          >
+            <div class="settings-row">
+              <span class="settings-label">Tab width</span>
+              <div class="settings-control settings-seg">
+                <For each={TAB_WIDTH_MODES}>
+                  {(mode) => (
+                    <button
+                      type="button"
+                      class="settings-seg-btn"
+                      classList={{ active: state.settings.tabWidthMode === mode }}
+                      aria-pressed={state.settings.tabWidthMode === mode}
+                      onClick={() => setSetting('tabWidthMode', mode)}
+                    >
+                      {mode === 'dynamic' ? 'Dynamic' : 'Fixed'}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+
+            <Show when={state.settings.tabWidthMode === 'fixed'}>
+              <div class="settings-row">
+                <span class="settings-label">Fixed width</span>
+                <div class="settings-control settings-slider-control">
+                  <Slider
+                    class="settings-slider"
+                    aria-label="Fixed tab width"
+                    minValue={96}
+                    maxValue={260}
+                    step={4}
+                    value={[state.settings.tabWidth]}
+                    onChange={(v) => setSetting('tabWidth', v[0])}
+                  />
+                  <span class="settings-val">{state.settings.tabWidth}px</span>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={state.settings.tabWidthMode === 'dynamic'}>
+              <div class="settings-row">
+                <span class="settings-label">Visible tabs</span>
+                <div class="settings-control settings-slider-control">
+                  <Slider
+                    class="settings-slider"
+                    aria-label="Maximum visible tabs before scrolling"
+                    minValue={1}
+                    maxValue={30}
+                    step={1}
+                    value={[state.settings.maxVisibleTabs]}
+                    onChange={(v) => setSetting('maxVisibleTabs', v[0])}
+                  />
+                  <span class="settings-val">{state.settings.maxVisibleTabs}</span>
+                </div>
+              </div>
+            </Show>
+
+            <div class="settings-row">
+              <span class="settings-label">On close</span>
+              <div class="settings-control settings-seg">
+                <For each={TAB_CLOSE_BEHAVIORS}>
+                  {(behavior) => (
+                    <button
+                      type="button"
+                      class="settings-seg-btn"
+                      classList={{ active: state.settings.tabCloseBehavior === behavior }}
+                      aria-pressed={state.settings.tabCloseBehavior === behavior}
+                      onClick={() => setSetting('tabCloseBehavior', behavior)}
+                    >
+                      {behavior === 'right' ? 'Right' : behavior === 'left' ? 'Left' : 'Recent'}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <span class="settings-label">Preview reuse</span>
+              <div class="settings-control settings-seg">
+                <button
+                  type="button"
+                  class="settings-seg-btn"
+                  classList={{ active: state.settings.tabReusePreview }}
+                  aria-pressed={state.settings.tabReusePreview}
+                  onClick={() => setSetting('tabReusePreview', true)}
+                >
+                  Reuse
+                </button>
+                <button
+                  type="button"
+                  class="settings-seg-btn"
+                  classList={{ active: !state.settings.tabReusePreview }}
+                  aria-pressed={!state.settings.tabReusePreview}
+                  onClick={() => setSetting('tabReusePreview', false)}
+                >
+                  New tab
+                </button>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <span class="settings-label">Open limit</span>
+              <div class="settings-control settings-seg">
+                <button
+                  type="button"
+                  class="settings-seg-btn"
+                  classList={{ active: !state.settings.tabOpenLimitEnabled }}
+                  aria-pressed={!state.settings.tabOpenLimitEnabled}
+                  onClick={() => setSetting('tabOpenLimitEnabled', false)}
+                >
+                  Off
+                </button>
+                <button
+                  type="button"
+                  class="settings-seg-btn"
+                  classList={{ active: state.settings.tabOpenLimitEnabled }}
+                  aria-pressed={state.settings.tabOpenLimitEnabled}
+                  onClick={() => setSetting('tabOpenLimitEnabled', true)}
+                >
+                  On
+                </button>
+              </div>
+            </div>
+
+            <Show when={state.settings.tabOpenLimitEnabled}>
+              <div class="settings-row">
+                <span class="settings-label">Open editors</span>
+                <div class="settings-control settings-slider-control">
+                  <Slider
+                    class="settings-slider"
+                    aria-label="Maximum open editors"
+                    minValue={1}
+                    maxValue={60}
+                    step={1}
+                    value={[state.settings.tabOpenLimit]}
+                    onChange={(v) => setSetting('tabOpenLimit', v[0])}
+                  />
+                  <span class="settings-val">{state.settings.tabOpenLimit}</span>
+                </div>
+              </div>
+            </Show>
           </SettingsSection>
 
           <SettingsSection

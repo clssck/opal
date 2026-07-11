@@ -1,0 +1,128 @@
+.tab-strip-shell {
+  flex: 0 0 auto;
+  min-height: 34px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-alt) 86%, var(--bg));
+  border-bottom: 1px solid var(--border);
+}
+
+.tab-strip {
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.tab-strip::-webkit-scrollbar {
+  height: 8px;
+}
+
+.tab-strip::-webkit-scrollbar-thumb {
+  background: var(--surface);
+  border-radius: 999px;
+}
+
+.tab-strip-tab {
+  min-width: 0;
+  height: 34px;
+  display: inline-flex;
+  align-items: stretch;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 44%, transparent);
+  border-right: 1px solid var(--border);
+  transition:
+    color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+}
+
+.tab-strip-tab-button {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 12px;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.tab-strip-shell[data-width-mode="fixed"] .tab-strip-tab {
+  flex: 0 0 var(--tab-width, 180px);
+  width: var(--tab-width, 180px);
+}
+
+.tab-strip-shell[data-width-mode="dynamic"] .tab-strip-tab {
+  flex: 1 0 max(96px, calc(100% / var(--tab-max-visible, 8)));
+}
+
+.tab-strip-tab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.tab-strip-tab.active {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tab-strip-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.tab-strip-tab.preview .tab-strip-title {
+  font-style: italic;
+  color: var(--text-faint);
+}
+
+.tab-strip-tab.active.preview .tab-strip-title {
+  color: var(--text-muted);
+}
+
+.tab-strip-dirty {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.tab-strip-close {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: auto 6px auto 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.tab-strip-tab:hover .tab-strip-close,
+.tab-strip-tab.active .tab-strip-close,
+.tab-strip-close:focus-visible {
+  opacity: 1;
+}
+
+.tab-strip-close:hover,
+.tab-strip-close:focus-visible {
+  color: var(--text);
+  background: var(--surface-active);
+  outline: none;
+}

@@ -4,6 +4,7 @@ import { dismissNotice, setLeftWidth, setRightWidth, setSidebarWidthVar, state }
 import { Explorer } from './Explorer'
 import { RightSidebar } from './RightSidebar'
 import { StatusBar } from './StatusBar'
+import { TabStrip } from './TabStrip'
 import { Topbar } from './Topbar'
 import './AppShell.css'
 
@@ -149,6 +150,7 @@ export const AppShell: Component = () => {
           <div class="resize-handle" onPointerDown={(e) => startResize(e, 'left')} />
         </Show>
         <main class="opal-main" ref={mainEl}>
+          <TabStrip />
           <Show when={state.doc} fallback={<EmptyState />}>
             <Show
               when={state.mode === 'read'}
