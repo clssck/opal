@@ -66,7 +66,15 @@ vi.mock('../src/vault/ownership', () => ({
   }),
 }))
 
-import { deleteEntry, openFile, openVault, renameEntry, setDocContent, state } from '../src/store'
+import {
+  deleteEntry,
+  openFile,
+  openFileAtHeading,
+  openVault,
+  renameEntry,
+  setDocContent,
+  state,
+} from '../src/store'
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -331,6 +339,25 @@ describe('store tab request invalidation', () => {
     expect(state.activeFile).toBeNull()
     expect(state.doc).toBeNull()
     expect(state.tabs.map((tab) => tab.path)).not.toContain('old.md')
+  })
+
+  it('does not scroll the newer editor after a stale heading open resolves', async () => {
+    const adapter = await openEmptyVault()
+    adapter.files.set('slow.md', { content: '# Target', stat: statFor('slow.md', '# Target') })
+    adapter.files.set('fast.md', { content: '# Target', stat: statFor('fast.md', '# Target') })
+    adapter.deferRead('slow.md')
+    vi.mocked(requestAnimationFrame).mockClear()
+
+    const navigation = openFileAtHeading('slow.md', 'target')
+    await adapter.waitForPendingRead('slow.md')
+    expect(await openFile('fast.md')).toBe(true)
+    const frameCallsAfterFastOpen = vi.mocked(requestAnimationFrame).mock.calls.length
+
+    adapter.resolveRead('slow.md')
+    await navigation
+
+    expect(state.activeFile).toBe('fast.md')
+    expect(requestAnimationFrame).toHaveBeenCalledTimes(frameCallsAfterFastOpen)
   })
 
   it('renames an active edited note without rereading or resurrecting the old path', async () => {

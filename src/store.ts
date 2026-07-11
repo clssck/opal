@@ -476,14 +476,14 @@ export async function refreshTree(): Promise<void> {
   setState('tree', await adapter.list())
 }
 
-export async function openFile(path: string): Promise<void> {
+export async function openFile(path: string): Promise<boolean> {
   const request = openRequests.begin(path)
-  if (!adapter) return
-  if (!(await flushPendingSaveAsync())) return // keep current note open to resolve its conflict
-  if (!openRequests.isCurrent(request)) return
+  if (!adapter) return false
+  if (!(await flushPendingSaveAsync())) return false // keep current note open to resolve its conflict
+  if (!openRequests.isCurrent(request)) return false
   try {
     const { content, stat } = await adapter.read(path)
-    if (!openRequests.isCurrent(request)) return
+    if (!openRequests.isCurrent(request)) return false
     batch(() => {
       setState('doc', { path, content, stat, dirty: false })
       setState('activeFile', path)
@@ -491,9 +491,11 @@ export async function openFile(path: string): Promise<void> {
       setTabsForOpenedPath(path, state.settings.tabReusePreview)
     })
     markMarkdownOpenedForMetadata(path, content)
+    return true
   } catch (err) {
-    if (!openRequests.isCurrent(request)) return
+    if (!openRequests.isCurrent(request)) return false
     notify(`Couldn't open ${path}: ${errMsg(err)}`)
+    return false
   }
 }
 
@@ -527,13 +529,14 @@ export function pinTab(path: string): void {
 // Same-note links skip the re-open (no editor reset). Both EditorPane (live) and
 // ReadingView listen for `opal:scroll-to-line` (0-based source line).
 export async function openFileAtHeading(path: string, anchor: string | null): Promise<void> {
-  if (path !== state.activeFile) await openFile(path)
-  if (!anchor) return
+  if (path !== state.activeFile && !(await openFile(path))) return
+  if (state.activeFile !== path || !anchor) return
   const line = findHeadingLine(state.doc?.content ?? '', anchor)
   if (line === null) return
-  requestAnimationFrame(() =>
-    window.dispatchEvent(new CustomEvent('opal:scroll-to-line', { detail: { line } })),
-  )
+  requestAnimationFrame(() => {
+    if (state.activeFile !== path) return
+    window.dispatchEvent(new CustomEvent('opal:scroll-to-line', { detail: { line } }))
+  })
 }
 
 export function setDocContent(content: string): void {
