@@ -7,7 +7,7 @@ export interface RecentChange {
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
     summary: 'Automate hero changelog',
-    pullRequest: null,
+    pullRequest: 20,
   },
   {
     summary: 'Refresh editor themes and restore demo access',
