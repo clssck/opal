@@ -1,7 +1,37 @@
 import { history, undo } from '@codemirror/commands'
 import { Compartment, EditorState, Facet } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import { EditorStateCache, reconfigureCachedEditorState } from '../src/editor/stateCache'
+import { editorThemeCompartment, editorThemeForFlavor } from '../src/editor/theme'
+import type { Flavor } from '../src/theme/catppuccin'
+
+function editedState(flavor: Flavor): EditorState {
+  const state = EditorState.create({
+    doc: 'before',
+    extensions: [history(), editorThemeCompartment.of(editorThemeForFlavor(flavor))],
+  })
+  return state.update({
+    changes: { from: state.doc.length, insert: ' edited' },
+    selection: { anchor: 13 },
+    userEvent: 'input',
+  }).state
+}
+
+function expectContentSelectionAndHistory(state: EditorState): void {
+  expect(state.doc.toString()).toBe('before edited')
+  expect(state.selection.main.anchor).toBe(13)
+  let undone = state
+  expect(
+    undo({
+      state: undone,
+      dispatch: (transaction) => {
+        undone = transaction.state
+      },
+    }),
+  ).toBe(true)
+  expect(undone.doc.toString()).toBe('before')
+}
 
 describe('EditorStateCache', () => {
   it('evicts only least-recent inactive history while canonical view stays external', () => {
@@ -68,5 +98,31 @@ describe('EditorStateCache', () => {
       }),
     ).toBe(true)
     expect(undone.doc.toString()).toBe('before')
+  })
+
+  it.each([
+    ['mocha', 'latte', false],
+    ['latte', 'mocha', true],
+  ] as const)('updates mounted split panes and cached/restored editors from %s to %s', (initialFlavor, nextFlavor, expectedDark) => {
+    let leftPane = editedState(initialFlavor)
+    let rightPane = editedState(initialFlavor)
+    const inactive = editedState(initialFlavor)
+    for (const editor of [leftPane, rightPane, inactive])
+      expect(editor.facet(EditorView.darkTheme)).toBe(!expectedDark)
+
+    const cache = new EditorStateCache<EditorState>(2)
+    cache.put('inactive', 'shared.md', inactive, new Set())
+
+    const effects = [editorThemeCompartment.reconfigure(editorThemeForFlavor(nextFlavor))]
+    leftPane = reconfigureCachedEditorState(leftPane, effects)
+    rightPane = reconfigureCachedEditorState(rightPane, effects)
+    cache.updateStates((cached) => reconfigureCachedEditorState(cached, effects))
+    const restored = cache.take('inactive', 'shared.md')
+
+    expect(restored).not.toBeNull()
+    for (const editor of [leftPane, rightPane, restored as EditorState]) {
+      expect(editor.facet(EditorView.darkTheme)).toBe(expectedDark)
+      expectContentSelectionAndHistory(editor)
+    }
   })
 })

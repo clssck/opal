@@ -3,10 +3,18 @@ import { setTaskStatusAt } from './store'
 import { statusToChar } from './tasks'
 import './taskStatusMenu.css'
 
-interface TaskStatusMenuTarget {
+export interface TaskStatusMenuTarget {
   path: string
   line: number
   status: TaskStatus
+}
+
+export function taskStatusMenuTarget(
+  path: string,
+  line: number,
+  status: TaskStatus,
+): TaskStatusMenuTarget {
+  return { path, line, status }
 }
 
 type TargetResolver = () => TaskStatusMenuTarget | null

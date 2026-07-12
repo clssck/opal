@@ -40,6 +40,10 @@ export class EditorStateCache<T> {
     return this.trim(protectedTabIds)
   }
 
+  updateStates(update: (state: T) => T): void {
+    for (const entry of this.#entries.values()) entry.state = update(entry.state)
+  }
+
   delete(tabId: string): void {
     this.#entries.delete(tabId)
   }
