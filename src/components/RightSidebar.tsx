@@ -26,6 +26,8 @@ import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import { parseMarkdown } from '../metadata/parse'
 import type { TaskItem, TaskPriority } from '../metadata/types'
 import {
+  activeDocument,
+  activePath,
   getMetadata,
   localToday,
   openFile,
@@ -84,12 +86,12 @@ export const RightSidebar: Component = () => {
     if (id !== 'properties' && id !== 'focus') setRightTab(id)
   }
 
-  const [docContent, setSidebarDocContent] = createSignal(state.doc?.content ?? '')
+  const [docContent, setSidebarDocContent] = createSignal(activeDocument()?.content ?? '')
   const pushSidebarContent = debounce((content: string) => setSidebarDocContent(content), 300)
-  let lastSidebarPath = state.doc?.path
+  let lastSidebarPath = activeDocument()?.path
 
   createEffect(() => {
-    const doc = state.doc
+    const doc = activeDocument()
     const content = doc?.content ?? ''
     if (doc?.path !== lastSidebarPath) {
       lastSidebarPath = doc?.path
@@ -102,7 +104,10 @@ export const RightSidebar: Component = () => {
   onCleanup(() => pushSidebarContent.clear())
 
   // One parse of the debounced live doc feeds both Outline and Properties.
-  const meta = createMemo(() => (state.doc ? parseMarkdown(state.doc.path, docContent()) : null))
+  const meta = createMemo(() => {
+    const doc = activeDocument()
+    return doc ? parseMarkdown(doc.path, docContent()) : null
+  })
   const headings = createMemo(() => meta()?.headings ?? [])
   const properties = createMemo(() => {
     const fm = meta()?.frontmatter
@@ -110,7 +115,7 @@ export const RightSidebar: Component = () => {
   })
 
   const [backlinks] = createResource(
-    () => (tab() === 'backlinks' ? { path: state.activeFile, v: state.indexVersion } : null),
+    () => (tab() === 'backlinks' ? { path: activePath(), v: state.indexVersion } : null),
     async (s) => (s.path ? ((await getMetadata()?.backlinks(s.path)) ?? []) : []),
   )
   const [tags] = createResource(
@@ -195,7 +200,13 @@ export const RightSidebar: Component = () => {
                 title={h.text}
                 onClick={() =>
                   window.dispatchEvent(
-                    new CustomEvent('opal:scroll-to-line', { detail: { line: h.line } }),
+                    new CustomEvent('opal:scroll-to-line', {
+                      detail: {
+                        line: h.line,
+                        path: activePath() ?? undefined,
+                        groupId: state.activePaneId,
+                      },
+                    }),
                   )
                 }
               >
@@ -310,12 +321,18 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
       type="button"
       class="focus-task-body"
       onClick={() => {
-        void openFile(props.task.path).then((opened) => {
+        // Capture the target pane at click time: openFile lands in it, and the
+        // deferred scroll stays bound to it even if the active pane changes before
+        // the frame fires (two split panes can show the same task path).
+        const groupId = state.activePaneId
+        void openFile(props.task.path, { groupId }).then((opened) => {
           if (!opened) return
           requestAnimationFrame(() => {
-            if (state.activeFile !== props.task.path) return
+            if (activePath(groupId) !== props.task.path) return
             window.dispatchEvent(
-              new CustomEvent('opal:scroll-to-line', { detail: { line: props.task.line } }),
+              new CustomEvent('opal:scroll-to-line', {
+                detail: { line: props.task.line, path: props.task.path, groupId },
+              }),
             )
           })
         })

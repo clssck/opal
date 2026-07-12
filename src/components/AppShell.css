@@ -30,8 +30,13 @@
   cursor: pointer;
 }
 
-.opal-notice-dismiss:hover {
+.opal-notice-dismiss:not(:disabled):hover {
   background: color-mix(in srgb, var(--yellow) 18%, transparent);
+}
+
+.opal-notice-dismiss:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .opal-body {
@@ -56,15 +61,6 @@
   overflow: hidden;
 }
 
-.opal-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  position: relative;
-}
-
 .opal-right {
   width: var(--right-w);
   flex: 0 0 auto;
@@ -84,6 +80,9 @@
 .resize-handle {
   flex: 0 0 auto;
   width: 5px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   cursor: col-resize;
   background: transparent;
   transition: background var(--dur) var(--ease);
@@ -91,23 +90,6 @@
 
 .resize-handle:hover {
   background: color-mix(in srgb, var(--accent) 40%, transparent);
-}
-
-/* Subtle content swap when the open note / view mode changes. One-shot:
-   re-armed from AppShell by toggling .opal-fade. Reduced-motion -> instant. */
-.opal-main.opal-fade {
-  animation: opal-main-fade var(--dur) var(--ease-out);
-}
-
-@keyframes opal-main-fade {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .opal-empty {
@@ -134,4 +116,76 @@ kbd {
   border-radius: 5px;
   padding: 1px 6px;
   color: var(--text);
+}
+
+/* ---- Narrow viewport: sidebars become overlay drawers -------------------
+   At/below the narrow breakpoint (NARROW_MAX in src/responsive.ts) the panels
+   float over the content behind a scrim instead of squeezing it. Separators are
+   hidden; the topbar toggles plus scrim/Escape drive the drawers. The wide
+   desktop layout above is untouched. */
+.opal-shell.is-narrow .opal-body {
+  position: relative;
+}
+
+.opal-shell.is-narrow .opal-left,
+.opal-shell.is-narrow .opal-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  max-width: 84vw;
+  box-shadow: var(--shadow-lg);
+}
+
+.opal-shell.is-narrow .opal-left {
+  left: 0;
+  animation: opal-drawer-left var(--dur) var(--ease-out);
+}
+
+.opal-shell.is-narrow .opal-right {
+  right: 0;
+  animation: opal-drawer-right var(--dur) var(--ease-out);
+}
+
+.opal-shell.is-narrow .resize-handle {
+  display: none;
+}
+
+@keyframes opal-drawer-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes opal-drawer-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+/* Dims the content while a drawer is open; click (or Enter/Space) closes it. */
+.opal-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--bg-deep) 55%, transparent);
+  animation: opal-scrim-in var(--dur) var(--ease-out);
+}
+
+@keyframes opal-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }

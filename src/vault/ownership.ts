@@ -111,7 +111,8 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
 
     void lockRequest
       .catch((err) => {
-        if (!disposed && !active) acquired.reject(err)
+        if (disposed) acquired.resolve()
+        else if (!active) acquired.reject(err)
       })
       .finally(() => {
         if (acquireAbort === controller) acquireAbort = null

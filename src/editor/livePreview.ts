@@ -18,7 +18,16 @@ import { extensionOf, isImagePath } from '../markdown/util'
 import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
 import { resolveLink } from '../metadata/resolve'
 import type { TaskStatus } from '../metadata/types'
-import { getAdapter, getMetadata, openFile, openFileAtHeading, setOverlay, state } from '../store'
+import {
+  activeDocument,
+  activePath,
+  getAdapter,
+  getMetadata,
+  openFile,
+  openFileAtHeading,
+  setOverlay,
+  state,
+} from '../store'
 import { attachTaskStatusMenu } from '../taskStatusMenu'
 import { statusFromChar } from '../tasks'
 import { resolveIndexForTree } from '../tree'
@@ -90,7 +99,7 @@ function resolveImageTarget(target: string): string | null {
   if (!tree) return null
   const clean = target.split('|')[0].split('#')[0].trim()
   if (!isImagePath(clean)) return null
-  return resolveLink(clean, resolveIndexForTree(tree), state.doc?.path ?? '')
+  return resolveLink(clean, resolveIndexForTree(tree), activeDocument()?.path ?? '')
 }
 
 // Resolve a wikilink target to a vault path exactly like the reading view, so a
@@ -98,7 +107,7 @@ function resolveImageTarget(target: string): string | null {
 function resolveWikilinkTarget(target: string): string | null {
   const tree = state.tree
   if (!tree) return null
-  return resolveLink(target, resolveIndexForTree(tree), state.doc?.path ?? '')
+  return resolveLink(target, resolveIndexForTree(tree), activeDocument()?.path ?? '')
 }
 
 // The adapter the cache belongs to; a change means a new vault -> drop stale blobs.
@@ -194,7 +203,7 @@ class TaskWidget extends WidgetType {
     el.dataset.status = this.status
     el.dataset.taskLine = String(this.line)
     const detach = attachTaskStatusMenu(el, () => {
-      const doc = state.doc
+      const doc = activeDocument()
       return doc ? { path: doc.path, line: this.line, status: this.status } : null
     })
     taskWidgetDetachers.set(el, detach)
@@ -1228,7 +1237,7 @@ const dataviewRender = EditorView.decorations.compute(['doc', 'selection'], (sta
 const tableRender = EditorView.decorations.compute(['doc', 'selection'], (edState) => {
   const ranges = collectTableRanges(edState)
   if (ranges.length === 0) return Decoration.none
-  const fromPath = state.activeFile ?? ''
+  const fromPath = activePath() ?? ''
   const { indexVersion } = state
   const decorations: Range<Decoration>[] = []
   for (const r of ranges) {

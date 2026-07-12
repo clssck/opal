@@ -1,12 +1,13 @@
 import {
+  activePath,
+  commitCreatedFiles,
   getAdapter,
   getMetadata,
   openFile,
-  refreshTree,
+  rebuildWaypointMembership,
   refreshWaypointsFor,
   setFlavor,
   setOverlay,
-  state,
   toggleSettings,
   updateWaypoint,
 } from '../store'
@@ -47,8 +48,15 @@ export function registerBuiltins(): void {
         name: 'Update waypoint in this note',
         icon: 'map',
         run: () => {
-          if (state.activeFile) void updateWaypoint(state.activeFile)
+          const path = activePath()
+          if (path) void updateWaypoint(path)
         },
+      })
+      ctx.addCommand({
+        id: 'opal:rebuild-waypoints',
+        name: 'Rebuild waypoint membership',
+        icon: 'refresh-cw',
+        run: () => void rebuildWaypointMembership(),
       })
       for (const f of FLAVORS) {
         ctx.addCommand({
@@ -70,17 +78,21 @@ async function openDailyNote(): Promise<void> {
   const stamp = dailyStamp()
   const path = `Daily/${stamp}.md`
   let created = false
-  if (!(await adapter.exists(path))) {
+  const exists = await adapter.exists(path)
+  if (getAdapter() !== adapter) return
+  if (!exists) {
     const template = `# ${stamp}\n\n`
     try {
       await adapter.create(path, template)
-      await refreshTree()
+      if (getAdapter() !== adapter) return
+      commitCreatedFiles([path])
       void getMetadata()?.update(path, template)
       created = true
     } catch {
       // Lost a create race (or it appeared meanwhile) — fall through and open it.
     }
   }
+  if (getAdapter() !== adapter) return
   await openFile(path)
   if (created) void refreshWaypointsFor('Daily')
 }

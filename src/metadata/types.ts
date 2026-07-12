@@ -58,6 +58,8 @@ export interface TagCount {
   count: number
 }
 
+export type GraphMode = 'sampled' | 'full'
+
 export interface GraphNode {
   id: string
   title: string
@@ -69,9 +71,20 @@ export interface GraphEdge {
   target: string
 }
 
+export interface GraphBudget {
+  /** Number of unique source notes considered before sampling. */
+  sourceNodes: number
+  /** Number of resolved, deduplicated, non-self source edges before sampling. */
+  sourceEdges: number
+  nodeLimit: number
+  edgeLimit: number
+  sampled: boolean
+}
+
 export interface GraphData {
   nodes: GraphNode[]
   edges: GraphEdge[]
+  budget: GraphBudget
 }
 
 export interface IndexProgress {

@@ -6,6 +6,12 @@ if (import.meta.env.DEV) {
 
 import { render } from 'solid-js/web'
 import App from './App'
+import {
+  disposeServiceWorkerRuntimeOnPageHide,
+  registerOpalServiceWorker,
+  type ServiceWorkerRuntime,
+} from './pwa/runtime'
+import { setInstalledServiceWorkerUpdate } from './store'
 import './styles/theme.css'
 import './styles/global.css'
 import './styles/tailwind.css'
@@ -14,3 +20,28 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Opal: #root element missing from index.html')
 
 render(() => <App />, root)
+
+let serviceWorkerRuntime: ServiceWorkerRuntime | null = null
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener(
+    'load',
+    () => {
+      void registerOpalServiceWorker({
+        onUpdateReady: setInstalledServiceWorkerUpdate,
+      })
+        .then((runtime) => {
+          serviceWorkerRuntime = runtime
+        })
+        .catch(() => {
+          // Offline support is an enhancement; startup and vault access remain usable without it.
+        })
+    },
+    { once: true },
+  )
+
+  window.addEventListener('pagehide', (event) => {
+    if (!disposeServiceWorkerRuntimeOnPageHide(event, serviceWorkerRuntime)) return
+    serviceWorkerRuntime = null
+  })
+}

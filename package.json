@@ -10,6 +10,7 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "bench": "vitest bench --run bench/discovery.bench.ts bench/metadata.bench.ts bench/graph.bench.ts",
     "lint": "biome lint",
     "format": "biome format --write",
     "check": "biome check",

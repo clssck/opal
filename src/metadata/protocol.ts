@@ -1,5 +1,6 @@
-// Message contract between the metadata client (main thread) and worker.
+import type { GraphMode } from './types'
 
+// Message contract between the metadata client (main thread) and worker.
 export type WorkerRequest =
   | { type: 'init'; id: number; root: FileSystemDirectoryHandle; vaultId: string }
   | { type: 'pause'; id: number }
@@ -10,7 +11,7 @@ export type WorkerRequest =
   | { type: 'search'; id: number; query: string; limit: number }
   | { type: 'backlinks'; id: number; path: string }
   | { type: 'tags'; id: number }
-  | { type: 'graph'; id: number }
+  | { type: 'graph'; id: number; mode: GraphMode }
   | { type: 'tasks'; id: number }
   | { type: 'pages'; id: number }
   | { type: 'purge-local-indexes'; id: number }
@@ -18,3 +19,25 @@ export type WorkerRequest =
 // Omit must distribute across the union, or per-variant fields collapse away.
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type RequestMessage = DistributiveOmit<WorkerRequest, 'id'>
+
+export type WorkerResponseErrorCode = 'cancelled' | 'request-failed'
+
+export interface WorkerResponseError {
+  code: WorkerResponseErrorCode
+  message: string
+}
+
+export type WorkerResponse =
+  | { type: 'response'; id: number; ok: true; result: unknown }
+  | { type: 'response'; id: number; ok: false; error: WorkerResponseError }
+
+export function cancelledInitError(
+  token: number,
+  currentToken: number,
+): WorkerResponseError | null {
+  if (token === currentToken) return null
+  return {
+    code: 'cancelled',
+    message: 'Metadata initialization was cancelled before completion.',
+  }
+}

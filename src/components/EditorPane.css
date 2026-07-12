@@ -35,15 +35,58 @@
 }
 
 .conflict {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 8px 16px;
   font-size: 13px;
   color: var(--text);
   background: color-mix(in srgb, var(--yellow) 14%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--yellow) 35%, transparent);
+}
+.conflict-compare {
+  grid-column: 1 / -1;
+}
+
+.conflict-compare > summary {
+  width: max-content;
+  cursor: pointer;
+}
+
+.conflict-versions {
+  margin: 8px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.conflict-versions section {
+  min-width: 0;
+}
+
+.conflict-versions pre,
+.conflict-compare textarea {
+  width: 100%;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  color: var(--text);
+  font: 12px / 1.4 var(--font-mono);
+  white-space: pre-wrap;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.conflict-compare label {
+  display: grid;
+  gap: 4px;
+}
+
+.conflict-compare textarea {
+  min-height: 100px;
+  resize: vertical;
 }
 
 .conflict-actions {

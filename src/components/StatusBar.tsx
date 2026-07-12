@@ -10,7 +10,7 @@ import {
   Show,
 } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
-import { setMode, state, type ViewMode } from '../store'
+import { activeDocument, setMode, state, type ViewMode } from '../store'
 import './StatusBar.css'
 
 const MODES: { id: ViewMode; label: string; icon: typeof Code }[] = [
@@ -20,12 +20,12 @@ const MODES: { id: ViewMode; label: string; icon: typeof Code }[] = [
 ]
 
 export const StatusBar: Component = () => {
-  const [docContent, setStatusDocContent] = createSignal(state.doc?.content ?? '')
+  const [docContent, setStatusDocContent] = createSignal(activeDocument()?.content ?? '')
   const pushStatusContent = debounce((content: string) => setStatusDocContent(content), 300)
-  let lastStatusPath = state.doc?.path
+  let lastStatusPath = activeDocument()?.path
 
   createEffect(() => {
-    const doc = state.doc
+    const doc = activeDocument()
     const content = doc?.content ?? ''
     if (doc?.path !== lastStatusPath) {
       lastStatusPath = doc?.path
@@ -37,7 +37,9 @@ export const StatusBar: Component = () => {
   })
   onCleanup(() => pushStatusContent.clear())
 
-  const words = createMemo(() => (state.doc ? (docContent().trim().match(/\S+/g)?.length ?? 0) : 0))
+  const words = createMemo(() =>
+    activeDocument() ? (docContent().trim().match(/\S+/g)?.length ?? 0) : 0,
+  )
 
   return (
     <footer class="statusbar">
@@ -54,10 +56,12 @@ export const StatusBar: Component = () => {
           <span class="sb-item">{state.index.total} notes</span>
         </Show>
       </div>
-      <Show when={state.doc}>
+      <Show when={activeDocument()}>
         <div class="sb-section sb-section-right">
           <span class="sb-item">{words()} words</span>
-          <span class="sb-item sb-save">{state.doc?.dirty ? 'Saving…' : 'Saved'}</span>
+          <span class="sb-item sb-save">
+            {activeDocument()?.revision !== activeDocument()?.savedRevision ? 'Saving…' : 'Saved'}
+          </span>
           <div class="sb-modes" role="toolbar" aria-label="View mode">
             <For each={MODES}>
               {(m) => (

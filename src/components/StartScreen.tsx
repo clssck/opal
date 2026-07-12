@@ -1,4 +1,5 @@
 import { type Component, createSignal, onMount, Show } from 'solid-js'
+import { prefetchAppShell } from '../prefetch'
 import { forgetVaultOnThisDevice, openVault } from '../store'
 import {
   detectCapabilities,
@@ -110,7 +111,7 @@ export const StartScreen: Component = () => {
         </div>
       ) : (
         <div class="start">
-          <div class="start-card">
+          <div class="start-card" onPointerEnter={prefetchAppShell} onFocusIn={prefetchAppShell}>
             <div class="start-logo">◈</div>
             <h1>Opal</h1>
             <p class="start-tag">Your Obsidian vault, right in the browser.</p>

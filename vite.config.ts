@@ -1,7 +1,8 @@
-import { readFile } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import solid from 'vite-plugin-solid'
+import { opalServiceWorkerPlugin } from './pwa/vite-plugin'
 
 // Privacy-first Content-Security-Policy. The keystone is `connect-src 'none'`:
 // the production app cannot use connection APIs (fetch/XHR/WebSocket/beacon) to
@@ -12,7 +13,7 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  'img-src data: blob:',
+  "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'none'",
   "worker-src 'self' blob:",
@@ -52,7 +53,7 @@ function inlineWasm(): Plugin {
     },
     async load(id) {
       if (!id.endsWith(`.wasm${WASM_SUFFIX}`)) return null
-      const b64 = (await readFile(id.slice(0, -WASM_SUFFIX.length))).toString('base64')
+      const b64 = (await fs.readFile(id.slice(0, -WASM_SUFFIX.length))).toString('base64')
       return `const B64=${JSON.stringify(b64)}\nexport default Uint8Array.from(atob(B64),(c)=>c.charCodeAt(0))`
     },
   }
@@ -93,7 +94,7 @@ const markdownChunkGroups = [
 export default defineConfig({
   base: './',
   resolve: { alias: { '~': fileURLToPath(new URL('./src', import.meta.url)) } },
-  plugins: [inlineWasm(), solid(), cspPlugin],
+  plugins: [inlineWasm(), solid(), cspPlugin, opalServiceWorkerPlugin()],
   worker: { format: 'es', plugins: () => [inlineWasm()] },
   build: {
     target: 'es2022',

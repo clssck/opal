@@ -1,0 +1,51 @@
+.scale-status {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-block-start: 1px solid var(--border, color-mix(in srgb, currentColor 18%, transparent));
+  background: var(--mantle, inherit);
+  color: var(--subtext-1, inherit);
+  font-size: 0.78rem;
+}
+
+.scale-status__row,
+.scale-status__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.scale-status__row {
+  justify-content: space-between;
+}
+
+.scale-status__stack,
+.scale-status__recovery {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.scale-status__recovery {
+  padding-block-start: 0.35rem;
+}
+
+.scale-status button {
+  min-height: 1.75rem;
+  padding-inline: 0.55rem;
+  border: 1px solid var(--surface-1, currentColor);
+  border-radius: 0.35rem;
+  background: var(--surface-0, transparent);
+  color: inherit;
+  cursor: pointer;
+}
+
+.scale-status button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.scale-status progress {
+  width: 100%;
+  height: 0.35rem;
+  accent-color: var(--blue, currentColor);
+}

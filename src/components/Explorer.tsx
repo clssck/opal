@@ -25,6 +25,7 @@ import { FileIcon } from '../icons/FileIcon'
 import { getIconTheme, loadIconTheme, resolveIconThemeId } from '../icons/registry'
 import { type PdfExportMode, printNotePdf } from '../pdfExport'
 import {
+  activePath,
   createFolderNote,
   deleteEntry,
   moveEntry,
@@ -71,8 +72,14 @@ function collectFolderNote(folder: TFolder, map: Map<string, string | null>): vo
 
 export const Explorer: Component = () => {
   let scrollEl: HTMLDivElement | undefined
-  const rows = createMemo(() => flattenTree(state.tree, state.expanded))
-  const folderNotes = createMemo(() => collectFolderNotes(state.tree))
+  const rows = createMemo(() => {
+    void state.discovery.scanned
+    return flattenTree(state.tree, state.expanded)
+  })
+  const folderNotes = createMemo(() => {
+    void state.discovery.scanned
+    return collectFolderNotes(state.tree)
+  })
 
   const [iconTheme, setIconTheme] = createSignal(getIconTheme(state.settings.iconTheme))
   createEffect(() => {
@@ -107,7 +114,7 @@ export const Explorer: Component = () => {
   // --- reveal + auto-scroll the active file -------------------------------
   createEffect(
     on(
-      () => state.activeFile,
+      () => activePath(),
       (active) => {
         if (!active) return
         // Expand any collapsed ancestor folders so the row is actually visible.
@@ -431,8 +438,8 @@ export const Explorer: Component = () => {
                           aria-expanded={isFolder() ? expanded() : undefined}
                           classList={{
                             active: isFolder()
-                              ? folderNoteFor(path()) === state.activeFile
-                              : state.activeFile === path(),
+                              ? folderNoteFor(path()) === activePath()
+                              : activePath() === path(),
                             'drop-target': dropPath() === path(),
                             dragging: dragPath() === path(),
                           }}

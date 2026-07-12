@@ -1,18 +1,117 @@
-import type { FileStat, TFolder } from '../types'
+import type { FileStat } from '../types'
 import {
   type BinaryWriteData,
   ConflictError,
+  classifyMoveRecovery,
+  type DiscoveryEvent,
+  type DiscoveryOptions,
   ExistsError,
+  type MoveEvidence,
+  type MoveJournalV1,
+  type MoveManifest,
+  type MoveManifestFile,
+  type MoveOptions,
+  type MovePhase,
+  type MoveProgress,
+  type MoveRecoveryAction,
+  type MoveRecoveryEvidence,
+  type MoveResult,
   type ReadBinaryResult,
   type ReadResult,
   type VaultAdapter,
   type VaultKind,
 } from './adapter'
-import { buildTree, nameOf, parentPath, resolveDir, resolveFile } from './walk'
+import { digestFile } from './digest'
+import { clearMoveJournal, saveMoveJournal } from './persist'
+import { discover, joinPath, nameOf, parentPath, resolveDir, resolveFile } from './walk'
+
+type MovableFileHandle = FileSystemFileHandle & {
+  move?: (destination: FileSystemDirectoryHandle, name?: string) => Promise<void>
+}
+const fallbackDestinationLocks = new Map<string, Promise<void>>()
+
+async function withDestinationLock<T>(
+  vaultId: string,
+  path: string,
+  signal: AbortSignal | undefined,
+  operation: () => Promise<T>,
+): Promise<T> {
+  abortIfRequested(signal)
+  const name = `opal:move-destination:${encodeURIComponent(vaultId)}:${encodeURIComponent(path)}`
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request(name, signal ? { signal } : {}, operation)
+  }
+  const previous = fallbackDestinationLocks.get(name) ?? Promise.resolve()
+  const released = Promise.withResolvers<void>()
+  const queued = previous.then(() => released.promise)
+  fallbackDestinationLocks.set(name, queued)
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal?.reason ?? new DOMException('Move aborted', 'AbortError'))
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    await (signal ? Promise.race([previous, aborted]) : previous)
+    abortIfRequested(signal)
+    return await operation()
+  } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+    released.resolve()
+    void queued
+      .finally(() => {
+        if (fallbackDestinationLocks.get(name) === queued) fallbackDestinationLocks.delete(name)
+      })
+      .catch(() => undefined)
+  }
+}
+
+export function supportsNativeFileMove(
+  kind: VaultKind,
+  handle: FileSystemFileHandle,
+): handle is MovableFileHandle & { move: NonNullable<MovableFileHandle['move']> } {
+  return kind === 'opfs' && typeof (handle as MovableFileHandle).move === 'function'
+}
+
+function abortIfRequested(signal?: AbortSignal): void {
+  if (!signal?.aborted) return
+  if (typeof signal.throwIfAborted === 'function') signal.throwIfAborted()
+  throw new DOMException('Move aborted', 'AbortError')
+}
+
+function statOf(file: File): FileStat {
+  return { size: file.size, mtimeMs: file.lastModified }
+}
+
+function manifestMatches(
+  expected: MoveManifest,
+  actual: MoveManifest,
+  includeMtime: boolean,
+): boolean {
+  if (expected.sourceKind !== actual.sourceKind) return false
+  if (expected.directories.length !== actual.directories.length) return false
+  if (expected.files.length !== actual.files.length) return false
+  for (let index = 0; index < expected.directories.length; index++) {
+    if (expected.directories[index] !== actual.directories[index]) return false
+  }
+  for (let index = 0; index < expected.files.length; index++) {
+    const left = expected.files[index]
+    const right = actual.files[index]
+    if (
+      !left ||
+      !right ||
+      left.path !== right.path ||
+      left.size !== right.size ||
+      left.digest !== right.digest
+    ) {
+      return false
+    }
+    if (includeMtime && left.mtimeMs !== right.mtimeMs) return false
+  }
+  return true
+}
 
 // One VaultAdapter implementation over a FileSystemDirectoryHandle. Both the
-// File System Access API (real local folder) and OPFS (demo/fallback) expose
-// that same handle type, so a single impl serves both.
+// File System Access API and OPFS expose that handle type.
 export class HandleAdapter implements VaultAdapter {
   constructor(
     readonly root: FileSystemDirectoryHandle,
@@ -21,8 +120,8 @@ export class HandleAdapter implements VaultAdapter {
     readonly vaultId: string,
   ) {}
 
-  list(): Promise<TFolder> {
-    return buildTree(this.root)
+  discover(options?: DiscoveryOptions): AsyncIterable<DiscoveryEvent> {
+    return discover(this.root, options)
   }
 
   async read(path: string): Promise<ReadResult> {
@@ -73,9 +172,6 @@ export class HandleAdapter implements VaultAdapter {
   }
 
   async createFolder(path: string): Promise<void> {
-    // Create only the leaf folder; its parent must already exist, so an
-    // externally-deleted parent is never silently recreated (the recursive
-    // resolveDir(create=true) path stays reserved for write/demo seeding).
     const parent = await resolveDir(this.root, parentPath(path))
     await parent.getDirectoryHandle(nameOf(path), { create: true })
   }
@@ -95,33 +191,435 @@ export class HandleAdapter implements VaultAdapter {
     await parent.removeEntry(nameOf(path), { recursive: true })
   }
 
-  async rename(from: string, to: string): Promise<void> {
-    if (from === to) return
-    if (to.startsWith(`${from}/`)) throw new Error(`Cannot move "${from}" into itself.`)
-    if (await this.exists(to)) throw new ExistsError(to)
-    if ((await this.stat(from)) !== null) {
-      // File: FSA has no move, so copy bytes to the new path then drop the old.
-      const { data } = await this.readBinary(from)
-      await this.writeBinary(to, data)
-      await this.remove(from)
-      return
+  async move(from: string, to: string, options: MoveOptions = {}): Promise<MoveResult> {
+    const id = crypto.randomUUID()
+    if (from === to) {
+      return { id, mode: 'staged', filesMoved: 0, directoriesMoved: 0, bytesMoved: 0 }
     }
-    // Folder: recreate the whole subtree (including empty dirs), then drop the source.
-    await this.copyDir(await resolveDir(this.root, from), to)
-    await this.remove(from)
+    if (!from || !to) throw new Error('The vault root cannot be moved.')
+    if (to.startsWith(`${from}/`)) throw new Error(`Cannot move "${from}" into itself.`)
+    abortIfRequested(options.signal)
+    if (await this.exists(to)) throw new ExistsError(to)
+    await resolveDir(this.root, parentPath(to))
+
+    const sourceFile = await this.resolveFileIfPresent(from)
+    const manifest = await this.captureManifest(from, options.signal)
+    const native = sourceFile && supportsNativeFileMove(this.kind, sourceFile)
+    const stagePath = native ? null : `.opal-moves/${id}/payload`
+    let journal: MoveJournalV1 = {
+      version: 1,
+      id,
+      vaultId: this.vaultId,
+      vaultKind: this.kind,
+      from,
+      to,
+      stagePath,
+      mode: native ? 'native' : 'staged',
+      phase: 'preparing',
+      manifest,
+      createdAt: Date.now(),
+    }
+    await saveMoveJournal(journal)
+
+    const progress = (phase: MovePhase, filesCopied = 0, bytesCopied = 0): MoveProgress => ({
+      id,
+      phase,
+      filesCopied,
+      totalFiles: manifest.files.length,
+      bytesCopied,
+      totalBytes: manifest.bytes,
+    })
+    const enter = async (phase: MovePhase): Promise<void> => {
+      journal = { ...journal, phase }
+      await saveMoveJournal(journal)
+      options.onProgress?.(progress(phase))
+      abortIfRequested(options.signal)
+    }
+
+    if (sourceFile && supportsNativeFileMove(this.kind, sourceFile)) {
+      await enter('committing')
+      if (await this.exists(to)) throw new ExistsError(to)
+      const destination = await resolveDir(this.root, parentPath(to))
+      // This runtime-gated operation is available only on OPFS file handles.
+      // The browser call itself cannot be physically interrupted once started.
+      await sourceFile.move(destination, nameOf(to))
+      await enter('verifying-destination')
+      const destinationManifest = await this.captureManifest(to, options.signal)
+      if (!manifestMatches(manifest, destinationManifest, false)) {
+        throw new Error('Native move destination verification failed.')
+      }
+      if (await this.exists(from)) throw new Error('Native move left the source in place.')
+      await enter('completed')
+      await clearMoveJournal(this.vaultId, id)
+      return {
+        id: journal.id,
+        mode: journal.mode,
+        filesMoved: manifest.files.length,
+        directoriesMoved: manifest.directories.length,
+        bytesMoved: manifest.bytes,
+      }
+    }
+
+    if (!stagePath) throw new Error('Staged move is missing its staging path.')
+    await enter('staging')
+    await this.copyManifest(from, stagePath, manifest, options, (files, bytes) => {
+      options.onProgress?.(progress('staging', files, bytes))
+    })
+    await enter('verifying-stage')
+    const stagedManifest = await this.captureManifest(stagePath, options.signal)
+    if (!manifestMatches(manifest, stagedManifest, false)) {
+      throw new Error('Move staging verification failed.')
+    }
+
+    await enter('committing')
+    await withDestinationLock(this.vaultId, to, options.signal, async () => {
+      if (await this.exists(to)) throw new ExistsError(to)
+      await this.copyManifest(
+        stagePath,
+        to,
+        manifest,
+        options,
+        (files, bytes) => options.onProgress?.(progress('committing', files, bytes)),
+        true,
+      )
+      await enter('verifying-destination')
+      const destinationManifest = await this.captureManifest(to, options.signal)
+      if (!manifestMatches(manifest, destinationManifest, false)) {
+        throw new Error('Move destination verification failed.')
+      }
+      await enter('removing-source')
+      const finalDestination = await this.captureManifest(to, options.signal)
+      const currentSource = await this.captureManifest(from, options.signal)
+      if (
+        !manifestMatches(manifest, finalDestination, false) ||
+        !manifestMatches(manifest, currentSource, true)
+      ) {
+        await enter('needs-recovery')
+        throw new Error(
+          'Move source changed or destination changed before source removal; both copies were preserved.',
+        )
+      }
+      await this.remove(from)
+    })
+    await enter('cleanup')
+    await this.remove(`.opal-moves/${id}`)
+    await enter('completed')
+    await clearMoveJournal(this.vaultId, id)
+    return {
+      id: journal.id,
+      mode: journal.mode,
+      filesMoved: manifest.files.length,
+      directoriesMoved: manifest.directories.length,
+      bytesMoved: manifest.bytes,
+    }
   }
 
-  private async copyDir(dir: FileSystemDirectoryHandle, toPath: string): Promise<void> {
-    await this.createFolder(toPath)
-    for await (const entry of dir.values()) {
-      const childTo = `${toPath}/${entry.name}`
-      if (entry.kind === 'directory') {
-        const sub = entry as FileSystemDirectoryHandle // narrowed by kind
-        await this.copyDir(sub, childTo)
-      } else {
-        const file = entry as FileSystemFileHandle // narrowed by kind
-        await this.writeBinary(childTo, await (await file.getFile()).arrayBuffer())
+  async inspectMoveRecovery(
+    journal: MoveJournalV1,
+    signal?: AbortSignal,
+  ): Promise<MoveRecoveryEvidence> {
+    if (journal.vaultId !== this.vaultId || journal.vaultKind !== this.kind) {
+      throw new Error('Move journal belongs to a different vault.')
+    }
+    const [source, destination, stage] = await Promise.all([
+      this.manifestEvidence(journal.from, journal.manifest, true, signal),
+      this.manifestEvidence(journal.to, journal.manifest, false, signal),
+      journal.stagePath
+        ? this.manifestEvidence(journal.stagePath, journal.manifest, false, signal)
+        : Promise.resolve<MoveEvidence>('missing'),
+    ])
+    return { source, destination, stage }
+  }
+  async recoverMove(
+    persisted: MoveJournalV1,
+    options: MoveOptions = {},
+  ): Promise<MoveRecoveryAction> {
+    const evidence = await this.inspectMoveRecovery(persisted, options.signal)
+    const action = classifyMoveRecovery(persisted, evidence)
+    if (action === 'needs-recovery') return action
+
+    let journal = persisted
+    const progress = (phase: MovePhase, filesCopied = 0, bytesCopied = 0): MoveProgress => ({
+      id: journal.id,
+      phase,
+      filesCopied,
+      totalFiles: journal.manifest.files.length,
+      bytesCopied,
+      totalBytes: journal.manifest.bytes,
+    })
+    const enter = async (phase: MovePhase): Promise<void> => {
+      journal = { ...journal, phase }
+      await saveMoveJournal(journal)
+      options.onProgress?.(progress(phase))
+      abortIfRequested(options.signal)
+    }
+    const expectedStage = `.opal-moves/${journal.id}/payload`
+    if (journal.mode === 'staged' && action !== 'clear' && journal.stagePath !== expectedStage) {
+      throw new Error('Move journal has an invalid staging path.')
+    }
+    const cleanupStage = async (): Promise<void> => {
+      await this.remove(parentPath(expectedStage))
+    }
+
+    if (action === 'clear') {
+      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
+      return action
+    }
+    if (action === 'cleanup-stage') {
+      await cleanupStage()
+      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
+      return action
+    }
+    if (action === 'finish-source-removal') {
+      await enter('removing-source')
+      const destination = await this.captureManifest(journal.to, options.signal)
+      const source = await this.captureManifest(journal.from, options.signal)
+      if (
+        !manifestMatches(journal.manifest, source, true) ||
+        !manifestMatches(journal.manifest, destination, false)
+      ) {
+        await enter('needs-recovery')
+        throw new Error('Move recovery evidence changed; both copies were preserved.')
       }
+      await this.remove(journal.from)
+      await enter('cleanup')
+      await cleanupStage()
+      await enter('completed')
+      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
+      return action
+    }
+    if (action === 'retry-native') {
+      const source = await this.resolveFileIfPresent(journal.from)
+      if (!source || !supportsNativeFileMove(this.kind, source)) {
+        throw new Error('Native move capability is no longer available.')
+      }
+      await enter('committing')
+      await withDestinationLock(this.vaultId, journal.to, options.signal, async () => {
+        if (await this.exists(journal.to)) throw new ExistsError(journal.to)
+        const destination = await resolveDir(this.root, parentPath(journal.to))
+        await source.move(destination, nameOf(journal.to))
+        await enter('verifying-destination')
+        const actual = await this.captureManifest(journal.to, options.signal)
+        if (
+          !manifestMatches(journal.manifest, actual, false) ||
+          (await this.exists(journal.from))
+        ) {
+          throw new Error('Native move retry verification failed.')
+        }
+      })
+      await enter('completed')
+      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
+      return action
+    }
+
+    if (journal.stagePath !== expectedStage) {
+      throw new Error('Move journal has an invalid staging path.')
+    }
+    if (action === 'restart-staging') {
+      if (evidence.stage === 'changed') await cleanupStage()
+      await enter('staging')
+      await this.copyManifest(
+        journal.from,
+        expectedStage,
+        journal.manifest,
+        options,
+        (files, bytes) => options.onProgress?.(progress('staging', files, bytes)),
+      )
+      await enter('verifying-stage')
+      const staged = await this.captureManifest(expectedStage, options.signal)
+      if (!manifestMatches(journal.manifest, staged, false)) {
+        throw new Error('Recovered move staging verification failed.')
+      }
+    }
+
+    await enter('committing')
+    await withDestinationLock(this.vaultId, journal.to, options.signal, async () => {
+      if (await this.exists(journal.to)) throw new ExistsError(journal.to)
+      await this.copyManifest(
+        expectedStage,
+        journal.to,
+        journal.manifest,
+        options,
+        (files, bytes) => options.onProgress?.(progress('committing', files, bytes)),
+        true,
+      )
+      await enter('verifying-destination')
+      const destination = await this.captureManifest(journal.to, options.signal)
+      if (!manifestMatches(journal.manifest, destination, false)) {
+        throw new Error('Recovered move destination verification failed.')
+      }
+      await enter('removing-source')
+      const finalDestination = await this.captureManifest(journal.to, options.signal)
+      const source = await this.captureManifest(journal.from, options.signal)
+      if (
+        !manifestMatches(journal.manifest, finalDestination, false) ||
+        !manifestMatches(journal.manifest, source, true)
+      ) {
+        await enter('needs-recovery')
+        throw new Error('Recovered move evidence changed; both copies were preserved.')
+      }
+      await this.remove(journal.from)
+    })
+    await enter('cleanup')
+    await cleanupStage()
+    await enter('completed')
+    if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
+    return action
+  }
+
+  private async resolveFileIfPresent(path: string): Promise<FileSystemFileHandle | null> {
+    try {
+      return await resolveFile(this.root, path)
+    } catch {
+      return null
+    }
+  }
+
+  private async captureManifest(path: string, signal?: AbortSignal): Promise<MoveManifest> {
+    abortIfRequested(signal)
+    const fileHandle = await this.resolveFileIfPresent(path)
+    if (fileHandle) {
+      const file = await fileHandle.getFile()
+      abortIfRequested(signal)
+      return {
+        sourceKind: 'file',
+        directories: [],
+        files: [
+          {
+            path: '',
+            size: file.size,
+            mtimeMs: file.lastModified,
+            digest: await digestFile(file, signal),
+          },
+        ],
+        bytes: file.size,
+      }
+    }
+
+    const directory = await resolveDir(this.root, path)
+    const directories: string[] = []
+    const files: MoveManifestFile[] = []
+    const visit = async (dir: FileSystemDirectoryHandle, relative: string): Promise<void> => {
+      abortIfRequested(signal)
+      directories.push(relative)
+      const entries: FileSystemHandle[] = []
+      for await (const entry of dir.values()) {
+        abortIfRequested(signal)
+        entries.push(entry)
+      }
+      entries.sort((left, right) =>
+        left.name === right.name ? 0 : left.name < right.name ? -1 : 1,
+      )
+      for (const entry of entries) {
+        const child = joinPath(relative, entry.name)
+        if (entry.kind === 'directory') {
+          await visit(entry as FileSystemDirectoryHandle, child)
+        } else {
+          const file = await (entry as FileSystemFileHandle).getFile()
+          abortIfRequested(signal)
+          files.push({
+            path: child,
+            size: file.size,
+            mtimeMs: file.lastModified,
+            digest: await digestFile(file, signal),
+          })
+        }
+      }
+    }
+    await visit(directory, '')
+    return {
+      sourceKind: 'folder',
+      directories,
+      files,
+      bytes: files.reduce((total, file) => total + file.size, 0),
+    }
+  }
+
+  private async manifestEvidence(
+    path: string,
+    manifest: MoveManifest,
+    includeMtime: boolean,
+    signal?: AbortSignal,
+  ): Promise<MoveEvidence> {
+    try {
+      const actual = await this.captureManifest(path, signal)
+      return manifestMatches(manifest, actual, includeMtime) ? 'matches' : 'changed'
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (error instanceof DOMException && error.name === 'NotFoundError') return 'missing'
+      return 'unknown'
+    }
+  }
+
+  private async copyManifest(
+    sourceBase: string,
+    targetBase: string,
+    manifest: MoveManifest,
+    options: MoveOptions,
+    onChunk: (files: number, bytes: number) => void,
+    exclusiveTarget = false,
+  ): Promise<void> {
+    if (manifest.sourceKind === 'folder') {
+      if (exclusiveTarget) {
+        if (await this.exists(targetBase)) throw new ExistsError(targetBase)
+        const root = await resolveDir(this.root, targetBase, true)
+        if (!(await root.keys().next()).done) throw new ExistsError(targetBase)
+      }
+      for (const relative of manifest.directories) {
+        abortIfRequested(options.signal)
+        await resolveDir(this.root, joinPath(targetBase, relative), true)
+      }
+    }
+    let filesCopied = 0
+    let bytesCopied = 0
+    for (const item of manifest.files) {
+      abortIfRequested(options.signal)
+      const sourcePath =
+        manifest.sourceKind === 'file' ? sourceBase : joinPath(sourceBase, item.path)
+      const targetPath =
+        manifest.sourceKind === 'file' ? targetBase : joinPath(targetBase, item.path)
+      const source = await resolveFile(this.root, sourcePath)
+      if (exclusiveTarget && (await this.exists(targetPath))) {
+        throw new ExistsError(targetPath)
+      }
+      const target = await resolveFile(this.root, targetPath, true)
+      if (exclusiveTarget && (await target.getFile()).size !== 0) {
+        throw new ExistsError(targetPath)
+      }
+      bytesCopied += await this.streamCopy(source, target, options.signal, (chunkBytes) => {
+        onChunk(filesCopied, bytesCopied + chunkBytes)
+      })
+      filesCopied++
+      onChunk(filesCopied, bytesCopied)
+    }
+  }
+
+  private async streamCopy(
+    source: FileSystemFileHandle,
+    target: FileSystemFileHandle,
+    signal: AbortSignal | undefined,
+    onChunk: (bytes: number) => void,
+  ): Promise<number> {
+    const file = await source.getFile()
+    const reader = file.stream().getReader()
+    const writable = await target.createWritable()
+    let copied = 0
+    try {
+      while (true) {
+        abortIfRequested(signal)
+        const next = await reader.read()
+        abortIfRequested(signal)
+        if (next.done) break
+        await writable.write(next.value)
+        copied += next.value.byteLength
+        onChunk(copied)
+      }
+      await writable.close()
+      return copied
+    } catch (error) {
+      await reader.cancel(error).catch(() => undefined)
+      await writable.abort(error).catch(() => undefined)
+      throw error
     }
   }
 
@@ -136,8 +634,4 @@ export class HandleAdapter implements VaultAdapter {
     await writable.close()
     return statOf(await handle.getFile())
   }
-}
-
-function statOf(file: File): FileStat {
-  return { size: file.size, mtimeMs: file.lastModified }
 }

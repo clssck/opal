@@ -1,20 +1,20 @@
-import { Motion } from '@motionone/solid'
 import fuzzysort from 'fuzzysort'
-import { type Component, createMemo, createSignal, For, onMount } from 'solid-js'
+import { type Component, createMemo, createSignal, createUniqueId, For } from 'solid-js'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
 import { closeOverlays, openFile, state } from '../store'
 import { collectFiles } from '../tree'
 import type { TFile } from '../types'
 import { Highlight, indicesToRanges } from './highlight'
+import { OverlayDialog } from './ui/dialog'
 import './Overlay.css'
 
 export const QuickSwitcher: Component = () => {
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const [q, setQ] = createSignal('')
   const [sel, setSel] = createSignal(0)
   let input: HTMLInputElement | undefined
   const itemRefs: HTMLElement[] = []
-  onMount(() => input?.focus())
+  const listId = createUniqueId()
+  const optionId = (i: number): string => `${listId}-opt-${i}`
 
   const files = createMemo(() => collectFiles(state.tree, 'md'))
   // Prepare fuzzysort targets once per tree change (not per keystroke), with a
@@ -63,49 +63,56 @@ export const QuickSwitcher: Component = () => {
   }
 
   return (
-    <div class="ov-backdrop">
-      <button type="button" class="ov-dismiss" aria-label="Close" onClick={() => closeOverlays()} />
-      <Motion.div
-        class="ov-panel bg-popover border border-border rounded-lg shadow-lg text-popover-foreground"
-        initial={reduce ? false : { opacity: 0, y: -10, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={reduce ? { duration: 0 } : { duration: 0.16, easing: [0.16, 1, 0.3, 1] }}
-      >
-        <TextField>
-          <TextFieldInput
-            ref={input}
-            class="h-auto rounded-none border-0 border-b border-border bg-transparent px-4 py-4 text-base text-foreground shadow-none focus-visible:ring-0"
-            placeholder="Search notes by name…"
-            value={q()}
-            onInput={(e) => {
-              setQ(e.currentTarget.value)
-              setSel(0)
-            }}
-            onKeyDown={onKey}
-          />
-        </TextField>
-        <div class="ov-list">
-          <For each={results()} fallback={<div class="ov-empty">No notes</div>}>
-            {(item, i) => (
-              <button
-                type="button"
-                class="ov-item ov-search-item"
-                classList={{ selected: sel() === i() }}
-                ref={(el) => {
-                  itemRefs[i()] = el
-                }}
-                onMouseEnter={() => setSel(i())}
-                onClick={() => open(item.file.path)}
-              >
-                <span class="ov-item-title">{item.file.basename}</span>
-                <span class="ov-item-sub">
-                  <Highlight text={item.file.path} ranges={item.ranges} />
-                </span>
-              </button>
-            )}
-          </For>
-        </div>
-      </Motion.div>
-    </div>
+    <OverlayDialog
+      onClose={closeOverlays}
+      title="Quick switcher"
+      description="Search notes by name, then press Enter to open. Use the arrow keys to move between results."
+      initialFocus={() => input}
+    >
+      <TextField>
+        <TextFieldInput
+          ref={input}
+          class="h-auto rounded-none border-0 border-b border-border bg-transparent px-4 py-4 text-base text-foreground shadow-none focus-visible:ring-0"
+          placeholder="Search notes by name…"
+          value={q()}
+          role="combobox"
+          aria-label="Search notes by name"
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-activedescendant={results().length ? optionId(sel()) : undefined}
+          aria-autocomplete="list"
+          onInput={(e) => {
+            setQ(e.currentTarget.value)
+            setSel(0)
+          }}
+          onKeyDown={onKey}
+        />
+      </TextField>
+      <div class="ov-list" role="listbox" id={listId} aria-label="Notes">
+        <For each={results()} fallback={<div class="ov-empty">No notes</div>}>
+          {(item, i) => (
+            <button
+              type="button"
+              tabindex={-1}
+              role="option"
+              id={optionId(i())}
+              aria-selected={sel() === i()}
+              class="ov-item ov-search-item"
+              classList={{ selected: sel() === i() }}
+              ref={(el) => {
+                itemRefs[i()] = el
+              }}
+              onMouseEnter={() => setSel(i())}
+              onClick={() => open(item.file.path)}
+            >
+              <span class="ov-item-title">{item.file.basename}</span>
+              <span class="ov-item-sub">
+                <Highlight text={item.file.path} ranges={item.ranges} />
+              </span>
+            </button>
+          )}
+        </For>
+      </div>
+    </OverlayDialog>
   )
 }

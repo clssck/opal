@@ -2,8 +2,14 @@ import type { BindingSpec, Database, PreparedStatement } from '@sqlite.org/sqlit
 import type { DvPage } from '../dataview/types'
 import { parseTasks } from '../tasks'
 import { basenameOf, extOf, nameOf, parentPath, walkFiles } from '../vault/walk'
+import { GRAPH_BUDGET, selectGraph } from './graph'
 import { parseMarkdown } from './parse'
-import type { WorkerRequest } from './protocol'
+import {
+  cancelledInitError,
+  type WorkerRequest,
+  type WorkerResponse,
+  type WorkerResponseError,
+} from './protocol'
 import { buildResolveIndex, keyOf, type ResolveIndex, resolveLink, targetNameKey } from './resolve'
 import {
   closeOpenedDb,
@@ -18,7 +24,7 @@ import type {
   Backlink,
   FileMeta,
   GraphData,
-  GraphEdge,
+  GraphMode,
   IndexProgress,
   LinkRef,
   SearchHit,
@@ -55,8 +61,6 @@ let dbReady: Promise<Database | null> = Promise.resolve(null)
 const STAT_CHUNK = 16
 const READ_CHUNK = 12
 const WRITE_BATCH = 500
-const MAX_NODES = 800
-const MAX_EDGES = 2500
 const SEARCH_MARK_START = '\u0001'
 const SEARCH_MARK_END = '\u0002'
 const SEARCH_EXCERPT_MAX = 220
@@ -164,7 +168,10 @@ async function handle(req: WorkerRequest): Promise<void> {
   try {
     await requestHandlers[req.type](req as never)
   } catch (err) {
-    respondError(req.id, err instanceof Error ? err.message : String(err))
+    respondError(req.id, {
+      code: 'request-failed',
+      message: err instanceof Error ? err.message : String(err),
+    })
   }
 }
 
@@ -218,7 +225,7 @@ async function handleTags(req: RequestOf<'tags'>): Promise<void> {
 }
 
 async function handleGraph(req: RequestOf<'graph'>): Promise<void> {
-  await respondFromDb(req.id, { nodes: [], edges: [] }, graph)
+  await respondFromDb(req.id, emptyGraph(), (db) => graph(db, req.mode))
 }
 
 async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
@@ -289,28 +296,38 @@ async function reindexAll(
 ): Promise<void> {
   const token = ++indexToken
   const db = await openReindexDb(vaultId, token)
-  if (!db || token !== indexToken) return
+  if (cancelInitIfStale(id, token)) return
+  if (!db) throw new Error('Metadata database did not open.')
   onReady(db)
 
   const entries = await collectMarkdownEntries(root)
-  if (token !== indexToken) return
+  if (cancelInitIfStale(id, token)) return
 
   const total = entries.length
   postProgress({ indexed: 0, total, done: total === 0 })
 
   const walkedFiles = await statMarkdownEntries(entries, token)
-  if (!walkedFiles || token !== indexToken) return
+  if (cancelInitIfStale(id, token)) return
+  if (!walkedFiles) throw new Error('Metadata file scan did not complete.')
 
   const plan = planReindex(walkedFiles, loadNoteKeys(db), total)
-  if (token !== indexToken) return
+  if (cancelInitIfStale(id, token)) return
   deleteNotePaths(db, plan.evict)
 
   const indexed = await parseAndApplyChangedNotes(db, plan, total, token)
-  if (indexed === null || token !== indexToken) return
+  if (cancelInitIfStale(id, token)) return
+  if (indexed === null) throw new Error('Metadata indexing did not complete.')
 
   postProgress({ indexed, total, done: true })
   respond(id, { count: indexed })
   emitChanged()
+}
+
+function cancelInitIfStale(id: number, token: number): boolean {
+  const error = cancelledInitError(token, indexToken)
+  if (!error) return false
+  respondError(id, error)
+  return true
 }
 
 async function openReindexDb(vaultId: string, token: number): Promise<Database | null> {
@@ -957,51 +974,32 @@ function tagCounts(db: Database): TagCount[] {
   return counts.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
 }
 
-function graph(db: Database): GraphData {
-  if (!db.isOpen()) return { nodes: [], edges: [] }
+function emptyGraph(): GraphData {
+  return {
+    nodes: [],
+    edges: [],
+    budget: {
+      sourceNodes: 0,
+      sourceEdges: 0,
+      ...GRAPH_BUDGET,
+      sampled: false,
+    },
+  }
+}
+
+function graph(db: Database, mode: GraphMode): GraphData {
+  if (!db.isOpen()) return emptyGraph()
 
   const notes = noteTitles(db)
-  const index = buildResolveIndex(notes.map((note) => note.path))
-  const degree = new Map<string, number>()
-  const edges: GraphEdge[] = []
-  const seen = new Set<string>()
   const rows = db.selectObjects('SELECT src, target FROM links ORDER BY rowid') as Row[]
-  for (const row of rows) {
-    const from = stringValue(row.src)
-    const to = resolveLink(stringValue(row.target), index, from)
-    if (!to || to === from) continue
-    const key = from < to ? `${from}\u0000${to}` : `${to}\u0000${from}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    edges.push({ source: from, target: to })
-    degree.set(from, (degree.get(from) ?? 0) + 1)
-    degree.set(to, (degree.get(to) ?? 0) + 1)
-  }
-
-  let nodes = notes.map((note) => ({
-    id: note.path,
-    title: note.title,
-    degree: degree.get(note.path) ?? 0,
-  }))
-  // Heavy-vault caps: keep the most-connected nodes and bound the edge set so the
-  // graph never clones/renders an unbounded set on the main thread.
-  let kept = edges
-  if (nodes.length > MAX_NODES) {
-    nodes = [...nodes].sort((a, b) => b.degree - a.degree).slice(0, MAX_NODES)
-    const keep = new Set(nodes.map((n) => n.id))
-    kept = edges.filter((e) => keep.has(e.source) && keep.has(e.target))
-  }
-  if (kept.length > MAX_EDGES) {
-    kept = [...kept]
-      .sort(
-        (a, b) =>
-          (degree.get(b.source) ?? 0) +
-          (degree.get(b.target) ?? 0) -
-          ((degree.get(a.source) ?? 0) + (degree.get(a.target) ?? 0)),
-      )
-      .slice(0, MAX_EDGES)
-  }
-  return { nodes, edges: kept }
+  return selectGraph(
+    notes,
+    rows.map((row) => ({
+      source: stringValue(row.src),
+      target: stringValue(row.target),
+    })),
+    mode,
+  )
 }
 
 function taskItems(db: Database): TaskItem[] {
@@ -1178,11 +1176,11 @@ function nullableString(value: unknown): string | undefined {
 }
 
 function respond(id: number, result: unknown): void {
-  const message = { type: 'response', id, ok: true, result }
+  const message: WorkerResponse = { type: 'response', id, ok: true, result }
   ctx.postMessage(message)
 }
-function respondError(id: number, error: string): void {
-  const message = { type: 'response', id, ok: false, error }
+function respondError(id: number, error: WorkerResponseError): void {
+  const message: WorkerResponse = { type: 'response', id, ok: false, error }
   ctx.postMessage(message)
 }
 function emitChanged(): void {

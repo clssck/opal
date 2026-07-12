@@ -1,10 +1,10 @@
-import { Motion } from '@motionone/solid'
 import fuzzysort from 'fuzzysort'
-import { type Component, createMemo, createSignal, For, onMount, Show } from 'solid-js'
+import { type Component, createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
 import { commands, runCommand } from '../plugins/api'
 import { closeOverlays } from '../store'
 import { Highlight, indicesToRanges } from './highlight'
+import { OverlayDialog } from './ui/dialog'
 import './Overlay.css'
 
 const IS_MAC = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
@@ -23,12 +23,12 @@ function formatHotkey(spec: string): string {
 }
 
 export const CommandPalette: Component = () => {
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const [q, setQ] = createSignal('')
   const [sel, setSel] = createSignal(0)
   let input: HTMLInputElement | undefined
   const itemRefs: HTMLElement[] = []
-  onMount(() => input?.focus())
+  const listId = createUniqueId()
+  const optionId = (i: number): string => `${listId}-opt-${i}`
 
   const results = createMemo(() => {
     const term = q().trim()
@@ -62,49 +62,56 @@ export const CommandPalette: Component = () => {
   }
 
   return (
-    <div class="ov-backdrop">
-      <button type="button" class="ov-dismiss" aria-label="Close" onClick={() => closeOverlays()} />
-      <Motion.div
-        class="ov-panel bg-popover border border-border rounded-lg shadow-lg text-popover-foreground"
-        initial={reduce ? false : { opacity: 0, y: -10, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={reduce ? { duration: 0 } : { duration: 0.16, easing: [0.16, 1, 0.3, 1] }}
-      >
-        <TextField>
-          <TextFieldInput
-            ref={input}
-            class="h-auto rounded-none border-0 border-b border-border bg-transparent px-4 py-4 text-base text-foreground shadow-none focus-visible:ring-0"
-            placeholder="Type a command…"
-            value={q()}
-            onInput={(e) => {
-              setQ(e.currentTarget.value)
-              setSel(0)
-            }}
-            onKeyDown={onKey}
-          />
-        </TextField>
-        <div class="ov-list">
-          <For each={results()} fallback={<div class="ov-empty">No commands</div>}>
-            {(item, i) => (
-              <button
-                type="button"
-                class="ov-item"
-                classList={{ selected: sel() === i() }}
-                ref={(el) => {
-                  itemRefs[i()] = el
-                }}
-                onMouseEnter={() => setSel(i())}
-                onClick={() => exec(item.cmd.id)}
-              >
-                <span class="ov-item-title">
-                  <Highlight text={item.cmd.name} ranges={item.ranges} />
-                </span>
-                <Show when={item.cmd.hotkey}>{(hk) => <kbd>{formatHotkey(hk())}</kbd>}</Show>
-              </button>
-            )}
-          </For>
-        </div>
-      </Motion.div>
-    </div>
+    <OverlayDialog
+      onClose={closeOverlays}
+      title="Command palette"
+      description="Search for a command, then press Enter to run it. Use the arrow keys to move between results."
+      initialFocus={() => input}
+    >
+      <TextField>
+        <TextFieldInput
+          ref={input}
+          class="h-auto rounded-none border-0 border-b border-border bg-transparent px-4 py-4 text-base text-foreground shadow-none focus-visible:ring-0"
+          placeholder="Type a command…"
+          value={q()}
+          role="combobox"
+          aria-label="Type a command"
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-activedescendant={results().length ? optionId(sel()) : undefined}
+          aria-autocomplete="list"
+          onInput={(e) => {
+            setQ(e.currentTarget.value)
+            setSel(0)
+          }}
+          onKeyDown={onKey}
+        />
+      </TextField>
+      <div class="ov-list" role="listbox" id={listId} aria-label="Commands">
+        <For each={results()} fallback={<div class="ov-empty">No commands</div>}>
+          {(item, i) => (
+            <button
+              type="button"
+              tabindex={-1}
+              role="option"
+              id={optionId(i())}
+              aria-selected={sel() === i()}
+              class="ov-item"
+              classList={{ selected: sel() === i() }}
+              ref={(el) => {
+                itemRefs[i()] = el
+              }}
+              onMouseEnter={() => setSel(i())}
+              onClick={() => exec(item.cmd.id)}
+            >
+              <span class="ov-item-title">
+                <Highlight text={item.cmd.name} ranges={item.ranges} />
+              </span>
+              <Show when={item.cmd.hotkey}>{(hk) => <kbd>{formatHotkey(hk())}</kbd>}</Show>
+            </button>
+          )}
+        </For>
+      </div>
+    </OverlayDialog>
   )
 }

@@ -2,7 +2,14 @@ import { Command, PanelLeft, PanelRight, Search, Settings } from 'lucide-solid'
 import { type Component, Show } from 'solid-js'
 import { buttonVariants } from '~/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
-import { setOverlay, state, toggleLeft, toggleRight, toggleSettings } from '../store'
+import {
+  activeDocument,
+  setOverlay,
+  state,
+  toggleLeft,
+  toggleRight,
+  toggleSettings,
+} from '../store'
 import { basenameOf, nameOf } from '../vault/walk'
 import { FlavorMenu } from './FlavorMenu'
 import './Topbar.css'
@@ -24,11 +31,11 @@ export const Topbar: Component = () => (
     </div>
 
     <div class="topbar-title">
-      <Show when={state.doc}>
+      <Show when={activeDocument()}>
         {(doc) => (
           <>
             {basenameOf(nameOf(doc().path))}
-            <Show when={doc().dirty}>
+            <Show when={doc().revision !== doc().savedRevision}>
               <span class="topbar-dot"> •</span>
             </Show>
           </>

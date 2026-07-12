@@ -1,28 +1,27 @@
-import { type Component, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js'
+import { type Component, onCleanup, onMount, Show, Suspense } from 'solid-js'
 import { StartScreen } from './components/StartScreen'
 import { addCommand, commands, eventMatchesHotkey, parseHotkey } from './plugins/api'
 import { registerBuiltins } from './plugins/builtins'
+import { AppShell } from './prefetch'
 import {
+  activePath,
+  activeTab,
   closeCreator,
   closeOverlays,
+  closeTab,
   cycleMode,
+  cycleWorkspaceTab,
   flushPendingSave,
   openCreator,
   openSnippetsFile,
   parentPath,
+  reopenClosedTab,
   setOverlay,
   setSettingsOpen,
   state,
   toggleLeft,
   toggleRight,
 } from './store'
-
-// AppShell pulls in the full editor/markdown/KaTeX/highlight.js stack; defer it
-// behind the gate so the StartScreen first paint ships a minimal bundle.
-const appShellLoaders = import.meta.glob<{ AppShell: Component }>('./components/AppShell.tsx')
-const appShellLoader = appShellLoaders['./components/AppShell.tsx']
-if (!appShellLoader) throw new Error('AppShell lazy loader missing')
-const AppShell = lazy(() => appShellLoader().then((m) => ({ default: m.AppShell })))
 
 const App: Component = () => {
   onMount(() => {
@@ -62,6 +61,24 @@ function onKeyDown(e: KeyboardEvent): void {
     closeOverlays()
     setSettingsOpen(false)
     closeCreator()
+    return
+  }
+  const mod = e.metaKey || e.ctrlKey
+  if (mod && (e.key === 'PageUp' || e.key === 'PageDown')) {
+    e.preventDefault()
+    void cycleWorkspaceTab(e.key === 'PageUp' ? 'previous' : 'next')
+    return
+  }
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') {
+    e.preventDefault()
+    void cycleWorkspaceTab(e.shiftKey ? 'previous' : 'next')
+    return
+  }
+  if (mod && !e.shiftKey && e.key.toLowerCase() === 'w') {
+    const tab = activeTab()
+    if (!tab) return
+    e.preventDefault()
+    void closeTab(tab.id)
     return
   }
   for (const cmd of commands.list) {
@@ -107,13 +124,19 @@ function registerCoreCommands(): void {
     name: 'Create new note',
     hotkey: 'Mod+N',
     icon: 'file-plus',
-    run: () => openCreator('note', state.activeFile ? parentPath(state.activeFile) : ''),
+    run: () => {
+      const path = activePath()
+      openCreator('note', path ? parentPath(path) : '')
+    },
   })
   addCommand({
     id: 'opal:new-folder',
     name: 'Create new folder',
     icon: 'folder-plus',
-    run: () => openCreator('folder', state.activeFile ? parentPath(state.activeFile) : ''),
+    run: () => {
+      const path = activePath()
+      openCreator('folder', path ? parentPath(path) : '')
+    },
   })
   addCommand({
     id: 'opal:save',
@@ -121,6 +144,37 @@ function registerCoreCommands(): void {
     hotkey: 'Mod+S',
     icon: 'save',
     run: () => flushPendingSave(),
+  })
+  addCommand({
+    id: 'opal:close-tab',
+    name: 'Close current tab',
+    hotkey: 'Mod+W',
+    icon: 'x',
+    run: () => {
+      const tab = activeTab()
+      if (tab) void closeTab(tab.id)
+    },
+  })
+  addCommand({
+    id: 'opal:reopen-closed-tab',
+    name: 'Reopen closed tab',
+    hotkey: 'Mod+Shift+T',
+    icon: 'rotate-ccw',
+    run: () => void reopenClosedTab(),
+  })
+  addCommand({
+    id: 'opal:previous-tab',
+    name: 'Previous tab',
+    hotkey: 'Mod+PageUp',
+    icon: 'chevron-left',
+    run: () => void cycleWorkspaceTab('previous'),
+  })
+  addCommand({
+    id: 'opal:next-tab',
+    name: 'Next tab',
+    hotkey: 'Mod+PageDown',
+    icon: 'chevron-right',
+    run: () => void cycleWorkspaceTab('next'),
   })
   addCommand({
     id: 'opal:open-snippets',
