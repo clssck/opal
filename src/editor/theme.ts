@@ -1,8 +1,17 @@
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import type { Extension } from '@codemirror/state'
+import { Compartment, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
-import type { Palette } from '../theme/catppuccin'
+import { type Flavor, PALETTES, type Palette } from '../theme/catppuccin'
+
+// Shared by every EditorPane instance. A cached EditorState can outlive the pane
+// that created it, so a per-pane compartment cannot reconfigure that state when
+// another pane restores it.
+export const editorThemeCompartment = new Compartment()
+
+export function editorThemeForFlavor(flavor: Flavor): Extension {
+  return catppuccinEditorTheme(PALETTES[flavor], flavor !== 'latte')
+}
 
 // A complete Catppuccin theme for CodeMirror: chrome (EditorView.theme) plus
 // syntax token colors (HighlightStyle) for the Lezer markdown grammar. Built

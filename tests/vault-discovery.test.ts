@@ -98,7 +98,10 @@ describe('discovery tree reducer', () => {
     let state = EMPTY_DISCOVERY_TREE
     state = reduceDiscoveryTree(state, events[0] as DiscoveryEvent)
     expect(state).toMatchObject({ tree: { path: '', children: [] }, scanned: 0, complete: false })
-    for (const event of events.slice(1)) state = reduceDiscoveryTree(state, event)
+    const emptyRootChildren = state.tree?.children
+    state = reduceDiscoveryTree(state, events[1] as DiscoveryEvent)
+    expect(state.tree?.children).not.toBe(emptyRootChildren)
+    for (const event of events.slice(2)) state = reduceDiscoveryTree(state, event)
     expect(state.complete).toBe(true)
     expect(state.scanned).toBe(3)
     expect(state.tree?.children.map((entry) => entry.path)).toEqual(['Notes', 'root.md'])

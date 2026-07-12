@@ -18,17 +18,8 @@ import { extensionOf, isImagePath } from '../markdown/util'
 import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
 import { resolveLink } from '../metadata/resolve'
 import type { TaskStatus } from '../metadata/types'
-import {
-  activeDocument,
-  activePath,
-  getAdapter,
-  getMetadata,
-  openFile,
-  openFileAtHeading,
-  setOverlay,
-  state,
-} from '../store'
-import { attachTaskStatusMenu } from '../taskStatusMenu'
+import { getAdapter, getMetadata, openFile, openFileAtHeading, setOverlay, state } from '../store'
+import { attachTaskStatusMenu, taskStatusMenuTarget } from '../taskStatusMenu'
 import { statusFromChar } from '../tasks'
 import { resolveIndexForTree } from '../tree'
 import {
@@ -39,6 +30,13 @@ import {
 import { type CommentLine, revealedCommentLines } from './livePreviewComments'
 
 type SyntaxNodeRef = Parameters<Parameters<ReturnType<typeof syntaxTree>['iterate']>[0]['enter']>[0]
+
+export interface LivePreviewOwner {
+  groupId: string
+  path: string
+}
+
+export type LivePreviewOwnerResolver = () => LivePreviewOwner | null
 
 // Obsidian-style Live Preview. A ViewPlugin walks the Lezer markdown tree (plus
 // a regex pass for the constructs CommonMark does not parse: [[wikilinks]],
@@ -54,15 +52,21 @@ class WikilinkWidget extends WidgetType {
   constructor(
     readonly label: string,
     readonly target: string,
+    readonly owner: LivePreviewOwner,
   ) {
     super()
   }
   eq(other: WikilinkWidget): boolean {
-    return other.label === this.label && other.target === this.target
+    return (
+      other.label === this.label &&
+      other.target === this.target &&
+      other.owner.path === this.owner.path &&
+      other.owner.groupId === this.owner.groupId
+    )
   }
   toDOM(): HTMLElement {
     const span = document.createElement('span')
-    const resolved = resolveWikilinkTarget(this.target)
+    const resolved = resolveWikilinkTarget(this.target, this.owner.path)
     span.className = resolved ? 'cm-lp-wikilink' : 'cm-lp-wikilink is-unresolved'
     span.textContent = this.label
     if (resolved) {
@@ -72,6 +76,7 @@ class WikilinkWidget extends WidgetType {
         void openFileAtHeading(
           resolved,
           hash >= 0 ? this.target.slice(hash + 1).trim() || null : null,
+          this.owner.groupId,
         )
       }
     }
@@ -94,20 +99,20 @@ const imageBlobs = new Map<string, Promise<string | null>>()
 
 // Resolve an embed target to a vault path exactly like the reading view
 // (relative + shortest-path), so live images and reading-mode images match.
-function resolveImageTarget(target: string): string | null {
+function resolveImageTarget(target: string, fromPath: string): string | null {
   const tree = state.tree
   if (!tree) return null
   const clean = target.split('|')[0].split('#')[0].trim()
   if (!isImagePath(clean)) return null
-  return resolveLink(clean, resolveIndexForTree(tree), activeDocument()?.path ?? '')
+  return resolveLink(clean, resolveIndexForTree(tree), fromPath)
 }
 
 // Resolve a wikilink target to a vault path exactly like the reading view, so a
 // clicked live-preview link navigates to the same note a reading-mode link would.
-function resolveWikilinkTarget(target: string): string | null {
+function resolveWikilinkTarget(target: string, fromPath: string): string | null {
   const tree = state.tree
   if (!tree) return null
-  return resolveLink(target, resolveIndexForTree(tree), activeDocument()?.path ?? '')
+  return resolveLink(target, resolveIndexForTree(tree), fromPath)
 }
 
 // The adapter the cache belongs to; a change means a new vault -> drop stale blobs.
@@ -145,18 +150,21 @@ function resetImageCache(): void {
 // An embedded vault image (![[pic.png]]). Loads the blob lazily and sets src on
 // the persistent <img> when ready, so no decoration rebuild is needed.
 class ImageWidget extends WidgetType {
-  constructor(readonly target: string) {
+  constructor(
+    readonly target: string,
+    readonly fromPath: string,
+  ) {
     super()
   }
   eq(other: ImageWidget): boolean {
-    return other.target === this.target
+    return other.target === this.target && other.fromPath === this.fromPath
   }
   toDOM(): HTMLElement {
     const img = document.createElement('img')
     img.className = 'cm-lp-image'
     const clean = this.target.split('|')[0].split('#')[0].trim()
     img.alt = clean
-    const path = resolveImageTarget(this.target)
+    const path = resolveImageTarget(this.target, this.fromPath)
     if (path)
       void loadImageBlob(path, extensionOf(clean)).then((url) => {
         if (url) img.src = url
@@ -191,21 +199,27 @@ class TaskWidget extends WidgetType {
   constructor(
     readonly status: TaskStatus,
     readonly line: number,
+    readonly owner: LivePreviewOwner,
   ) {
     super()
   }
   eq(other: TaskWidget): boolean {
-    return other.status === this.status && other.line === this.line
+    return (
+      other.status === this.status &&
+      other.line === this.line &&
+      other.owner.path === this.owner.path &&
+      other.owner.groupId === this.owner.groupId
+    )
   }
   toDOM(): HTMLElement {
     const el = document.createElement('span')
     el.className = 'cm-lp-task'
     el.dataset.status = this.status
     el.dataset.taskLine = String(this.line)
-    const detach = attachTaskStatusMenu(el, () => {
-      const doc = activeDocument()
-      return doc ? { path: doc.path, line: this.line, status: this.status } : null
-    })
+    const detach = attachTaskStatusMenu(
+      el,
+      taskStatusMenuTarget(this.owner.path, this.line, this.status),
+    )
     taskWidgetDetachers.set(el, detach)
     return el
   }
@@ -248,6 +262,7 @@ class TableWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly fromPath: string,
+    readonly groupId: string,
     readonly indexVersion: number,
   ) {
     super()
@@ -256,6 +271,7 @@ class TableWidget extends WidgetType {
     return (
       other.src === this.src &&
       other.fromPath === this.fromPath &&
+      other.groupId === this.groupId &&
       other.indexVersion === this.indexVersion
     )
   }
@@ -279,7 +295,7 @@ class TableWidget extends WidgetType {
         const full = link.getAttribute('data-target') ?? ''
         const hash = full.indexOf('#')
         const anchor = hash >= 0 ? full.slice(hash + 1).trim() || null : null
-        if (path) void openFileAtHeading(path, anchor)
+        if (path) void openFileAtHeading(path, anchor, this.groupId)
         return
       }
       const tag = tgt.closest('.tag[data-tag]')
@@ -572,6 +588,7 @@ function scanInline(
   replaces: PendingReplace[],
   marks: Range<Decoration>[],
   protectedRanges: TextRange[],
+  owner: LivePreviewOwner | null,
 ): void {
   const text = view.state.doc.sliceString(from, to)
   const overlapsCode = (s: number, e: number): boolean => rangesOverlap(s, e, protectedRanges)
@@ -583,13 +600,13 @@ function scanInline(
     const start = from + link.index
     const end = start + link[0].length
     linkRanges.push({ from: start, to: end })
-    if (!overlapsCode(start, end) && !isActive(start)) {
+    if (!overlapsCode(start, end) && !isActive(start) && owner) {
       const inner = link[1] ?? ''
       const clean = inner.split('|')[0].split('#')[0].trim()
       const widget =
         link[0].startsWith('!') && isImagePath(clean)
-          ? new ImageWidget(inner)
-          : new WikilinkWidget(wikilinkLabel(inner), inner.split('|')[0])
+          ? new ImageWidget(inner, owner.path)
+          : new WikilinkWidget(wikilinkLabel(inner), inner.split('|')[0], owner)
       replaces.push({ from: start, to: end, deco: Decoration.replace({ widget }) })
     }
     link = WIKILINK.exec(text)
@@ -696,7 +713,6 @@ function scanInlineMath(
     }
   }
 }
-
 // Per-line pass for task items: hide the list marker, swap "[ ]"/"[x]" for a
 // checkbox widget, and strike a checked line. Active lines and checkboxes inside
 // code spans are left raw.
@@ -708,7 +724,9 @@ function scanTasks(
   replaces: PendingReplace[],
   marks: Range<Decoration>[],
   protectedRanges: TextRange[],
+  owner: LivePreviewOwner | null,
 ): void {
+  if (!owner) return
   const { doc } = view.state
   const overlapsCode = (s: number, e: number): boolean => rangesOverlap(s, e, protectedRanges)
   const lastLine = doc.lineAt(to).number
@@ -725,7 +743,7 @@ function scanTasks(
     replaces.push({
       from: markerFrom,
       to: markerTo,
-      deco: Decoration.replace({ widget: new TaskWidget(status, line.number - 1) }),
+      deco: Decoration.replace({ widget: new TaskWidget(status, line.number - 1, owner) }),
     })
     if (status === 'done') marks.push(taskDoneLine.range(line.from))
     else if (status === 'cancelled') marks.push(taskCancelledLine.range(line.from))
@@ -737,8 +755,13 @@ function scanTasks(
   }
 }
 
-function buildDecorations(view: EditorView, active = activeLines(view)): DecorationSet {
+function buildDecorations(
+  view: EditorView,
+  resolveOwner: LivePreviewOwnerResolver,
+  active = activeLines(view),
+): DecorationSet {
   const { state } = view
+  const owner = resolveOwner()
   const replaces: PendingReplace[] = []
   const marks: Range<Decoration>[] = []
   const blockMathRanges = collectBlockMathRanges(state)
@@ -929,8 +952,8 @@ function buildDecorations(view: EditorView, active = activeLines(view)): Decorat
       enter: handleTreeNode,
     })
     scanInlineMath(view, from, to, isActive, replaces, protectedRanges)
-    scanInline(view, from, to, isActive, replaces, marks, protectedRanges)
-    scanTasks(view, from, to, isActive, replaces, marks, protectedRanges)
+    scanInline(view, from, to, isActive, replaces, marks, protectedRanges, owner)
+    scanTasks(view, from, to, isActive, replaces, marks, protectedRanges, owner)
   }
 
   // Replace decorations cannot overlap; keep the earliest in document order and
@@ -944,36 +967,37 @@ function buildDecorations(view: EditorView, active = activeLines(view)): Decorat
   }
   return Decoration.set(marks, true)
 }
-
-const livePreviewPlugin = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-    private active: Set<number>
-    private tree: SyntaxTreeSnapshot
-    constructor(view: EditorView) {
-      this.active = activeLines(view)
-      this.tree = syntaxTree(view.state)
-      this.decorations = buildDecorations(view, this.active)
-    }
-    update(update: ViewUpdate): void {
-      if (update.docChanged || update.viewportChanged) {
-        this.active = activeLines(update.view)
-        this.tree = syntaxTree(update.state)
-        this.decorations = buildDecorations(update.view, this.active)
-        return
+function livePreviewPlugin(resolveOwner: LivePreviewOwnerResolver): Extension {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+      private active: Set<number>
+      private tree: SyntaxTreeSnapshot
+      constructor(view: EditorView) {
+        this.active = activeLines(view)
+        this.tree = syntaxTree(view.state)
+        this.decorations = buildDecorations(view, resolveOwner, this.active)
       }
-      if (!update.selectionSet) return
+      update(update: ViewUpdate): void {
+        if (update.docChanged || update.viewportChanged) {
+          this.active = activeLines(update.view)
+          this.tree = syntaxTree(update.state)
+          this.decorations = buildDecorations(update.view, resolveOwner, this.active)
+          return
+        }
+        if (!update.selectionSet) return
 
-      const active = activeLines(update.view)
-      const tree = syntaxTree(update.state)
-      if (tree === this.tree && sameNumberSet(active, this.active)) return
-      this.tree = tree
-      this.active = active
-      this.decorations = buildDecorations(update.view, this.active)
-    }
-  },
-  { decorations: (plugin) => plugin.decorations },
-)
+        const active = activeLines(update.view)
+        const tree = syntaxTree(update.state)
+        if (tree === this.tree && sameNumberSet(active, this.active)) return
+        this.tree = tree
+        this.active = active
+        this.decorations = buildDecorations(update.view, resolveOwner, this.active)
+      }
+    },
+    { decorations: (plugin) => plugin.decorations },
+  )
+}
 
 // Reveal raw frontmatter only while it's actively being edited (editor focused
 // with a cursor inside); on load or when blurred it stays collapsed to its pills.
@@ -1164,11 +1188,14 @@ function collectTableRanges(state: EditorState): TextRange[] {
 class DataviewWidget extends WidgetType {
   private unsub?: () => void
   private token = 0
-  constructor(readonly query: string) {
+  constructor(
+    readonly query: string,
+    readonly groupId: string,
+  ) {
     super()
   }
   eq(other: DataviewWidget): boolean {
-    return other.query === this.query
+    return other.query === this.query && other.groupId === this.groupId
   }
   private async render(div: HTMLElement): Promise<void> {
     const t = ++this.token
@@ -1204,7 +1231,7 @@ class DataviewWidget extends WidgetType {
       if (!a) return
       e.preventDefault()
       const path = a.getAttribute('data-path')
-      if (path) void openFile(path)
+      if (path) void openFile(path, { groupId: this.groupId })
     })
     void this.render(div)
     this.unsub = getMetadata()?.onChange(() => void this.render(div))
@@ -1219,38 +1246,53 @@ class DataviewWidget extends WidgetType {
   }
 }
 
-const dataviewRender = EditorView.decorations.compute(['doc', 'selection'], (state) => {
-  const blocks = collectDataviewBlocks(state)
-  if (blocks.length === 0) return Decoration.none
-  const decorations: Range<Decoration>[] = []
-  for (const b of blocks) {
-    if (selectionIntersectsRange(state, b.from, b.to)) continue
-    decorations.push(
-      Decoration.replace({ widget: new DataviewWidget(b.query), block: true }).range(b.from, b.to),
-    )
-  }
-  return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
-})
+function dataviewRender(resolveOwner: LivePreviewOwnerResolver): Extension {
+  return EditorView.decorations.compute(['doc', 'selection'], (state) => {
+    const owner = resolveOwner()
+    if (!owner) return Decoration.none
+    const blocks = collectDataviewBlocks(state)
+    if (blocks.length === 0) return Decoration.none
+    const decorations: Range<Decoration>[] = []
+    for (const b of blocks) {
+      if (selectionIntersectsRange(state, b.from, b.to)) continue
+      decorations.push(
+        Decoration.replace({
+          widget: new DataviewWidget(b.query, owner.groupId),
+          block: true,
+        }).range(b.from, b.to),
+      )
+    }
+    return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
+  })
+}
 
 // Replace each GFM table with a rendered widget; the caret inside reveals raw
-// source. Param is edState (EditorState) so the store `state` stays reachable.
-const tableRender = EditorView.decorations.compute(['doc', 'selection'], (edState) => {
-  const ranges = collectTableRanges(edState)
-  if (ranges.length === 0) return Decoration.none
-  const fromPath = activePath() ?? ''
-  const { indexVersion } = state
-  const decorations: Range<Decoration>[] = []
-  for (const r of ranges) {
-    if (selectionIntersectsRange(edState, r.from, r.to)) continue
-    decorations.push(
-      Decoration.replace({
-        widget: new TableWidget(edState.doc.sliceString(r.from, r.to), fromPath, indexVersion),
-        block: true,
-      }).range(r.from, r.to),
-    )
-  }
-  return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
-})
+// source.
+function tableRender(resolveOwner: LivePreviewOwnerResolver): Extension {
+  return EditorView.decorations.compute(['doc', 'selection'], (edState) => {
+    const owner = resolveOwner()
+    if (!owner) return Decoration.none
+    const ranges = collectTableRanges(edState)
+    if (ranges.length === 0) return Decoration.none
+    const { indexVersion } = state
+    const decorations: Range<Decoration>[] = []
+    for (const r of ranges) {
+      if (selectionIntersectsRange(edState, r.from, r.to)) continue
+      decorations.push(
+        Decoration.replace({
+          widget: new TableWidget(
+            edState.doc.sliceString(r.from, r.to),
+            owner.path,
+            owner.groupId,
+            indexVersion,
+          ),
+          block: true,
+        }).range(r.from, r.to),
+      )
+    }
+    return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
+  })
+}
 
 // Collapse a fenced block's ``` lines so live mode shows just the highlighted code
 // in a padded box (Obsidian-style), revealed while the cursor is anywhere in the
@@ -1293,16 +1335,16 @@ const codeFenceHide = EditorView.decorations.compute(['doc', 'selection'], (stat
 })
 
 // The Live Preview extension. Add it (via a Compartment) only in 'live' mode.
-export function livePreview(): Extension {
+export function livePreview(resolveOwner: LivePreviewOwnerResolver): Extension {
   return [
-    livePreviewPlugin,
+    livePreviewPlugin(resolveOwner),
     editorFocused,
     trackFocus,
     frontmatterHide,
     commentHide,
     codeFenceHide,
     blockMathRender,
-    dataviewRender,
-    tableRender,
+    dataviewRender(resolveOwner),
+    tableRender(resolveOwner),
   ]
 }

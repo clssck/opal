@@ -1,14 +1,14 @@
 import { type Component, createSignal, onMount, Show } from 'solid-js'
 import { prefetchAppShell } from '../prefetch'
-import { forgetVaultOnThisDevice, openVault } from '../store'
+import { forgetVaultOnThisDevice, openVault, switchToDemoVault } from '../store'
 import {
   detectCapabilities,
   findRestorableVault,
-  openDemoVault,
   pickVault,
   type RestorableVault,
   restoreVault,
 } from '../vault'
+import { DEMO_VAULT_ACTIONS } from '../vault/demo'
 import './StartScreen.css'
 
 export const StartScreen: Component = () => {
@@ -40,7 +40,6 @@ export const StartScreen: Component = () => {
   }
 
   const onOpen = () => run(async () => openVault(await pickVault()))
-  const onDemo = () => run(async () => openVault(await openDemoVault()))
   const onReopen = () =>
     run(async () => {
       const r = restorable()
@@ -181,9 +180,27 @@ export const StartScreen: Component = () => {
               </button>
             </Show>
 
-            <button type="button" class="btn start-btn" disabled={busy()} onClick={onDemo}>
-              Try a demo vault
-            </button>
+            <div class="start-demo-actions">
+              <button
+                type="button"
+                class="btn start-btn"
+                disabled={busy() || !caps.opfs}
+                onClick={() => void run(async () => switchToDemoVault())}
+              >
+                {DEMO_VAULT_ACTIONS.open.label}
+              </button>
+              <button
+                type="button"
+                class="btn start-btn start-demo-reset"
+                disabled={busy() || !caps.opfs}
+                onClick={() => void run(async () => switchToDemoVault({ reset: true }))}
+              >
+                {DEMO_VAULT_ACTIONS.reset.label}
+              </button>
+              <p class="start-demo-note">
+                Reset recreates only Opal’s browser-storage demo. It never changes a real vault.
+              </p>
+            </div>
 
             <Show when={error()}>
               <p class="start-error" role="alert">

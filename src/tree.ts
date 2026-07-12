@@ -143,10 +143,11 @@ export function reduceDiscoveryTree(
     if (entry.kind === 'folder') state.folderIndex.set(entry.path, entry)
   }
   parent.children.push(...entries)
-  // The indexed folder graph is intentionally append-only and shared between
-  // progressive states; clone only the root envelope so UI consumers publish a
-  // new top-level identity without repeatedly cloning high-fanout sibling arrays.
-  const tree = { ...state.tree }
+  // Keep the indexed folder graph append-only, but publish a fresh root child
+  // array so Solid store consumers observe newly discovered top-level entries.
+  // Nested folders stay shared and are traversed after the scanned counter
+  // invalidates their memo, avoiding recursive high-fanout cloning.
+  const tree = { ...state.tree, children: state.tree.children.slice() }
   state.folderIndex.set('', tree)
   return {
     tree,

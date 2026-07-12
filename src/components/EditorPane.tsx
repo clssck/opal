@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view'
 import { type Component, createEffect, createRoot, on, onCleanup, onMount, Show } from 'solid-js'
 import { baseExtensions, markdownExtension } from '../editor/setup'
 import { EditorStateCache, reconfigureCachedEditorState } from '../editor/stateCache'
-import { catppuccinEditorTheme, editorFont } from '../editor/theme'
+import { editorFont, editorThemeCompartment, editorThemeForFlavor } from '../editor/theme'
 import { type ScrollToLineDetail, scrollTargetsPane } from '../paneGeometry'
 import {
   activeDocument,
@@ -22,12 +22,18 @@ import {
   updateTabView,
   useRecoveredDraft,
 } from '../store'
-import { PALETTES } from '../theme/catppuccin'
 import { ExistsError, type VaultAdapter } from '../vault/adapter'
 import { EditorToolbar } from './EditorToolbar'
 import './EditorPane.css'
 
-type LivePreviewLoader = () => Promise<{ livePreview: () => Extension }>
+interface LivePreviewOwner {
+  groupId: string
+  path: string
+}
+
+type LivePreviewLoader = () => Promise<{
+  livePreview: (resolveOwner: () => LivePreviewOwner | null) => Extension
+}>
 type LanguageDataLoader = () => Promise<{ languages: readonly LanguageDescription[] }>
 
 const languageDataLoaders = import.meta.glob<{ languages: readonly LanguageDescription[] }>(
@@ -126,7 +132,6 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
   let currentGroupId: string | null = null
   let viewCaptureTimer: number | undefined
   let mergeInput: HTMLTextAreaElement | undefined
-  const themeCompartment = new Compartment()
   const markdownCompartment = new Compartment()
   const editableCompartment = new Compartment()
   // 'live' mode layers Live Preview decorations + the proportional reading font
@@ -163,7 +168,9 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     if (state.mode !== 'live' || livePreviewExtension) return
     const requestVersion = ++livePreviewLoadVersion
     void loadLivePreviewModule().then(({ livePreview }) => {
-      const extension = livePreview()
+      const extension = livePreview(() =>
+        currentGroupId && currentPath ? { groupId: currentGroupId, path: currentPath } : null,
+      )
       livePreviewExtension = extension
       const v = view
       if (
@@ -274,7 +281,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     editableCompartment.of(EditorView.editable.of(!state.editorMutationFrozen)),
     markdownCompartment.of(markdownExtension(codeLanguages)),
     ...baseExtensions,
-    themeCompartment.of(catppuccinEditorTheme(PALETTES[state.flavor], state.flavor !== 'latte')),
+    editorThemeCompartment.of(editorThemeForFlavor(state.flavor)),
     liveCompartment.of(livePreviewConfig()),
     fontCompartment.of(editorFont(state.mode === 'live')),
     EditorView.domEventHandlers({
@@ -371,9 +378,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
       if (cached && cached.doc.toString() === content) {
         const reconfigured = reconfigureCachedEditorState(cached, [
           markdownCompartment.reconfigure(markdownExtension(codeLanguages)),
-          themeCompartment.reconfigure(
-            catppuccinEditorTheme(PALETTES[state.flavor], state.flavor !== 'latte'),
-          ),
+          editorThemeCompartment.reconfigure(editorThemeForFlavor(state.flavor)),
           liveCompartment.reconfigure(livePreviewConfig()),
           fontCompartment.reconfigure(editorFont(state.mode === 'live')),
           editableCompartment.reconfigure(EditorView.editable.of(!state.editorMutationFrozen)),
@@ -414,14 +419,14 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     applyingExternal = false
   })
 
-  // Recolor the editor live on flavor change.
+  // Recolor mounted panes and inactive cached states in place. The shared
+  // compartment lets a state be restored by a different EditorPane instance
+  // without resurrecting the flavor that was active when it was cached.
   createEffect(() => {
-    const flavor = state.flavor
-    view?.dispatch({
-      effects: themeCompartment.reconfigure(
-        catppuccinEditorTheme(PALETTES[flavor], flavor !== 'latte'),
-      ),
-    })
+    const effect = editorThemeCompartment.reconfigure(editorThemeForFlavor(state.flavor))
+    const effects = [effect]
+    view?.dispatch({ effects })
+    editorStateCache.updateStates((cached) => reconfigureCachedEditorState(cached, effects))
   })
 
   createEffect(() => {

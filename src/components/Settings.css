@@ -170,6 +170,20 @@
 .settings-privacy-action {
   min-width: 0;
 }
+.settings-vault-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.settings-vault-actions button {
+  width: 100%;
+  min-height: 36px;
+  white-space: normal;
+}
+
+.settings-privacy-note + .settings-forget-btn {
+  margin-top: 10px;
+}
 
 .settings-forget-btn {
   width: 100%;
@@ -183,7 +197,7 @@
 .settings-privacy-note,
 .settings-error,
 .settings-help {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.4;
 }
