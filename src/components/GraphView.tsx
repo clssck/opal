@@ -3,32 +3,31 @@ import {
   type Component,
   createEffect,
   createResource,
+  createSignal,
   on,
   onCleanup,
   onMount,
   Show,
 } from 'solid-js'
-import type { GraphData } from '../metadata/types'
-import { closeOverlays, getMetadata, openFile, state } from '../store'
+import {
+  advanceSimulation,
+  canHitTestSimulation,
+  createGraphSimulation,
+  createSimulationFrameRunner,
+  type GraphSimulation,
+  NEIGHBOR_OFFSETS,
+  reheatSimulation,
+  type SimulationFrameRunner,
+  type SimulationNode,
+  selectLabelNodeIndices,
+  spatialBucketKey,
+} from '../graph/simulation'
+import type { GraphData, GraphMode } from '../metadata/types'
+import { activePath, closeOverlays, getMetadata, openFile, state } from '../store'
 import { PALETTES, type Palette } from '../theme/catppuccin'
 import './GraphView.css'
 
 const TAU = Math.PI * 2
-
-// Spatial-hash neighbour cells visited per node, in the same order as the
-// original nested -1..1 sweep so force accumulation stays bit-identical.
-const NEIGHBOR_OFFSETS: [number, number][] = [
-  [-1, -1],
-  [-1, 0],
-  [-1, 1],
-  [0, -1],
-  [0, 0],
-  [0, 1],
-  [1, -1],
-  [1, 0],
-  [1, 1],
-]
-
 // Shared empty bucket so a missing neighbour cell iterates zero times without
 // a per-frame allocation or an extra guard branch in the hot repulsion loop.
 const NO_NEIGHBORS: number[] = []
@@ -37,23 +36,19 @@ const PICK_RADIUS_PADDING = 4
 // Cell size exceeds the maximum padded pick radius, so every possible hit is in
 // the pointer bucket or one of its immediate neighbours.
 const HIT_TEST_CELL = 32
-const SPATIAL_HASH_OFFSET = 0x8000
-const SPATIAL_HASH_MASK = 0xffff
 
-function bucketKey(gx: number, gy: number): number {
-  const x = (gx + SPATIAL_HASH_OFFSET) & SPATIAL_HASH_MASK
-  const y = (gy + SPATIAL_HASH_OFFSET) & SPATIAL_HASH_MASK
-  return ((x << 16) | y) >>> 0
-}
-
-interface SimNode {
-  id: string
-  title: string
-  degree: number
-  x: number
-  y: number
-  vx: number
-  vy: number
+const SIMULATION_WORK_UNITS_PER_FRAME = 8192
+const SIMULATION_FRAME_BUDGET_MS = 4
+const EMPTY_GRAPH: GraphData = {
+  nodes: [],
+  edges: [],
+  budget: {
+    sourceNodes: 0,
+    sourceEdges: 0,
+    nodeLimit: 0,
+    edgeLimit: 0,
+    sampled: false,
+  },
 }
 
 // Radius grows with link count but is capped so hubs don't dominate. Used by
@@ -68,25 +63,33 @@ function withAlpha(hex: string, a: number): string {
   const b = parseInt(hex.slice(5, 7), 16)
   return `rgba(${r}, ${g}, ${b}, ${a})`
 }
+function graphSummary(data: GraphData | undefined): string {
+  if (!data) return 'Waiting for graph data'
+  const shownNodes = data.nodes.length.toLocaleString()
+  const shownEdges = data.edges.length.toLocaleString()
+  if (!data.budget.sampled) return `${shownNodes} notes · ${shownEdges} links`
+  return `${shownNodes} of ${data.budget.sourceNodes.toLocaleString()} notes · ${shownEdges} of ${data.budget.sourceEdges.toLocaleString()} links · sampled`
+}
 
 export const GraphView: Component = () => {
+  const [renderMode, setRenderMode] = createSignal<GraphMode>('sampled')
   const [graph] = createResource(
-    () => state.indexVersion,
-    async () => (await getMetadata()?.graph()) ?? { nodes: [], edges: [] },
+    () => [state.indexVersion, renderMode()] as const,
+    async ([, mode]) => (await getMetadata()?.graph(mode)) ?? EMPTY_GRAPH,
   )
 
   let canvas: HTMLCanvasElement | undefined
   let ctx: CanvasRenderingContext2D | null = null
   let ro: ResizeObserver | undefined
 
-  let nodes: SimNode[] = []
-  let edges: [number, number][] = []
+  let simulation: GraphSimulation = createGraphSimulation(EMPTY_GRAPH)
+  let nodes = simulation.nodes
+  let edges = simulation.edges
   let hitBuckets = new Map<number, number[]>()
   let hitIndexDirty = true
 
-  let raf = 0
+  let frameRunner: SimulationFrameRunner | undefined
   let running = false
-  let alpha = 0
   let dpr = 1
   let reduce = false
   let resizeRaf = 0
@@ -96,6 +99,7 @@ export const GraphView: Component = () => {
   let hoverY = 0
   let pausedForVisibility = false
   let canvasRect: DOMRectReadOnly | null = null
+  const [layoutStatus, setLayoutStatus] = createSignal('Graph layout ready')
 
   const initialPalette = PALETTES[state.flavor]
   let cachedFlavor = state.flavor
@@ -115,9 +119,9 @@ export const GraphView: Component = () => {
   let offsetY = 0
   let userMoved = false
 
-  let pressNode: SimNode | null = null
-  let dragNode: SimNode | null = null
-  let hoverNode: SimNode | null = null
+  let pressNode: SimulationNode | null = null
+  let dragNode: SimulationNode | null = null
+  let hoverNode: SimulationNode | null = null
   let panning = false
   let didDrag = false
   let downX = 0
@@ -189,74 +193,54 @@ export const GraphView: Component = () => {
 
   function onVisibilityChange(): void {
     if (document.hidden) {
+      if (resizeRaf) {
+        cancelAnimationFrame(resizeRaf)
+        resizeRaf = 0
+      }
+      if (drawRaf) {
+        cancelAnimationFrame(drawRaf)
+        drawRaf = 0
+      }
+      cancelScheduledHover()
       if (running) {
-        cancelAnimationFrame(raf)
-        raf = 0
+        frameRunner?.pause()
         pausedForVisibility = true
+        setLayoutStatus(`Graph layout paused; ${graphSummary(graph())}`)
       }
       return
     }
+    scheduleResize()
     if (!pausedForVisibility) return
     pausedForVisibility = false
-    if (running && !reduce) raf = requestAnimationFrame(frame)
+    if (running) {
+      setLayoutStatus(`Laying out graph; ${graphSummary(graph())}`)
+      frameRunner?.start()
+    }
   }
 
   function buildSim(data: GraphData): void {
-    const n = Math.max(1, data.nodes.length)
-    nodes = data.nodes.map((node, i) => {
-      const angle = (i / n) * TAU
-      const radius = 80 + ((i * 37) % 140)
-      return {
-        id: node.id,
-        title: node.title,
-        degree: node.degree,
-        x: Math.cos(angle) * radius,
-        y: Math.sin(angle) * radius,
-        vx: 0,
-        vy: 0,
-      }
+    frameRunner?.pause()
+    running = false
+    pausedForVisibility = false
+    pressNode = null
+    dragNode = null
+    hoverNode = null
+    simulation = createGraphSimulation(data)
+    nodes = simulation.nodes
+    edges = simulation.edges
+    frameRunner = createSimulationFrameRunner({
+      requestFrame: (callback) => requestAnimationFrame(callback),
+      cancelFrame: (handle) => cancelAnimationFrame(handle),
+      advance: () => {
+        const startedAt = performance.now()
+        return advanceSimulation(simulation, {
+          maxWorkUnits: SIMULATION_WORK_UNITS_PER_FRAME,
+          deadline: () => performance.now() - startedAt >= SIMULATION_FRAME_BUDGET_MS,
+        })
+      },
+      onAdvance: finishSimulationSlice,
     })
-    const indexOf = new Map<string, number>()
-    nodes.forEach((node, i) => {
-      indexOf.set(node.id, i)
-    })
-    edges = []
-    for (const e of data.edges) {
-      const s = indexOf.get(e.source)
-      const t = indexOf.get(e.target)
-      if (s !== undefined && t !== undefined && s !== t) edges.push([s, t])
-    }
     invalidateHitIndex()
-  }
-
-  function tick(): void {
-    const n = nodes.length
-    if (n === 0) return
-    const repulse = 1400 * alpha
-    const springLen = 64
-    const springK = 0.04 * alpha
-    const gravity = 0.02 * alpha
-    const damping = 0.86
-    const cell = 96
-
-    const buckets = buildBuckets(cell)
-    applyRepulsion(buckets, repulse, cell)
-    applySprings(springLen, springK)
-    applyGravity(gravity, damping)
-    invalidateHitIndex()
-  }
-
-  // Bucket nodes into a spatial hash so repulsion stays ~linear on big vaults.
-  function buildBuckets(cell: number): Map<number, number[]> {
-    const buckets = new Map<number, number[]>()
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i]
-      const key = bucketKey(Math.floor(node.x / cell), Math.floor(node.y / cell))
-      const arr = buckets.get(key)
-      if (arr) arr.push(i)
-      else buckets.set(key, [i])
-    }
-    return buckets
   }
 
   function invalidateHitIndex(): void {
@@ -268,7 +252,10 @@ export const GraphView: Component = () => {
     const buckets = new Map<number, number[]>()
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]
-      const key = bucketKey(Math.floor(node.x / HIT_TEST_CELL), Math.floor(node.y / HIT_TEST_CELL))
+      const key = spatialBucketKey(
+        Math.floor(node.x / HIT_TEST_CELL),
+        Math.floor(node.y / HIT_TEST_CELL),
+      )
       const arr = buckets.get(key)
       if (arr) arr.push(i)
       else buckets.set(key, [i])
@@ -276,73 +263,6 @@ export const GraphView: Component = () => {
     hitBuckets = buckets
     hitIndexDirty = false
     return hitBuckets
-  }
-
-  function applyRepulsion(buckets: Map<number, number[]>, repulse: number, cell: number): void {
-    const n = nodes.length
-    for (let i = 0; i < n; i++) {
-      const a = nodes[i]
-      const gx = Math.floor(a.x / cell)
-      const gy = Math.floor(a.y / cell)
-      for (const [ox, oy] of NEIGHBOR_OFFSETS) {
-        const arr = buckets.get(bucketKey(gx + ox, gy + oy)) ?? NO_NEIGHBORS
-        for (const j of arr) {
-          if (j <= i) continue
-          const b = nodes[j]
-          let dx = a.x - b.x
-          let dy = a.y - b.y
-          let d2 = dx * dx + dy * dy
-          if (d2 < 0.01) {
-            dx = (i - j) * 0.1 + 0.05
-            dy = 0.05
-            d2 = dx * dx + dy * dy
-          }
-          const dist = Math.sqrt(d2)
-          const force = repulse / d2
-          const fx = (dx / dist) * force
-          const fy = (dy / dist) * force
-          a.vx += fx
-          a.vy += fy
-          b.vx -= fx
-          b.vy -= fy
-        }
-      }
-    }
-  }
-
-  // Springs pull linked notes toward a rest length.
-  function applySprings(springLen: number, springK: number): void {
-    for (const [s, t] of edges) {
-      const a = nodes[s]
-      const b = nodes[t]
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const dist = Math.sqrt(dx * dx + dy * dy) || 0.01
-      const f = ((dist - springLen) / dist) * springK
-      const fx = dx * f
-      const fy = dy * f
-      a.vx += fx
-      a.vy += fy
-      b.vx -= fx
-      b.vy -= fy
-    }
-  }
-
-  // Centre gravity + integrate with damping.
-  function applyGravity(gravity: number, damping: number): void {
-    const n = nodes.length
-    for (let i = 0; i < n; i++) {
-      const node = nodes[i]
-      if (node === dragNode) {
-        node.vx = 0
-        node.vy = 0
-        continue
-      }
-      node.vx = (node.vx - node.x * gravity) * damping
-      node.vy = (node.vy - node.y * gravity) * damping
-      node.x += node.vx
-      node.y += node.vy
-    }
   }
 
   function draw(): void {
@@ -379,7 +299,7 @@ export const GraphView: Component = () => {
   }
 
   function drawNodes(c: CanvasRenderingContext2D, pal: Palette): void {
-    const activeFile = state.activeFile
+    const activeFile = activePath()
 
     drawNodeGroup(c, pal.blue, (node) => node.id !== activeFile && node !== hoverNode)
     if (drawNodeGroup(c, pal.mauve, (node) => node === hoverNode && node.id !== activeFile)) {
@@ -393,7 +313,7 @@ export const GraphView: Component = () => {
   function drawNodeGroup(
     c: CanvasRenderingContext2D,
     fillStyle: string,
-    shouldDraw: (node: SimNode) => boolean,
+    shouldDraw: (node: SimulationNode) => boolean,
   ): boolean {
     c.fillStyle = fillStyle
     c.beginPath()
@@ -418,15 +338,18 @@ export const GraphView: Component = () => {
   // Labels only where they stay legible: focus nodes always, hubs when zoomed,
   // everything on a small graph. Keeps a 10k-node view uncluttered and cheap.
   function drawLabels(c: CanvasRenderingContext2D, pal: Palette): void {
-    const labelAll = nodes.length <= 140
-    const activeFile = state.activeFile
+    const labelIndices = selectLabelNodeIndices(nodes, {
+      scale,
+      activeId: activePath(),
+      hoverId: hoverNode?.id,
+    })
     updateLabelFonts()
     c.textAlign = 'center'
     c.textBaseline = 'top'
     c.font = labelFont
-    for (const node of nodes) {
-      const focus = node === hoverNode || node.id === activeFile
-      if (!focus && !(labelAll || (scale > 0.85 && node.degree >= 3))) continue
+    for (const index of labelIndices) {
+      const node = nodes[index]
+      const focus = node === hoverNode || node.id === activePath()
       if (focus) {
         c.fillStyle = pal.text
         c.font = focusLabelFont
@@ -438,44 +361,34 @@ export const GraphView: Component = () => {
     }
   }
 
-  function frame(): void {
-    if (document.hidden) {
-      raf = 0
-      pausedForVisibility = true
-      return
+  function finishSimulationSlice(result: { ticksCompleted: number; settled: boolean }): boolean {
+    if (result.ticksCompleted > 0) {
+      invalidateHitIndex()
+      if (!reduce) draw()
     }
-    tick()
+    if (!result.settled || dragNode) return running
+
+    running = false
+    pausedForVisibility = false
+    if (!userMoved) fit()
     draw()
-    alpha *= 0.985
-    if (alpha > 0.02 || dragNode) {
-      raf = requestAnimationFrame(frame)
-    } else {
-      raf = 0
-      running = false
-      pausedForVisibility = false
-      if (!userMoved) {
-        fit()
-        draw()
-      }
-    }
+    setLayoutStatus(`Graph layout ready; ${graphSummary(graph())}`)
+    return false
   }
 
   function start(): void {
-    if (running || reduce) return
+    if (running) return
     running = true
+    setLayoutStatus(`Laying out graph; ${graphSummary(graph())}`)
     if (document.hidden) {
       pausedForVisibility = true
       return
     }
-    raf = requestAnimationFrame(frame)
+    frameRunner?.start()
   }
 
   function reheat(): void {
-    if (reduce) {
-      scheduleDraw()
-      return
-    }
-    alpha = Math.max(alpha, 0.6)
+    reheatSimulation(simulation)
     start()
   }
 
@@ -508,16 +421,17 @@ export const GraphView: Component = () => {
     offsetY = h / 2 - ((minY + maxY) / 2) * scale
   }
 
-  function pick(sx: number, sy: number): SimNode | null {
+  function pick(sx: number, sy: number): SimulationNode | null {
+    if (!canHitTestSimulation(reduce, running)) return null
     const wx = (sx - offsetX) / scale
     const wy = (sy - offsetY) / scale
     const gx = Math.floor(wx / HIT_TEST_CELL)
     const gy = Math.floor(wy / HIT_TEST_CELL)
     const buckets = currentHitBuckets()
-    let best: SimNode | null = null
+    let best: SimulationNode | null = null
     let bestD = Infinity
     for (const [ox, oy] of NEIGHBOR_OFFSETS) {
-      const arr = buckets.get(bucketKey(gx + ox, gy + oy)) ?? NO_NEIGHBORS
+      const arr = buckets.get(spatialBucketKey(gx + ox, gy + oy)) ?? NO_NEIGHBORS
       for (const i of arr) {
         const node = nodes[i]
         const r = nodeRadius(node.degree) + PICK_RADIUS_PADDING
@@ -580,6 +494,7 @@ export const GraphView: Component = () => {
       dragNode.y = (sy - offsetY) / scale
       dragNode.vx = 0
       dragNode.vy = 0
+      simulation.pinnedNode = dragNode
       invalidateHitIndex()
       reheat()
     } else if (didDrag && panning) {
@@ -612,6 +527,7 @@ export const GraphView: Component = () => {
       void openFile(id)
     }
     pressNode = null
+    simulation.pinnedNode = null
     dragNode = null
     panning = false
     didDrag = false
@@ -658,7 +574,7 @@ export const GraphView: Component = () => {
     userMoved = false
     fit()
     draw()
-    if (!reduce) reheat()
+    reheat()
   }
 
   onMount(() => {
@@ -685,32 +601,21 @@ export const GraphView: Component = () => {
     canvas.addEventListener('wheel', onWheel, { passive: false })
   })
 
-  // Rebuild + (re)lay out whenever the graph data changes.
+  // Rebuild + cooperatively (re)lay out whenever the graph data changes.
   createEffect(() => {
     const data = graph()
     if (!data) return
     buildSim(data)
     userMoved = false
     fit()
-    if (reduce) {
-      // No continuous animation: settle synchronously, then paint once.
-      alpha = 1
-      for (let i = 0; i < 320; i++) {
-        tick()
-        alpha *= 0.97
-      }
-      fit()
-      draw()
-    } else {
-      alpha = 1
-      start()
-    }
+    draw()
+    start()
   })
 
   // Repaint an idle canvas when the theme or active note changes.
   createEffect(
     on(
-      () => [state.flavor, state.activeFile] as const,
+      () => [state.flavor, activePath()] as const,
       ([flavor]) => {
         if (flavor !== cachedFlavor) {
           cachedFlavor = flavor
@@ -722,7 +627,7 @@ export const GraphView: Component = () => {
   )
 
   onCleanup(() => {
-    cancelAnimationFrame(raf)
+    frameRunner?.pause()
     cancelAnimationFrame(resizeRaf)
     cancelAnimationFrame(drawRaf)
     cancelScheduledHover()
@@ -742,7 +647,13 @@ export const GraphView: Component = () => {
   return (
     <div class="graph-ov">
       <div class="graph-header">
-        <span class="graph-title">Graph view</span>
+        <div class="graph-heading">
+          <span class="graph-title">Graph view</span>
+          <span class="graph-stats">{graphSummary(graph())}</span>
+          <span class="graph-layout-status" role="status" aria-live="polite" aria-atomic="true">
+            {graph.loading ? 'Building graph…' : layoutStatus()}
+          </span>
+        </div>
         <div class="graph-actions">
           <button type="button" class="icon-btn" title="Fit to screen" onClick={recenter}>
             <Maximize2 size={16} />
@@ -758,6 +669,27 @@ export const GraphView: Component = () => {
         </div>
       </div>
       <div class="graph-stage">
+        <Show when={renderMode() === 'full' || graph()?.budget.sampled}>
+          <div
+            class="graph-mode-notice"
+            classList={{ 'is-full': renderMode() === 'full' }}
+            role="note"
+          >
+            <span>
+              {renderMode() === 'full'
+                ? `Full graph mode renders all ${graph()?.budget.sourceNodes.toLocaleString() ?? '…'} notes and ${graph()?.budget.sourceEdges.toLocaleString() ?? '…'} links and may be slow.`
+                : `Sampled for performance. The full graph costs ${graph()?.budget.sourceNodes.toLocaleString() ?? '…'} notes and ${graph()?.budget.sourceEdges.toLocaleString() ?? '…'} links and may be slow.`}
+            </span>
+            <button
+              type="button"
+              class="graph-mode-action"
+              aria-pressed={renderMode() === 'full'}
+              onClick={() => setRenderMode(renderMode() === 'full' ? 'sampled' : 'full')}
+            >
+              {renderMode() === 'full' ? 'Use sampled graph' : 'Render full graph'}
+            </button>
+          </div>
+        </Show>
         <canvas ref={canvas} class="graph-canvas" />
         <Show when={graph.loading}>
           <div class="graph-hint">Building graph…</div>
