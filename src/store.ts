@@ -1,7 +1,9 @@
 import { batch } from 'solid-js'
-import { createStore } from 'solid-js/store'
-import { MetadataClient } from './metadata'
+import { createStore, reconcile } from 'solid-js/store'
+import { MetadataClient, MetadataClientError } from './metadata'
 import type { IndexProgress, TaskStatus } from './metadata/types'
+import type { InstalledServiceWorkerUpdate } from './pwa/runtime'
+import { defaultSidebarOpen } from './responsive'
 import {
   DEFAULT_SETTINGS,
   type OpalSettings,
@@ -10,25 +12,37 @@ import {
   type SettingsWindowBounds,
 } from './settings'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from './snippets'
-import { createOpenRequestGate } from './store-tab-race'
-import {
-  closeTab as closeTabModel,
-  deleteTabPaths,
-  limitTabs,
-  type OpenTab,
-  openTab,
-  pinTab as pinTabModel,
-  renameTabPaths,
-} from './tabs'
 import { cycleTaskLine, setTaskStatusLine } from './tasks'
 import { DEFAULT_FLAVOR, FLAVOR_STORAGE_KEY, type Flavor, isFlavor } from './theme/catppuccin'
 import { findHeadingLine, generateTocList, hasToc, parseHeadings, updateTocInContent } from './toc'
-import { entryNameError, findEntry, findFolder, firstMarkdown, folderNotePath } from './tree'
-import type { FileStat, TFolder } from './types'
-import { ConflictError, type VaultAdapter, type VaultKind } from './vault/adapter'
+import {
+  type DiscoveryTreeState,
+  EMPTY_DISCOVERY_TREE,
+  entryNameError,
+  findEntry,
+  findFolder,
+  folderNotePath,
+  reduceDiscoveryTree,
+} from './tree'
+import type { TAbstractFile, TFolder } from './types'
+import {
+  ConflictError,
+  classifyMoveRecovery,
+  type MoveJournalV1,
+  type MoveProgress,
+  type MoveRecoveryAction,
+  type MoveRecoveryEvidence,
+  type VaultAdapter,
+  type VaultKind,
+} from './vault/adapter'
 import { createVaultOwnership, type VaultOwnership } from './vault/ownership'
-import { clearPersistedVault } from './vault/persist'
-import { ensureMdExt, extOf, nameOf, parentPath } from './vault/walk'
+import {
+  clearMoveJournal,
+  clearMoveJournals,
+  clearPersistedVault,
+  loadMoveJournals,
+} from './vault/persist'
+import { compareNaturalNames, ensureMdExt, extOf, nameOf, parentPath } from './vault/walk'
 import {
   generateWaypointList,
   getWaypointFlag,
@@ -36,6 +50,43 @@ import {
   setWaypointFlag,
   updateWaypointInContent,
 } from './waypoint'
+import {
+  createWaypointMembershipState,
+  type PendingWaypointRead,
+  pendingWaypointReads,
+  reduceWaypointMembership,
+  type WaypointMembershipState,
+} from './waypointMembership'
+import { clearVaultSession, loadVaultSession, saveVaultSession } from './workspace/persist'
+import {
+  activateTab as activateTabTransition,
+  closePane as closePaneTransition,
+  closeTab as closeTabTransition,
+  cycleTab as cycleTabTransition,
+  deletePath as deleteSessionPath,
+  limitTabs as limitSessionTabs,
+  moveTab as moveTabTransition,
+  openTab as openSessionTab,
+  pinTab as pinSessionTab,
+  removeDraft,
+  renamePath as renameSessionPath,
+  resizeSplit as resizeSplitTransition,
+  setActiveGroup as setActiveGroupTransition,
+  splitPane as splitPaneTransition,
+  updateTabView as updateSessionTabView,
+  upsertDraft,
+} from './workspace/transitions'
+import {
+  createEmptyVaultSession,
+  type DocumentSession,
+  MAIN_PANE_GROUP_ID,
+  type PaneGroup,
+  type PaneLayoutNode,
+  type TabViewState,
+  type VaultSessionEnvelope,
+  type VaultSessionPreferences,
+  type WorkspaceTab,
+} from './workspace/types'
 
 export type ViewMode = 'source' | 'live' | 'read'
 export type RightTab = 'backlinks' | 'outline' | 'tags'
@@ -43,11 +94,16 @@ const MODE_STORAGE_KEY = 'opal-mode'
 const LEFT_WIDTH_KEY = 'opal-left-w'
 const RIGHT_WIDTH_KEY = 'opal-right-w'
 
-export interface OpenDoc {
-  path: string
-  content: string
-  stat: FileStat
-  dirty: boolean
+export type MetadataHealthStatus = 'idle' | 'starting' | 'ready' | 'failed'
+
+export interface MetadataHealthError {
+  code: 'cache-locked' | 'worker-init-failed' | 'worker-terminal' | 'operation-failed'
+  message: string
+}
+
+export interface MetadataHealth {
+  status: MetadataHealthStatus
+  error: MetadataHealthError | null
 }
 
 export interface UiState {
@@ -67,22 +123,52 @@ export interface CreatorState {
   folder: string
 }
 
+export interface DiscoveryStatus {
+  generation: number
+  phase: 'idle' | 'scanning' | 'complete' | 'failed'
+  scanned: number
+  error: string | null
+}
+
+export interface MoveRecoveryItem {
+  journal: MoveJournalV1
+  evidence: MoveRecoveryEvidence
+  recommended: MoveRecoveryAction
+}
+
+export interface MoveStatus {
+  phase: 'idle' | 'moving' | 'cancelling' | 'needs-recovery' | 'failed'
+  progress: MoveProgress | null
+  error: string | null
+  recoveries: readonly MoveRecoveryItem[]
+}
+
+export interface WaypointStatus {
+  generation: number
+  folders: readonly string[]
+  complete: boolean
+  error: string | null
+}
+
 export interface OpalState {
   status: 'gate' | 'opening' | 'ready'
   vaultName: string | null
   vaultKind: VaultKind | null
   active: boolean
+  editorMutationFrozen: boolean
   tree: TFolder | null
-  activeFile: string | null
-  doc: OpenDoc | null
-  tabs: OpenTab[]
+  discovery: DiscoveryStatus
+  move: MoveStatus
+  waypoints: WaypointStatus
+  session: VaultSessionEnvelope | null
+  activePaneId: string
   mode: ViewMode
   flavor: Flavor
   leftWidth: number
   rightWidth: number
-  /** Path with an unresolved external-edit conflict, or null. */
-  conflictPath: string | null
   notice: string | null
+  installedServiceWorkerUpdate: InstalledServiceWorkerUpdate | null
+  metadataHealth: MetadataHealth
   index: IndexProgress
   /** Bumped whenever the worker index changes, so resources refetch. */
   indexVersion: number
@@ -93,10 +179,18 @@ export interface OpalState {
   snippets: Snippet[]
 }
 
+function readLocalStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
 function initialFlavor(): Flavor {
   const attr = document.documentElement.getAttribute('data-flavor')
   if (isFlavor(attr)) return attr
-  const stored = localStorage.getItem(FLAVOR_STORAGE_KEY)
+  const stored = readLocalStorage(FLAVOR_STORAGE_KEY)
   return isFlavor(stored) ? stored : DEFAULT_FLAVOR
 }
 
@@ -106,20 +200,24 @@ const [state, setState] = createStore<OpalState>({
   vaultKind: null,
   active: true,
   tree: null,
-  activeFile: null,
-  doc: null,
-  tabs: [],
+  discovery: { generation: 0, phase: 'idle', scanned: 0, error: null },
+  move: { phase: 'idle', progress: null, error: null, recoveries: [] },
+  waypoints: { generation: 0, folders: [], complete: false, error: null },
+  session: null,
+  activePaneId: MAIN_PANE_GROUP_ID,
   mode: loadMode(),
   flavor: initialFlavor(),
   leftWidth: loadLeftWidth(),
+  editorMutationFrozen: false,
   rightWidth: loadRightWidth(),
-  conflictPath: null,
   notice: null,
+  installedServiceWorkerUpdate: null,
+  metadataHealth: { status: 'idle', error: null },
   index: { indexed: 0, total: 0, done: true },
   indexVersion: 0,
   ui: {
-    left: true,
-    right: true,
+    left: defaultSidebarOpen(window.innerWidth),
+    right: defaultSidebarOpen(window.innerWidth),
     rightTab: 'backlinks',
     palette: false,
     switcher: false,
@@ -133,32 +231,95 @@ const [state, setState] = createStore<OpalState>({
   snippets: [],
 })
 
+export function freezeEditorMutations(): void {
+  setState('editorMutationFrozen', true)
+}
+
+export function unfreezeEditorMutations(): void {
+  setState('editorMutationFrozen', false)
+}
+
 export { state }
+
+export function setInstalledServiceWorkerUpdate(update: InstalledServiceWorkerUpdate | null): void {
+  setState('installedServiceWorkerUpdate', update)
+}
+
+export function clearInstalledServiceWorkerUpdate(): void {
+  setState('installedServiceWorkerUpdate', null)
+}
 
 // Non-reactive singletons. Components reach these via the getters.
 let adapter: VaultAdapter | null = null
 let metadata: MetadataClient | null = null
 let ownership: VaultOwnership | null = null
-let saveTimer: number | undefined
+let sessionGeneration = 0
 let tabActivitySeq = 0
-const openRequests = createOpenRequestGate()
+let tabIdSeq = 0
+let navigationEpoch = 0
+let selectionRequestSeq = 0
+const paneNavigationRequests = new Map<string, number>()
+let sessionPersistTimer: number | undefined
+let backgroundPersistenceWarningShown = false
+const saveTimers = new Map<string, number>()
+const draftTimers = new Map<string, number>()
+const inFlightSaves = new Map<string, Promise<boolean>>()
+const hydratedPaths = new Set<string>()
+const durableDraftWarnings = new Set<string>()
+const pendingRenameSources = new Set<string>()
+const pendingDeletePaths = new Set<string>()
+let discoveryController: AbortController | null = null
+let discoveryGeneration = 0
+let discoveryTreeState: DiscoveryTreeState = EMPTY_DISCOVERY_TREE
+let waypointMembership: WaypointMembershipState = createWaypointMembershipState()
+let moveController: AbortController | null = null
+let waypointRefreshEpoch = 0
+let waypointRefreshPending = new Set<string>()
+let waypointRefreshOperation: Promise<void> | null = null
+const recentlyClosed: Array<{ vaultId: string; groupId: string; path: string }> = []
 
 let metadataStartScheduled = false
 let metadataInitFinished = false
 let metadataSessionId = 0
+let metadataInitGeneration = 0
 const pendingMetadataUpdates = new Map<string, string>()
+
+function resetWaypointRefreshQueue(): void {
+  waypointRefreshEpoch += 1
+  waypointRefreshPending = new Set<string>()
+  waypointRefreshOperation = null
+}
+
+function invalidateNavigation(): void {
+  navigationEpoch += 1
+  selectionRequestSeq += 1
+  paneNavigationRequests.clear()
+}
+
+function nextPaneNavigationRequest(groupId: string): number {
+  const request = (paneNavigationRequests.get(groupId) ?? 0) + 1
+  paneNavigationRequests.set(groupId, request)
+  selectionRequestSeq += 1
+  return request
+}
+
+function isCurrentPaneNavigation(groupId: string, request: number, epoch: number): boolean {
+  return navigationEpoch === epoch && paneNavigationRequests.get(groupId) === request
+}
 
 function isMarkdownPath(path: string): boolean {
   return extOf(nameOf(path)) === 'md'
 }
 
 function disposeMetadataClient(): void {
+  metadataInitGeneration++
   metadataSessionId++
   metadata?.dispose()
   metadata = null
   metadataStartScheduled = false
   metadataInitFinished = false
   pendingMetadataUpdates.clear()
+  setState('metadataHealth', { status: 'idle', error: null })
 }
 
 function afterPaint(cb: () => void): void {
@@ -200,30 +361,99 @@ function startMetadataClient(next: VaultAdapter): void {
   const client = new MetadataClient()
   metadata = client
   metadataInitFinished = false
+  setState('metadataHealth', { status: 'starting', error: null })
   client.onProgress((p) => setState('index', p))
   client.onChange(() => setState('indexVersion', (v) => v + 1))
+  const vaultId = next.vaultId
+  client.onTerminalError((error) => {
+    if (error.code === 'disposed') return
+    failMetadataClient(client, error, vaultId, 'worker-terminal')
+  })
   initMetadataClient(client, next)
 }
 
 function initMetadataClient(client: MetadataClient, next: VaultAdapter): void {
   metadataInitFinished = false
   const vaultId = next.vaultId
+  const generation = ++metadataInitGeneration
   void client
     .init(next.root, vaultId)
     .then(() => {
-      if (metadata !== client || adapter?.vaultId !== vaultId) return
+      if (
+        generation !== metadataInitGeneration ||
+        metadata !== client ||
+        adapter?.vaultId !== vaultId
+      ) {
+        return
+      }
       metadataInitFinished = true
+      setState('metadataHealth', { status: 'ready', error: null })
       flushPendingMetadataUpdates(client)
     })
-    .catch((err) => {
-      if (metadata !== client || adapter?.vaultId !== vaultId) return
-      metadata = null
-      metadataInitFinished = false
-      pendingMetadataUpdates.clear()
-      client.dispose()
-      setState('index', { indexed: 0, total: 0, done: true })
-      notify(metadataInitFailureNotice(err))
+    .catch((error) => {
+      if (
+        generation !== metadataInitGeneration ||
+        metadata !== client ||
+        adapter?.vaultId !== vaultId ||
+        isExpectedMetadataCancellation(error)
+      ) {
+        return
+      }
+      failMetadataClient(client, error, vaultId, 'worker-init-failed')
     })
+}
+
+function isExpectedMetadataCancellation(error: unknown): boolean {
+  return (
+    error instanceof MetadataClientError &&
+    (error.code === 'disposed' || error.code === 'cancelled')
+  )
+}
+
+function failMetadataClient(
+  client: MetadataClient,
+  error: unknown,
+  vaultId: string,
+  code: MetadataHealthError['code'],
+): void {
+  if (
+    metadata !== client ||
+    adapter?.vaultId !== vaultId ||
+    isExpectedMetadataCancellation(error)
+  ) {
+    return
+  }
+  metadataInitGeneration++
+  metadata = null
+  metadataInitFinished = false
+  pendingMetadataUpdates.clear()
+  client.dispose()
+  setState('index', { indexed: 0, total: 0, done: true })
+  const detail = errMsg(error)
+  setState('metadataHealth', {
+    status: 'failed',
+    error: {
+      code: detail.includes('OPFS lock') ? 'cache-locked' : code,
+      message: detail,
+    },
+  })
+  notify(metadataInitFailureNotice(error))
+}
+
+function sinkMetadataOperation(client: MetadataClient, operation: Promise<unknown>): void {
+  const vaultId = adapter?.vaultId
+  if (!vaultId) return
+  void operation.catch((error) => {
+    if (isExpectedMetadataCancellation(error)) return
+    failMetadataClient(client, error, vaultId, 'operation-failed')
+  })
+}
+
+export function retryMetadata(): void {
+  const next = adapter
+  if (!next || state.status !== 'ready') return
+  disposeMetadataClient()
+  startMetadataClient(next)
 }
 
 function metadataInitFailureNotice(err: unknown): string {
@@ -238,14 +468,16 @@ function flushPendingMetadataUpdates(client = metadata): void {
   if (!client || !metadataInitFinished || pendingMetadataUpdates.size === 0) return
   const updates = [...pendingMetadataUpdates]
   pendingMetadataUpdates.clear()
-  for (const [path, content] of updates) void client.update(path, content)
+  for (const [path, content] of updates) {
+    sinkMetadataOperation(client, client.update(path, content))
+  }
 }
 
 function updateMetadata(path: string, content: string): void {
   if (!isMarkdownPath(path)) return
   if (!metadataInitFinished) pendingMetadataUpdates.set(path, content)
   const client = metadata
-  if (client) void client.update(path, content)
+  if (client) sinkMetadataOperation(client, client.update(path, content))
 }
 
 function forgetPendingMetadataPath(path: string): void {
@@ -258,7 +490,8 @@ function forgetPendingMetadataPath(path: string): void {
 
 function removeMetadata(path: string): void {
   forgetPendingMetadataPath(path)
-  void metadata?.remove(path)
+  const client = metadata
+  if (client) sinkMetadataOperation(client, client.remove(path))
 }
 
 function renamePendingMetadataPath(from: string, to: string): void {
@@ -273,7 +506,8 @@ function renamePendingMetadataPath(from: string, to: string): void {
 
 function renameMetadata(from: string, to: string): void {
   renamePendingMetadataPath(from, to)
-  void metadata?.rename(from, to)
+  const client = metadata
+  if (client) sinkMetadataOperation(client, client.rename(from, to))
 }
 
 function reindexMetadata(): void {
@@ -295,63 +529,206 @@ function nextTabActivity(): number {
   return tabActivitySeq
 }
 
+function nextTabId(): string {
+  tabIdSeq += 1
+  const random = globalThis.crypto?.randomUUID?.()
+  return random ? `tab-${random}` : `tab-${sessionGeneration}-${tabIdSeq}`
+}
+
 function tabLimitOptions() {
   return { enabled: state.settings.tabOpenLimitEnabled, limit: state.settings.tabOpenLimit }
 }
 
-function setTabsForOpenedPath(path: string, preview: boolean): void {
-  setState('tabs', (tabs) =>
-    openTab(tabs, {
-      path,
-      preview,
-      reusePreview: state.settings.tabReusePreview,
-      activePath: path,
-      activatedAt: nextTabActivity(),
-      limit: tabLimitOptions(),
-    }),
-  )
+export function paneById(groupId: string): PaneGroup | null {
+  return state.session?.workspace.groups.find((group) => group.id === groupId) ?? null
 }
 
-function clearActiveFile(): void {
-  batch(() => {
-    setState('activeFile', null)
-    setState('doc', null)
-    setState('conflictPath', null)
-  })
+export function activePane(): PaneGroup | null {
+  return paneById(state.activePaneId)
+}
+
+export function paneTabs(groupId: string = state.activePaneId): readonly WorkspaceTab[] {
+  return paneById(groupId)?.tabs ?? []
+}
+
+export function activeTab(groupId: string = state.activePaneId): WorkspaceTab | null {
+  const group = paneById(groupId)
+  return group?.tabs.find((tab) => tab.id === group.activeTabId) ?? null
+}
+
+export function activePath(groupId: string = state.activePaneId): string | null {
+  return activeTab(groupId)?.path ?? null
+}
+
+export function documentForPath(path: string | null): DocumentSession | null {
+  if (!path || !state.session || !Object.hasOwn(state.session.workspace.documents, path))
+    return null
+  return state.session.workspace.documents[path]
+}
+
+export function activeDocument(groupId: string = state.activePaneId): DocumentSession | null {
+  return documentForPath(activePath(groupId))
 }
 
 function pathWithin(path: string | null, target: string): boolean {
   return path === target || path?.startsWith(`${target}/`) === true
 }
 
-function renamedOpenPath(path: string | null, from: string, to: string): string | null {
-  if (path === null) return null
-  if (path === from) return to
-  const prefix = `${from}/`
-  return path.startsWith(prefix) ? `${to}${path.slice(from.length)}` : path
+function sameStat(left: DocumentSession['baseStat'], right: DocumentSession['baseStat']): boolean {
+  return (
+    left === right ||
+    (left !== null && right !== null && left.size === right.size && left.mtimeMs === right.mtimeMs)
+  )
 }
 
-function applyOpenPathRename(from: string, to: string): string | null {
-  const active = state.activeFile
-  const docPath = state.doc?.path ?? null
-  const conflict = state.conflictPath
-  const nextActive = renamedOpenPath(active, from, to)
-  const nextDocPath = renamedOpenPath(docPath, from, to)
-  const nextConflict = renamedOpenPath(conflict, from, to)
-
-  if (nextActive === active && nextDocPath === docPath && nextConflict === conflict) return null
-
-  batch(() => {
-    if (nextActive !== active) setState('activeFile', nextActive)
-    if (state.doc && nextDocPath !== docPath) setState('doc', 'path', nextDocPath ?? state.doc.path)
-    if (nextConflict !== conflict) setState('conflictPath', nextConflict)
+function defineRecordValue<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
   })
-  return nextActive !== active ? nextActive : null
+}
+
+function clonePaneLayout(layout: PaneLayoutNode): PaneLayoutNode {
+  if (layout.kind === 'pane') return { ...layout }
+  return {
+    ...layout,
+    first: clonePaneLayout(layout.first),
+    second: clonePaneLayout(layout.second),
+  }
+}
+
+function cloneSession(envelope: VaultSessionEnvelope): VaultSessionEnvelope {
+  const documents: Record<string, DocumentSession> = {}
+  for (const [path, document] of Object.entries(envelope.workspace.documents)) {
+    defineRecordValue(documents, path, {
+      ...document,
+      baseStat: document.baseStat ? { ...document.baseStat } : null,
+      conflict: document.conflict
+        ? {
+            ...document.conflict,
+            diskStat: document.conflict.diskStat ? { ...document.conflict.diskStat } : null,
+          }
+        : null,
+    })
+  }
+  const drafts: VaultSessionEnvelope['drafts'] = {}
+  for (const [path, draft] of Object.entries(envelope.drafts)) {
+    defineRecordValue(drafts, path, {
+      ...draft,
+      baseStat: draft.baseStat ? { ...draft.baseStat } : null,
+    })
+  }
+  return {
+    version: envelope.version,
+    vaultId: envelope.vaultId,
+    preferences: {
+      expandedFolders: [...envelope.preferences.expandedFolders],
+      sidebar: { ...envelope.preferences.sidebar },
+      viewMode: envelope.preferences.viewMode,
+    },
+    workspace: {
+      groups: envelope.workspace.groups.map((group) => ({
+        ...group,
+        tabs: group.tabs.map((tab) => ({
+          ...tab,
+          view: { scrollTop: tab.view.scrollTop, selection: { ...tab.view.selection } },
+        })),
+      })),
+      documents,
+      activeGroupId: envelope.workspace.activeGroupId,
+      layout: clonePaneLayout(envelope.workspace.layout),
+    },
+    drafts,
+  }
+}
+
+function persistableSession(envelope: VaultSessionEnvelope): VaultSessionEnvelope {
+  const copy = cloneSession(envelope)
+  for (const document of Object.values(copy.workspace.documents)) {
+    document.content = ''
+    document.revision = document.savedRevision
+    document.conflict = null
+  }
+  return copy
+}
+
+function replaceSession(next: VaultSessionEnvelope, persist = true): void {
+  batch(() => {
+    setState('session', next)
+    setState('activePaneId', next.workspace.activeGroupId)
+  })
+  if (persist) scheduleSessionPersistence()
+}
+function updateSessionPreferences(
+  update: (preferences: VaultSessionPreferences) => VaultSessionPreferences,
+): void {
+  const session = state.session
+  if (!session) return
+  replaceSession({ ...session, preferences: update(session.preferences) })
+}
+
+function expandedFolderRecord(paths: readonly string[]): Record<string, boolean> {
+  const expanded: Record<string, boolean> = {}
+  for (const path of paths) defineRecordValue(expanded, path, true)
+  return expanded
+}
+
+function setFolderExpanded(path: string, expanded: boolean): void {
+  const folders = new Set(
+    Object.entries(state.expanded)
+      .filter(([, isExpanded]) => isExpanded)
+      .map(([folder]) => folder),
+  )
+  if (expanded) folders.add(path)
+  else folders.delete(path)
+  const expandedFolders = [...folders].sort()
+  batch(() => {
+    setState('expanded', reconcile(expandedFolderRecord(expandedFolders)))
+    updateSessionPreferences((preferences) => ({ ...preferences, expandedFolders }))
+  })
+}
+
+function scheduleSessionPersistence(): void {
+  window.clearTimeout(sessionPersistTimer)
+  sessionPersistTimer = window.setTimeout(() => {
+    void persistSessionNow().catch(reportBackgroundPersistenceFailure)
+  }, 250)
+}
+
+export async function flushSessionPersistence(): Promise<void> {
+  window.clearTimeout(sessionPersistTimer)
+  sessionPersistTimer = undefined
+  await persistSessionNow()
+}
+
+async function persistSessionNow(): Promise<void> {
+  const session = state.session
+  const currentAdapter = adapter
+  if (!session || !currentAdapter || session.vaultId !== currentAdapter.vaultId) return
+  await saveVaultSession(currentAdapter.vaultId, persistableSession(session))
+}
+
+function reportBackgroundPersistenceFailure(error: unknown): void {
+  if (backgroundPersistenceWarningShown) return
+  backgroundPersistenceWarningShown = true
+  notify(`Workspace recovery state could not be saved on this device: ${errMsg(error)}`)
+}
+
+function cancelAllSessionTimers(): void {
+  window.clearTimeout(sessionPersistTimer)
+  sessionPersistTimer = undefined
+  for (const timer of saveTimers.values()) window.clearTimeout(timer)
+  for (const timer of draftTimers.values()) window.clearTimeout(timer)
+  saveTimers.clear()
+  draftTimers.clear()
 }
 
 export async function readNoteForExport(path: string): Promise<{ path: string; content: string }> {
-  if (state.doc?.path === path && state.doc.dirty) {
-    return { path, content: state.doc.content }
+  const document = documentForPath(path)
+  if (document && document.revision !== document.savedRevision) {
+    return { path, content: document.content }
   }
   if (!adapter) throw new Error('No vault is open.')
   const { content } = await adapter.read(path)
@@ -359,12 +736,13 @@ export async function readNoteForExport(path: string): Promise<{ path: string; c
 }
 
 export async function forgetVaultOnThisDevice(): Promise<void> {
-  if (adapter && !(await flushPendingSaveAsync())) {
-    throw new Error(
-      'Save or resolve the active note conflict before forgetting this vault on this device.',
-    )
+  const vaultId = adapter?.vaultId ?? state.session?.vaultId
+  await flushPendingDrafts()
+  if (!(await flushPendingSaveAsync())) {
+    throw new Error('Save or resolve every note conflict before forgetting this vault.')
   }
-
+  await flushSessionPersistence()
+  cancelAllSessionTimers()
   const client = metadata ?? new MetadataClient()
   const disposeTemporaryClient = client !== metadata
   let purged = false
@@ -373,23 +751,37 @@ export async function forgetVaultOnThisDevice(): Promise<void> {
     purged = true
     client.dispose()
     if (!disposeTemporaryClient && metadata === client) metadata = null
+    if (vaultId) await clearMoveJournals(vaultId)
     await clearPersistedVault()
+    if (vaultId) await clearVaultSession(vaultId)
   } catch (err) {
     if (!purged && disposeTemporaryClient) client.dispose()
     throw err
   }
-
   resetVaultSession()
 }
 
 function resetVaultSession(): void {
-  openRequests.invalidate()
-  cancelPendingSave()
+  sessionGeneration += 1
+  invalidateNavigation()
+  discoveryController?.abort(new DOMException('Vault closed', 'AbortError'))
+  discoveryController = null
+  moveController?.abort(new DOMException('Vault closed', 'AbortError'))
+  moveController = null
+  cancelAllSessionTimers()
+  hydratedPaths.clear()
+  durableDraftWarnings.clear()
+  backgroundPersistenceWarningShown = false
+  recentlyClosed.length = 0
+  pendingRenameSources.clear()
+  pendingDeletePaths.clear()
   ownership?.dispose()
   ownership = null
   disposeMetadataClient()
   adapter = null
-  waypointFolders = new Set()
+  discoveryTreeState = EMPTY_DISCOVERY_TREE
+  waypointMembership = createWaypointMembershipState(++discoveryGeneration)
+  resetWaypointRefreshQueue()
   setWaypointFlag('%% Waypoint %%')
   batch(() => {
     setState('status', 'gate')
@@ -397,14 +789,25 @@ function resetVaultSession(): void {
     setState('vaultKind', null)
     setState('active', true)
     setState('tree', null)
-    setState('activeFile', null)
-    setState('doc', null)
-    setState('tabs', [])
-    setState('conflictPath', null)
+    setState('discovery', {
+      generation: discoveryGeneration,
+      phase: 'idle',
+      scanned: 0,
+      error: null,
+    })
+    setState('waypoints', {
+      generation: discoveryGeneration,
+      folders: [],
+      complete: false,
+      error: null,
+    })
+    setState('session', null)
+    setState('activePaneId', MAIN_PANE_GROUP_ID)
     setState('notice', null)
     setState('index', { indexed: 0, total: 0, done: true })
     setState('indexVersion', (v) => v + 1)
-    setState('expanded', {})
+
+    setState('expanded', reconcile({}))
     setState('snippets', [])
     setState('creator', null)
     setState('ui', 'palette', false)
@@ -414,296 +817,1349 @@ function resetVaultSession(): void {
     setState('ui', 'settings', false)
   })
 }
+function entryAtPath(entry: TAbstractFile, from: string, to: string): TAbstractFile {
+  const path = entry.path === from ? to : `${to}${entry.path.slice(from.length)}`
+  const name = nameOf(path)
+  if (entry.kind === 'file') {
+    return {
+      ...entry,
+      path,
+      name,
+      basename: name.replace(/\.[^.]+$/u, ''),
+      ext: extOf(name),
+    }
+  }
+  return {
+    ...entry,
+    path,
+    name,
+    children: entry.children.map((child) => entryAtPath(child, from, to)),
+  }
+}
+
+function insertTreeEntry(folder: TFolder, parent: string, entry: TAbstractFile): TFolder | null {
+  if (folder.path === parent) {
+    if (folder.children.some((child) => child.path === entry.path)) return folder
+    return {
+      ...folder,
+      children: [...folder.children, entry].sort((left, right) => {
+        if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1
+        return compareNaturalNames(left.name, right.name)
+      }),
+    }
+  }
+  for (let index = 0; index < folder.children.length; index++) {
+    const child = folder.children[index]
+    if (child?.kind !== 'folder') continue
+    const updated = insertTreeEntry(child, parent, entry)
+    if (!updated) continue
+    const children = folder.children.slice()
+    children[index] = updated
+    return { ...folder, children }
+  }
+  return null
+}
+
+function removeTreeEntry(
+  folder: TFolder,
+  path: string,
+): { tree: TFolder; entry: TAbstractFile } | null {
+  const direct = folder.children.findIndex((child) => child.path === path)
+  if (direct >= 0) {
+    const entry = folder.children[direct]
+    if (!entry) return null
+    return { tree: { ...folder, children: folder.children.toSpliced(direct, 1) }, entry }
+  }
+  for (let index = 0; index < folder.children.length; index++) {
+    const child = folder.children[index]
+    if (child?.kind !== 'folder') continue
+    const removed = removeTreeEntry(child, path)
+    if (!removed) continue
+    const children = folder.children.slice()
+    children[index] = removed.tree
+    return { tree: { ...folder, children }, entry: removed.entry }
+  }
+  return null
+}
+
+function patchCreatedEntry(path: string, kind: 'file' | 'folder'): boolean {
+  const root = state.tree
+  if (!root || state.discovery.phase !== 'complete') return false
+  const name = nameOf(path)
+  const entry: TAbstractFile =
+    kind === 'folder'
+      ? { kind: 'folder', path, name, children: [] }
+      : {
+          kind: 'file',
+          path,
+          name,
+          basename: name.replace(/\.[^.]+$/u, ''),
+          ext: extOf(name),
+          stat: { size: 0, mtimeMs: 0 },
+        }
+  const tree = insertTreeEntry(root, parentPath(path), entry)
+  if (!tree) return false
+  setState('tree', tree)
+  applyWaypointTransition(
+    {
+      type: 'candidate-upsert',
+      path,
+      generation: waypointMembership.generation,
+    },
+    false,
+  )
+  publishWaypointMembership(pendingWaypointReads(waypointMembership).length === 0)
+  if (adapter) inspectPendingWaypointCandidates(adapter)
+  return true
+}
+
+function patchDeletedEntry(path: string): boolean {
+  const root = state.tree
+  if (!root || state.discovery.phase !== 'complete') return false
+  const removed = removeTreeEntry(root, path)
+  if (!removed) return false
+  setState('tree', removed.tree)
+  applyWaypointTransition(
+    { type: 'delete', path, generation: waypointMembership.generation },
+    false,
+  )
+  syncWaypointReadErrors()
+  publishWaypointMembership(
+    pendingWaypointReads(waypointMembership).length === 0 && waypointReadErrors.size === 0,
+  )
+  return true
+}
+
+function patchMovedEntry(from: string, to: string, actualKind: TAbstractFile['kind']): boolean {
+  const root = state.tree
+  if (!root || state.discovery.phase !== 'complete') return false
+  const removed = removeTreeEntry(root, from)
+  if (!removed || removed.entry.kind !== actualKind) return false
+  const tree = insertTreeEntry(removed.tree, parentPath(to), entryAtPath(removed.entry, from, to))
+  if (!tree) return false
+  setState('tree', tree)
+  applyWaypointTransition(
+    {
+      type: 'rename',
+      from,
+      to,
+      generation: waypointMembership.generation,
+    },
+    false,
+  )
+  syncWaypointReadErrors()
+  publishWaypointMembership(
+    pendingWaypointReads(waypointMembership).length === 0 && waypointReadErrors.size === 0,
+  )
+  if (adapter) inspectPendingWaypointCandidates(adapter)
+  return true
+}
+
+export function commitCreatedFiles(paths: readonly string[]): void {
+  let unsafe = false
+  for (const path of paths) unsafe = !patchCreatedEntry(path, 'file') || unsafe
+  if (unsafe) void restartVaultDiscovery()
+}
+
+function filePathsInTree(tree: TFolder): Set<string> {
+  const paths = new Set<string>()
+  const stack = [...tree.children]
+  while (stack.length > 0) {
+    const entry = stack.pop()
+    if (!entry) continue
+    if (entry.kind === 'folder') stack.push(...entry.children)
+    else paths.add(entry.path)
+  }
+  return paths
+}
+
+function pruneConfirmedMissing(
+  envelope: VaultSessionEnvelope,
+  tree: TFolder,
+): VaultSessionEnvelope {
+  const paths = filePathsInTree(tree)
+  let next = envelope
+  for (const group of envelope.workspace.groups) {
+    for (const tab of group.tabs) {
+      const document = envelope.workspace.documents[tab.path]
+      const dirty = document && document.revision !== document.savedRevision
+      if (!paths.has(tab.path) && !dirty && !Object.hasOwn(envelope.drafts, tab.path)) {
+        next = closeTabTransition(next, group.id, tab.id, state.settings.tabCloseBehavior)
+      }
+    }
+  }
+  const referenced = new Set(
+    next.workspace.groups.flatMap((group) => group.tabs.map((tab) => tab.path)),
+  )
+  const copy = cloneSession(next)
+  for (const [path, document] of Object.entries(copy.workspace.documents)) {
+    if (
+      !referenced.has(path) &&
+      document.revision === document.savedRevision &&
+      !Object.hasOwn(copy.drafts, path)
+    ) {
+      delete copy.workspace.documents[path]
+    }
+  }
+  return copy
+}
+
+async function hydrateNewlySelectedDocuments(
+  before: VaultSessionEnvelope,
+  after: VaultSessionEnvelope,
+): Promise<boolean> {
+  const paths = new Set<string>()
+  for (const nextGroup of after.workspace.groups) {
+    const previousGroup = before.workspace.groups.find((group) => group.id === nextGroup.id)
+    if (previousGroup?.activeTabId === nextGroup.activeTabId) continue
+    const tab = nextGroup.tabs.find((candidate) => candidate.id === nextGroup.activeTabId)
+    if (tab) paths.add(tab.path)
+  }
+  const results = await Promise.allSettled([...paths].map((path) => hydrateDocument(path)))
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  )
+  if (!failure) return true
+  notify(`Couldn't prepare a restored note: ${errMsg(failure.reason)}`)
+  return false
+}
+function activeSelectionSignature(envelope: VaultSessionEnvelope): string {
+  return envelope.workspace.groups
+    .map((group) => {
+      const tab = group.tabs.find((candidate) => candidate.id === group.activeTabId)
+      return `${group.id}\u0000${tab?.id ?? ''}\u0000${tab?.path ?? ''}`
+    })
+    .sort()
+    .join('\u0001')
+}
+
+async function prepareStablePrune(tree: TFolder): Promise<VaultSessionEnvelope | null> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const before = state.session
+    if (!before) return null
+    const proposed = pruneConfirmedMissing(before, tree)
+    const expectedSelection = activeSelectionSignature(proposed)
+    if (!(await hydrateNewlySelectedDocuments(before, proposed))) return null
+    const current = state.session
+    if (!current) return null
+    const recomputed = pruneConfirmedMissing(current, tree)
+    if (activeSelectionSignature(recomputed) === expectedSelection) return recomputed
+  }
+  notify('Restored tabs kept changing while missing notes were reconciled; pruning was deferred.')
+  return null
+}
+
+interface PreparedOpenDocument {
+  document: DocumentSession
+  notice: string | null
+}
+
+async function prepareOpenDocument(path: string): Promise<PreparedOpenDocument> {
+  const currentAdapter = adapter
+  const session = state.session
+  if (!currentAdapter || !session) throw new Error('No vault is open.')
+  const draft = Object.hasOwn(session.drafts, path) ? session.drafts[path] : undefined
+  const stat = await currentAdapter.stat(path)
+  if (stat === null) {
+    if (!draft) throw new DOMException(`Missing: ${path}`, 'NotFoundError')
+    const revision = Math.max(1, draft.revision)
+    return {
+      document: {
+        path,
+        content: draft.content,
+        revision,
+        savedRevision: revision - 1,
+        baseStat: null,
+        conflict: null,
+      },
+      notice: `Recovered local draft for missing "${path}". Saving will recreate the file.`,
+    }
+  }
+  const disk = await currentAdapter.read(path)
+  if (draft && sameStat(draft.baseStat, disk.stat)) {
+    const revision = Math.max(1, draft.revision)
+    return {
+      document: {
+        path,
+        content: draft.content,
+        revision,
+        savedRevision: revision - 1,
+        baseStat: disk.stat,
+        conflict: null,
+      },
+      notice: `Recovered a local draft for "${path}".`,
+    }
+  }
+  if (draft) {
+    return {
+      document: {
+        path,
+        content: disk.content,
+        revision: 0,
+        savedRevision: 0,
+        baseStat: disk.stat,
+        conflict: {
+          kind: 'recovered-draft',
+          diskContent: disk.content,
+          diskStat: disk.stat,
+        },
+      },
+      notice: `"${path}" changed since its local draft. Choose which version to keep.`,
+    }
+  }
+  return {
+    document: {
+      path,
+      content: disk.content,
+      revision: 0,
+      savedRevision: 0,
+      baseStat: disk.stat,
+      conflict: null,
+    },
+    notice: null,
+  }
+}
+
+const waypointReadsInFlight = new Map<string, Promise<void>>()
+const waypointReadErrors = new Set<string>()
+
+function syncWaypointReadErrors(): void {
+  waypointReadErrors.clear()
+  for (const candidates of waypointMembership.candidates.values()) {
+    for (const candidate of [candidates.namedNote, candidates.index]) {
+      if (candidate?.status === 'unknown') waypointReadErrors.add(candidate.path)
+    }
+  }
+}
+
+function publishWaypointMembership(complete = state.waypoints.complete): void {
+  setState('waypoints', {
+    generation: waypointMembership.generation,
+    folders: [...waypointMembership.folders].sort((left, right) => left.localeCompare(right, 'en')),
+    complete: complete && waypointReadErrors.size === 0,
+    error:
+      waypointReadErrors.size > 0
+        ? `${waypointReadErrors.size.toLocaleString()} folder note${waypointReadErrors.size === 1 ? '' : 's'} could not be inspected.`
+        : null,
+  })
+}
+
+function applyWaypointTransition(
+  transition: Parameters<typeof reduceWaypointMembership>[1],
+  publish = true,
+): void {
+  waypointMembership = reduceWaypointMembership(waypointMembership, transition)
+  if (publish) publishWaypointMembership()
+}
+
+function inspectWaypointCandidate(read: PendingWaypointRead, currentAdapter: VaultAdapter): void {
+  const key = `${read.generation}:${read.revision}:${read.path}`
+  if (waypointReadsInFlight.has(key)) return
+  const operation = currentAdapter
+    .read(read.path)
+    .then(({ content }) => {
+      if (
+        adapter !== currentAdapter ||
+        read.generation !== discoveryGeneration ||
+        waypointMembership.generation !== read.generation
+      ) {
+        return
+      }
+      applyWaypointTransition(
+        {
+          type: 'candidate-result',
+          path: read.path,
+          hasWaypoint: hasWaypoint(content),
+          generation: read.generation,
+          revision: read.revision,
+        },
+        false,
+      )
+      waypointReadErrors.delete(read.path)
+      publishWaypointMembership(
+        state.discovery.phase === 'complete' &&
+          pendingWaypointReads(waypointMembership).length === 0,
+      )
+    })
+    .catch(() => {
+      if (
+        adapter === currentAdapter &&
+        read.generation === discoveryGeneration &&
+        waypointMembership.generation === read.generation
+      ) {
+        waypointReadErrors.add(read.path)
+        applyWaypointTransition(
+          {
+            type: 'candidate-error',
+            path: read.path,
+            generation: read.generation,
+            revision: read.revision,
+          },
+          false,
+        )
+        publishWaypointMembership(false)
+      }
+    })
+    .finally(() => waypointReadsInFlight.delete(key))
+  waypointReadsInFlight.set(key, operation)
+}
+
+function inspectPendingWaypointCandidates(currentAdapter: VaultAdapter): void {
+  for (const read of pendingWaypointReads(waypointMembership)) {
+    inspectWaypointCandidate(read, currentAdapter)
+  }
+}
+
+async function settleWaypointCandidates(
+  generation: number,
+  currentAdapter: VaultAdapter,
+): Promise<void> {
+  while (generation === discoveryGeneration && adapter === currentAdapter) {
+    inspectPendingWaypointCandidates(currentAdapter)
+    const pending = [...waypointReadsInFlight.entries()]
+      .filter(([key]) => key.startsWith(`${generation}:`))
+      .map(([, operation]) => operation)
+    if (pending.length === 0) return
+    await Promise.allSettled(pending)
+  }
+}
+
+async function discoverVault(
+  currentAdapter: VaultAdapter,
+  allowFirstNote: boolean,
+  waypointReady: Promise<void> = Promise.resolve(),
+): Promise<void> {
+  discoveryController?.abort(new DOMException('Discovery restarted', 'AbortError'))
+  const controller = new AbortController()
+  discoveryController = controller
+  const generation = ++discoveryGeneration
+  discoveryTreeState = EMPTY_DISCOVERY_TREE
+  waypointMembership = createWaypointMembershipState(generation)
+  waypointReadErrors.clear()
+  const selectionGuard = selectionRequestSeq
+  let firstNoteClaimed = !allowFirstNote
+  batch(() => {
+    setState('tree', null)
+    setState('discovery', { generation, phase: 'scanning', scanned: 0, error: null })
+    setState('waypoints', { generation, folders: [], complete: false, error: null })
+  })
+  try {
+    for await (const event of currentAdapter.discover({ signal: controller.signal })) {
+      if (
+        controller.signal.aborted ||
+        adapter !== currentAdapter ||
+        generation !== discoveryGeneration
+      ) {
+        return
+      }
+      if (event.type !== 'root') {
+        await waypointReady
+        if (
+          controller.signal.aborted ||
+          adapter !== currentAdapter ||
+          generation !== discoveryGeneration
+        ) {
+          return
+        }
+      }
+      discoveryTreeState = reduceDiscoveryTree(discoveryTreeState, event)
+      if (event.type === 'root') {
+        batch(() => {
+          setState('tree', discoveryTreeState.tree)
+          setState('status', 'ready')
+        })
+        continue
+      }
+      if (event.type === 'entries') {
+        for (const entry of event.entries) {
+          if (entry.kind !== 'file') continue
+          applyWaypointTransition({ type: 'candidate-upsert', path: entry.path, generation }, false)
+          if (
+            !firstNoteClaimed &&
+            extOf(entry.name) === 'md' &&
+            selectionRequestSeq === selectionGuard &&
+            state.session?.workspace.groups.every((group) => group.tabs.length === 0)
+          ) {
+            firstNoteClaimed = true
+            void openFile(entry.path)
+          }
+        }
+        publishWaypointMembership(false)
+        inspectPendingWaypointCandidates(currentAdapter)
+        batch(() => {
+          setState('tree', discoveryTreeState.tree)
+          setState('discovery', 'scanned', event.scanned)
+        })
+        continue
+      }
+      await settleWaypointCandidates(generation, currentAdapter)
+      if (generation !== discoveryGeneration || adapter !== currentAdapter) return
+      if (state.session && discoveryTreeState.tree) {
+        const stablePrune = await prepareStablePrune(discoveryTreeState.tree)
+        if (generation !== discoveryGeneration || adapter !== currentAdapter) return
+        if (stablePrune) replaceSession(stablePrune)
+      }
+      batch(() => {
+        setState('tree', discoveryTreeState.tree)
+        setState('discovery', {
+          generation,
+          phase: 'complete',
+          scanned: event.scanned,
+          error: null,
+        })
+      })
+      publishWaypointMembership(true)
+      await refreshAllWaypoints()
+    }
+  } catch (error) {
+    if (
+      controller.signal.aborted ||
+      adapter !== currentAdapter ||
+      generation !== discoveryGeneration
+    ) {
+      return
+    }
+    setState('discovery', {
+      generation,
+      phase: 'failed',
+      scanned: discoveryTreeState.scanned,
+      error: errMsg(error),
+    })
+    if (!discoveryTreeState.tree) setState('status', 'ready')
+  }
+}
+
+export function restartVaultDiscovery(): Promise<void> {
+  const currentAdapter = adapter
+  if (!currentAdapter) return Promise.resolve()
+  return discoverVault(currentAdapter, false)
+}
+
+async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<boolean> {
+  const journals = await loadMoveJournals(currentAdapter.vaultId)
+  const recoveries: MoveRecoveryItem[] = []
+  let changed = false
+  for (const journal of journals) {
+    if (adapter !== currentAdapter) return changed
+    const evidence = await currentAdapter.inspectMoveRecovery(journal)
+    const recommended = classifyMoveRecovery(journal, evidence)
+    if (
+      recommended === 'clear' ||
+      recommended === 'cleanup-stage' ||
+      recommended === 'finish-source-removal' ||
+      recommended === 'resume-commit'
+    ) {
+      await currentAdapter.recoverMove(journal, {
+        preserveJournalOnSuccess: true,
+        onProgress: (progress) => setState('move', 'progress', progress),
+      })
+      let reconciled = false
+      if (state.session) {
+        try {
+          replaceSession(renameSessionPath(state.session, journal.from, journal.to), false)
+          reconciled = true
+        } catch {
+          // The recovered move may not intersect the restored workspace.
+        }
+      }
+      if (reconciled) await flushSessionPersistence()
+      renameMetadata(journal.from, journal.to)
+      await clearMoveJournal(currentAdapter.vaultId, journal.id)
+      changed = true
+      continue
+    }
+    recoveries.push({ journal, evidence, recommended })
+  }
+  setState('move', {
+    phase: recoveries.length > 0 ? 'needs-recovery' : 'idle',
+    progress: null,
+    error: null,
+    recoveries,
+  })
+  return changed
+}
 
 export async function openVault(next: VaultAdapter): Promise<void> {
   ownership?.dispose()
   ownership = null
-  openRequests.invalidate()
+  discoveryController?.abort(new DOMException('Vault changed', 'AbortError'))
+  moveController?.abort(new DOMException('Vault changed', 'AbortError'))
+  sessionGeneration += 1
+  invalidateNavigation()
+  resetWaypointRefreshQueue()
+  cancelAllSessionTimers()
+  hydratedPaths.clear()
+  durableDraftWarnings.clear()
+  backgroundPersistenceWarningShown = false
+  recentlyClosed.length = 0
+  pendingRenameSources.clear()
+  pendingDeletePaths.clear()
+  moveController = null
+  const generation = sessionGeneration
   batch(() => {
     setState('status', 'opening')
     setState('vaultName', next.name)
     setState('vaultKind', next.kind)
-    setState('active', true)
-    setState('activeFile', null)
-    setState('doc', null)
-    setState('tabs', [])
-    setState('conflictPath', null)
-    setState('expanded', {})
+    setState('active', false)
+    setState('tree', null)
+    setState('session', null)
+    setState('activePaneId', MAIN_PANE_GROUP_ID)
+    setState('expanded', reconcile({}))
     setState('snippets', [])
+    setState('move', { phase: 'idle', progress: null, error: null, recoveries: [] })
   })
   adapter = next
-
   disposeMetadataClient()
 
-  const tree = await next.list()
+  let restored: VaultSessionEnvelope | null = null
+  try {
+    restored = await loadVaultSession(next.vaultId)
+  } catch (error) {
+    notify(`Stored workspace was ignored: ${errMsg(error)}`)
+  }
+  if (generation !== sessionGeneration || adapter !== next) return
+  const session = restored ?? createEmptyVaultSession(next.vaultId)
+  const paneId = session.workspace.activeGroupId
+  const preferences = session.preferences
   batch(() => {
-    setState('tree', tree)
-    setState('status', 'ready')
+    setState('session', session)
+    setState('activePaneId', paneId)
+    setState('expanded', reconcile(expandedFolderRecord(preferences.expandedFolders)))
+    setState('ui', 'left', preferences.sidebar.leftOpen)
+    setState('ui', 'right', preferences.sidebar.rightOpen)
+    setState('leftWidth', preferences.sidebar.leftWidth)
+    setState('rightWidth', preferences.sidebar.rightWidth)
+    setState('mode', preferences.viewMode)
   })
-  ownership = createVaultOwnership(next.vaultId, {
+  document.documentElement.style.setProperty('--sidebar-w', `${preferences.sidebar.leftWidth}px`)
+  document.documentElement.style.setProperty('--right-w', `${preferences.sidebar.rightWidth}px`)
+  scheduleSessionPersistence()
+  let initialOwnershipAcquire = true
+  const nextOwnership = createVaultOwnership(next.vaultId, {
     onAcquire: async () => {
       await metadata?.resume()
-      setState('active', true)
-      await resyncActiveFileFromDisk()
-      if (state.doc && isMarkdownPath(state.doc.path)) scheduleMetadataStartup()
+      if (generation !== sessionGeneration || adapter !== next) return
+      try {
+        await inspectPersistedMoves(next)
+      } catch (error) {
+        if (generation === sessionGeneration && adapter === next) {
+          setState('move', 'phase', 'failed')
+          setState('move', 'error', `Move recovery failed: ${errMsg(error)}`)
+        }
+      }
+      if (generation !== sessionGeneration || adapter !== next) return
+      if (initialOwnershipAcquire) {
+        initialOwnershipAcquire = false
+        return
+      }
+      await revalidateActiveDocuments()
+      const document = activeDocument()
+      if (document && isMarkdownPath(document.path)) scheduleMetadataStartup()
     },
     onRelease: async () => {
+      await flushPendingDrafts()
       await flushPendingSaveAsync()
+      await flushSessionPersistence()
       await metadata?.pause()
       setState('active', false)
     },
     onChange: (active) => setState('active', active),
   })
-  ownership.start()
-  void loadSnippets()
-  setWaypointFlag('%% Waypoint %%') // reset to default first so a custom flag never leaks into the next vault
+  ownership = nextOwnership
+  nextOwnership.start()
   try {
-    const cfg = JSON.parse((await next.read('.obsidian/plugins/waypoint/data.json')).content) as {
-      waypointFlag?: unknown
+    await nextOwnership.whenActive()
+  } catch (error) {
+    if (generation === sessionGeneration && adapter === next && ownership === nextOwnership) {
+      setState('active', false)
+      notify(`Vault ownership could not be acquired: ${errMsg(error)}`)
     }
-    if (typeof cfg.waypointFlag === 'string') setWaypointFlag(cfg.waypointFlag)
-  } catch {
-    // no waypoint config in this vault -> keep the default flag
+    return
   }
-  void refreshAllWaypoints()
+  if (generation !== sessionGeneration || adapter !== next || ownership !== nextOwnership) return
 
-  const first = firstMarkdown(tree)
-  if (first) void openFile(first.path)
-}
-
-export async function refreshTree(): Promise<void> {
-  if (!adapter) return
-  setState('tree', await adapter.list())
-}
-
-export async function openFile(path: string): Promise<boolean> {
-  const request = openRequests.begin(path)
-  if (!adapter) return false
-  if (!(await flushPendingSaveAsync())) return false // keep current note open to resolve its conflict
-  if (!openRequests.isCurrent(request)) return false
-  try {
-    const { content, stat } = await adapter.read(path)
-    if (!openRequests.isCurrent(request)) return false
-    batch(() => {
-      setState('doc', { path, content, stat, dirty: false })
-      setState('activeFile', path)
-      setState('conflictPath', null)
-      setTabsForOpenedPath(path, state.settings.tabReusePreview)
+  void loadSnippets()
+  setWaypointFlag('%% Waypoint %%')
+  const waypointReady = next
+    .read('.obsidian/plugins/waypoint/data.json')
+    .then(({ content }) => {
+      if (adapter !== next) return
+      const config = JSON.parse(content) as { waypointFlag?: unknown }
+      if (typeof config.waypointFlag === 'string') setWaypointFlag(config.waypointFlag)
     })
-    markMarkdownOpenedForMetadata(path, content)
+    .catch(() => undefined)
+
+  const restoredPaths = new Set(
+    (state.session ?? session).workspace.groups
+      .map((group) => group.tabs.find((tab) => tab.id === group.activeTabId)?.path)
+      .filter((path): path is string => Boolean(path)),
+  )
+  const hydration = Promise.allSettled([...restoredPaths].map((path) => hydrateDocument(path)))
+  await discoverVault(next, restoredPaths.size === 0, waypointReady)
+  const hydrationResults = await hydration
+  const hydrationFailure = hydrationResults.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  )
+  if (hydrationFailure && generation === sessionGeneration && adapter === next) {
+    notify(`Some restored notes could not be reopened: ${errMsg(hydrationFailure.reason)}`)
+  }
+}
+export interface OpenFileOptions {
+  groupId?: string
+  preview?: boolean
+}
+
+export async function openFile(path: string, options: OpenFileOptions = {}): Promise<boolean> {
+  if (!adapter || !state.session) return false
+  const groupId = options.groupId ?? state.activePaneId
+  if (!paneById(groupId)) return false
+  const epoch = navigationEpoch
+  const request = nextPaneNavigationRequest(groupId)
+  let prepared: PreparedOpenDocument | null = null
+  try {
+    if (documentForPath(path)) await hydrateDocument(path)
+    else prepared = await prepareOpenDocument(path)
+  } catch (error) {
+    if (isCurrentPaneNavigation(groupId, request, epoch)) {
+      notify(`Couldn't open ${path}: ${errMsg(error)}`)
+    }
+    return false
+  }
+  if (!isCurrentPaneNavigation(groupId, request, epoch) || !state.session) return false
+  const group = paneById(groupId)
+  if (!group) return false
+  const existing = group.tabs.find((tab) => tab.path === path)
+  try {
+    let next = openSessionTab(state.session, groupId, {
+      id: existing?.id ?? nextTabId(),
+      path,
+      preview: options.preview ?? state.settings.tabReusePreview,
+      reusePreview: state.settings.tabReusePreview,
+      activatedAt: nextTabActivity(),
+      document: prepared?.document,
+    })
+    next = limitSessionTabs(next, groupId, tabLimitOptions())
+    next.workspace.activeGroupId = groupId
+    replaceSession(next)
+  } catch (error) {
+    notify(`Couldn't open ${path}: ${errMsg(error)}`)
+    return false
+  }
+  if (prepared) {
+    hydratedPaths.add(path)
+    if (prepared.notice) notify(prepared.notice)
+    markMarkdownOpenedForMetadata(path, prepared.document.content)
+  }
+  return activePath(groupId) === path
+}
+
+async function hydrateDocument(path: string): Promise<void> {
+  const currentAdapter = adapter
+  const session = state.session
+  const current = documentForPath(path)
+  if (!currentAdapter || !session || !current) return
+  const generation = sessionGeneration
+  const revision = current.revision
+  const stat = await currentAdapter.stat(path)
+  if (
+    generation !== sessionGeneration ||
+    adapter !== currentAdapter ||
+    documentForPath(path)?.revision !== revision
+  ) {
+    return
+  }
+  if (stat === null) {
+    const latestSession = state.session
+    const draft =
+      latestSession && Object.hasOwn(latestSession.drafts, path)
+        ? latestSession.drafts[path]
+        : undefined
+    if (!draft || !latestSession || !documentForPath(path)) {
+      throw new DOMException(`Missing: ${path}`, 'NotFoundError')
+    }
+    const next = cloneSession(latestSession)
+    const target = next.workspace.documents[path]
+    target.content = draft.content
+    target.revision = Math.max(1, target.revision, draft.revision)
+    target.savedRevision = Math.min(target.savedRevision, target.revision - 1)
+    target.baseStat = null
+    target.conflict = null
+    hydratedPaths.add(path)
+    replaceSession(next)
+    notify(`Recovered local draft for missing "${path}". Saving will recreate the file.`)
+    return
+  }
+  if (hydratedPaths.has(path) && sameStat(current.baseStat, stat)) return
+  const disk = await currentAdapter.read(path)
+  if (
+    generation !== sessionGeneration ||
+    adapter !== currentAdapter ||
+    documentForPath(path)?.revision !== revision
+  ) {
+    return
+  }
+  const latest = documentForPath(path)
+  if (!latest || !state.session) return
+  const draft = Object.hasOwn(state.session.drafts, path) ? state.session.drafts[path] : undefined
+  const next = cloneSession(state.session)
+  const target = next.workspace.documents[path]
+  if (latest.revision !== latest.savedRevision && !sameStat(latest.baseStat, disk.stat)) {
+    target.conflict = {
+      kind: 'external-change',
+      diskContent: disk.content,
+      diskStat: disk.stat,
+    }
+  } else if (draft && sameStat(draft.baseStat, disk.stat)) {
+    target.content = draft.content
+    target.revision = Math.max(1, draft.revision)
+    target.savedRevision = Math.min(target.savedRevision, target.revision - 1)
+    target.baseStat = disk.stat
+    target.conflict = null
+    notify(`Recovered a local draft for "${path}".`)
+  } else if (draft) {
+    target.content = disk.content
+    target.revision = Math.max(target.savedRevision, target.revision)
+    target.savedRevision = target.revision
+    target.baseStat = disk.stat
+    target.conflict = {
+      kind: 'recovered-draft',
+      diskContent: disk.content,
+      diskStat: disk.stat,
+    }
+    notify(`"${path}" changed since its local draft. Choose which version to keep.`)
+  } else {
+    target.content = disk.content
+    target.revision = Math.max(target.revision, target.savedRevision)
+    target.savedRevision = target.revision
+    target.baseStat = disk.stat
+    target.conflict = null
+  }
+  hydratedPaths.add(path)
+  replaceSession(next)
+  markMarkdownOpenedForMetadata(path, target.content)
+}
+
+export function setActivePane(groupId: string): void {
+  if (!state.session) return
+  replaceSession(setActiveGroupTransition(state.session, groupId))
+}
+
+export function splitPane(
+  groupId: string = state.activePaneId,
+  orientation: 'horizontal' | 'vertical' = 'horizontal',
+  ratio = 0.5,
+): string | null {
+  const session = state.session
+  const group = paneById(groupId)
+  if (!session || !group) return null
+  const random = globalThis.crypto?.randomUUID?.() ?? `${sessionGeneration}-${++tabIdSeq}`
+  const newGroupId = `pane-${random}`
+  replaceSession(
+    splitPaneTransition(session, groupId, {
+      splitId: `split-${random}`,
+      newGroupId,
+      orientation,
+      ratio,
+      tabIds: group.tabs.map(() => nextTabId()),
+    }),
+  )
+  return newGroupId
+}
+
+export function closePane(groupId: string = state.activePaneId): boolean {
+  if (!state.session || state.session.workspace.groups.length === 1) return false
+  replaceSession(closePaneTransition(state.session, groupId))
+  return true
+}
+
+export function resizePaneSplit(splitId: string, ratio: number): void {
+  if (!state.session) return
+  replaceSession(resizeSplitTransition(state.session, splitId, ratio))
+}
+export function moveWorkspaceTab(
+  fromGroupId: string,
+  tabId: string,
+  toGroupId: string,
+  toIndex: number,
+): boolean {
+  const session = state.session
+  const source = paneById(fromGroupId)
+  const target = paneById(toGroupId)
+  if (!session || !source || !target || !source.tabs.some((tab) => tab.id === tabId)) return false
+  try {
+    const next = moveTabTransition(
+      session,
+      fromGroupId,
+      tabId,
+      toGroupId,
+      toIndex,
+      state.settings.tabCloseBehavior,
+    )
+    if (fromGroupId !== toGroupId) next.workspace.activeGroupId = toGroupId
+    replaceSession(next)
     return true
-  } catch (err) {
-    if (!openRequests.isCurrent(request)) return false
-    notify(`Couldn't open ${path}: ${errMsg(err)}`)
+  } catch {
     return false
   }
 }
 
-export async function closeTab(path: string): Promise<void> {
-  if (state.activeFile !== path) {
-    openRequests.invalidatePath(path)
-    const result = closeTabModel(
-      state.tabs,
-      path,
-      state.activeFile,
-      state.settings.tabCloseBehavior,
-    )
-    setState('tabs', result.tabs)
+export async function activateWorkspaceTab(
+  tabId: string,
+  groupId: string = state.activePaneId,
+): Promise<void> {
+  const tab = paneById(groupId)?.tabs.find((candidate) => candidate.id === tabId)
+  if (!state.session || !tab) return
+  const path = tab.path
+  const epoch = navigationEpoch
+  const request = nextPaneNavigationRequest(groupId)
+  try {
+    await hydrateDocument(path)
+  } catch (error) {
+    if (isCurrentPaneNavigation(groupId, request, epoch)) {
+      notify(`Couldn't open ${path}: ${errMsg(error)}`)
+    }
     return
   }
-
-  const closeRequest = openRequests.begin(path)
-  if (!(await flushPendingSaveAsync())) return
-  if (!openRequests.isCurrent(closeRequest)) return
-  const result = closeTabModel(state.tabs, path, state.activeFile, state.settings.tabCloseBehavior)
-  setState('tabs', result.tabs)
-  clearActiveFile()
-  if (result.nextPath) await openFile(result.nextPath)
+  if (!isCurrentPaneNavigation(groupId, request, epoch) || !state.session) return
+  const current = paneById(groupId)?.tabs.find((candidate) => candidate.id === tabId)
+  if (!current || current.path !== path) return
+  try {
+    const next = activateTabTransition(state.session, groupId, tabId, nextTabActivity())
+    next.workspace.activeGroupId = groupId
+    replaceSession(next)
+  } catch {
+    // The pane/tab changed after revalidation; leave the newer workspace intact.
+  }
 }
 
-export function pinTab(path: string): void {
-  setState('tabs', (tabs) => pinTabModel(tabs, path))
+export async function closeTab(tabId: string, groupId: string = state.activePaneId): Promise<void> {
+  const session = state.session
+  const group = paneById(groupId)
+  const tab = group?.tabs.find((candidate) => candidate.id === tabId)
+  if (!session || !group || !tab) return
+  const epoch = navigationEpoch
+  const request = nextPaneNavigationRequest(groupId)
+  const preview = closeTabTransition(session, groupId, tabId, state.settings.tabCloseBehavior)
+  const previewGroup = preview.workspace.groups.find((candidate) => candidate.id === groupId)
+  const successor = previewGroup?.tabs.find(
+    (candidate) => candidate.id === previewGroup.activeTabId,
+  )
+  if (group.activeTabId === tabId && successor) {
+    try {
+      await hydrateDocument(successor.path)
+    } catch (error) {
+      if (isCurrentPaneNavigation(groupId, request, epoch)) {
+        notify(`Couldn't activate ${successor.path}: ${errMsg(error)}`)
+      }
+      return
+    }
+  }
+  if (!isCurrentPaneNavigation(groupId, request, epoch) || !state.session) return
+  const latestGroup = paneById(groupId)
+  if (!latestGroup?.tabs.some((candidate) => candidate.id === tabId)) return
+  recentlyClosed.push({ vaultId: state.session.vaultId, groupId, path: tab.path })
+  if (recentlyClosed.length > 20) recentlyClosed.shift()
+  replaceSession(closeTabTransition(state.session, groupId, tabId, state.settings.tabCloseBehavior))
 }
 
-// Open `path` (if not already active) then scroll to a `#heading` anchor, if any.
-// Same-note links skip the re-open (no editor reset). Both EditorPane (live) and
-// ReadingView listen for `opal:scroll-to-line` (0-based source line).
+export function pinTab(tabId: string, groupId: string = state.activePaneId): void {
+  if (!state.session) return
+  replaceSession(pinSessionTab(state.session, groupId, tabId))
+}
+
+export async function reopenClosedTab(): Promise<boolean> {
+  const session = state.session
+  if (!session) return false
+  while (recentlyClosed.length > 0) {
+    const closed = recentlyClosed.pop()
+    if (!closed || closed.vaultId !== session.vaultId) continue
+    const groupId = paneById(closed.groupId) ? closed.groupId : state.activePaneId
+    return openFile(closed.path, { groupId, preview: false })
+  }
+  return false
+}
+
+export async function cycleWorkspaceTab(
+  direction: 'next' | 'previous',
+  groupId: string = state.activePaneId,
+): Promise<void> {
+  const session = state.session
+  if (!session) return
+  const preview = cycleTabTransition(session, groupId, direction)
+  const group = preview.workspace.groups.find((candidate) => candidate.id === groupId)
+  const tab = group?.tabs.find((candidate) => candidate.id === group.activeTabId)
+  if (tab) await activateWorkspaceTab(tab.id, groupId)
+}
+
+export function updateTabView(
+  tabId: string,
+  view: TabViewState,
+  groupId: string = state.activePaneId,
+): void {
+  if (!state.session) return
+  replaceSession(updateSessionTabView(state.session, groupId, tabId, view))
+}
+
 export async function openFileAtHeading(path: string, anchor: string | null): Promise<void> {
-  if (path !== state.activeFile && !(await openFile(path))) return
-  if (state.activeFile !== path || !anchor) return
-  const line = findHeadingLine(state.doc?.content ?? '', anchor)
+  const groupId = state.activePaneId
+  if (path !== activePath(groupId) && !(await openFile(path, { groupId }))) return
+  if (activePath(groupId) !== path || !anchor) return
+  const line = findHeadingLine(documentForPath(path)?.content ?? '', anchor)
   if (line === null) return
   requestAnimationFrame(() => {
-    if (state.activeFile !== path) return
-    window.dispatchEvent(new CustomEvent('opal:scroll-to-line', { detail: { line } }))
+    if (activePath(groupId) !== path) return
+    window.dispatchEvent(
+      new CustomEvent('opal:scroll-to-line', {
+        detail: { line, path, groupId },
+      }),
+    )
   })
 }
 
-export function setDocContent(content: string): void {
-  if (!state.doc) return
-  batch(() => {
-    setState('tabs', (tabs) => pinTabModel(tabs, state.doc?.path ?? ''))
-    setState('doc', 'content', content)
-    setState('doc', 'dirty', true)
-  })
-  scheduleSave()
+export const MAX_DRAFT_BYTES = 2 * 1024 * 1024
+export const MAX_VAULT_DRAFT_BYTES = 8 * 1024 * 1024
+
+function contentBytes(content: string): number {
+  return new TextEncoder().encode(content).byteLength
 }
 
-function scheduleSave(): void {
-  window.clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(() => void save(), 700)
+export function setDocContent(path: string, content: string, expectedRevision?: number): boolean {
+  if (state.editorMutationFrozen) return false
+  const session = state.session
+  const document = documentForPath(path)
+  if (
+    !session ||
+    !document ||
+    (expectedRevision !== undefined && document.revision !== expectedRevision)
+  ) {
+    return false
+  }
+  if (document.content === content) return true
+  const next = cloneSession(session)
+  const target = next.workspace.documents[path]
+  target.content = content
+  target.revision += 1
+  for (const group of next.workspace.groups) {
+    for (const tab of group.tabs) {
+      if (tab.path === path) {
+        tab.pinned = true
+        tab.preview = false
+      }
+    }
+  }
+  replaceSession(next, false)
+  scheduleDraft(path, target.revision)
+  scheduleSave(path)
+  return true
+}
+
+function scheduleDraft(path: string, revision: number): void {
+  const previous = draftTimers.get(path)
+  if (previous !== undefined) window.clearTimeout(previous)
+  draftTimers.set(
+    path,
+    window.setTimeout(() => {
+      draftTimers.delete(path)
+      void persistDraft(path, revision).catch(reportBackgroundPersistenceFailure)
+    }, 120),
+  )
+}
+
+async function persistDraft(path: string, revision: number): Promise<void> {
+  const session = state.session
+  const document = documentForPath(path)
+  if (
+    !session ||
+    !document ||
+    document.revision !== revision ||
+    document.savedRevision >= revision
+  ) {
+    return
+  }
+  const bytes = contentBytes(document.content)
+  const otherBytes = Object.entries(session.drafts).reduce(
+    (sum, [draftPath, draft]) => sum + (draftPath === path ? 0 : contentBytes(draft.content)),
+    0,
+  )
+  if (bytes > MAX_DRAFT_BYTES || bytes + otherBytes > MAX_VAULT_DRAFT_BYTES) {
+    if (!durableDraftWarnings.has(path)) {
+      durableDraftWarnings.add(path)
+      notify(
+        `"${path}" is still unsaved in this tab, but is too large for crash recovery. Save it before closing Opal.`,
+      )
+    }
+    return
+  }
+  durableDraftWarnings.delete(path)
+  replaceSession(
+    upsertDraft(session, {
+      path,
+      content: document.content,
+      revision,
+      updatedAt: Date.now(),
+      baseStat: document.baseStat,
+    }),
+    false,
+  )
+  await flushSessionPersistence()
+}
+
+function scheduleSave(path: string): void {
+  const previous = saveTimers.get(path)
+  if (previous !== undefined) window.clearTimeout(previous)
+  saveTimers.set(
+    path,
+    window.setTimeout(() => {
+      saveTimers.delete(path)
+      void save(path)
+    }, 700),
+  )
+}
+
+function rescheduleDirtyDocumentsWithin(targetPath: string): void {
+  for (const document of Object.values(state.session?.workspace.documents ?? {})) {
+    if (!pathWithin(document.path, targetPath) || document.revision === document.savedRevision) {
+      continue
+    }
+    scheduleDraft(document.path, document.revision)
+    scheduleSave(document.path)
+  }
+}
+
+export async function flushPendingDrafts(): Promise<void> {
+  for (const timer of draftTimers.values()) window.clearTimeout(timer)
+  draftTimers.clear()
+  const dirty = Object.values(state.session?.workspace.documents ?? {}).filter(
+    (document) => document.revision !== document.savedRevision,
+  )
+  await Promise.all(dirty.map((document) => persistDraft(document.path, document.revision)))
 }
 
 export function flushPendingSave(): void {
-  cancelPendingSave()
-  if (state.doc?.dirty) void save()
+  for (const timer of saveTimers.values()) window.clearTimeout(timer)
+  saveTimers.clear()
+  for (const document of Object.values(state.session?.workspace.documents ?? {})) {
+    if (document.revision !== document.savedRevision) void save(document.path)
+  }
 }
 
 export async function flushPendingSaveAsync(): Promise<boolean> {
-  cancelPendingSave()
-  // The user can keep typing during the async write, re-dirtying the doc; loop
-  // (bounded) so a file switch never drops post-save keystrokes.
-  for (let i = 0; i < 5 && state.doc?.dirty; i++) {
-    if (!(await save())) return false
+  for (const timer of saveTimers.values()) window.clearTimeout(timer)
+  saveTimers.clear()
+  for (let pass = 0; pass < 5; pass++) {
+    const dirty = Object.values(state.session?.workspace.documents ?? {}).filter(
+      (document) => document.revision !== document.savedRevision,
+    )
+    if (dirty.length === 0) return true
+    const results = await Promise.all(dirty.map((document) => save(document.path)))
+    if (results.some((result) => !result)) return false
   }
-  return !state.doc?.dirty
+  return Object.values(state.session?.workspace.documents ?? {}).every(
+    (document) => document.revision === document.savedRevision,
+  )
 }
 
-function cancelPendingSave(): void {
-  window.clearTimeout(saveTimer)
-  saveTimer = undefined
+async function revalidateActiveDocuments(): Promise<void> {
+  const paths = new Set(
+    state.session?.workspace.groups
+      .map((group) => group.tabs.find((tab) => tab.id === group.activeTabId)?.path)
+      .filter((path): path is string => Boolean(path)) ?? [],
+  )
+  await Promise.all([...paths].map((path) => hydrateDocument(path)))
 }
 
-async function resyncActiveFileFromDisk(): Promise<void> {
-  if (!adapter || !state.doc) return
-  cancelPendingSave()
-  const path = state.doc.path
-  const stat = await adapter.stat(path)
-  if (state.doc?.path !== path) return
-  if (!stat || stat.mtimeMs !== state.doc.stat.mtimeMs || stat.size !== state.doc.stat.size) {
-    await reloadFromDisk()
+export async function save(path: string | null = activePath()): Promise<boolean> {
+  if (!path || !adapter) return true
+  const pending = inFlightSaves.get(path)
+  if (pending) {
+    const result = await pending
+    const document = documentForPath(path)
+    return document && document.revision !== document.savedRevision ? save(path) : result
   }
-}
-
-export async function save(): Promise<boolean> {
-  if (!adapter) return true
-  await ownership?.whenActive()
-  const doc = state.doc
-  if (!doc?.dirty) return true
-  const { path, content } = doc
+  const operation = performSave(path)
+  inFlightSaves.set(path, operation)
   try {
-    const stat = await adapter.write(path, content, doc.stat)
+    return await operation
+  } finally {
+    if (inFlightSaves.get(path) === operation) inFlightSaves.delete(path)
+  }
+}
+
+async function performSave(path: string): Promise<boolean> {
+  const currentAdapter = adapter
+  if (!currentAdapter) return true
+  if ([...pendingRenameSources, ...pendingDeletePaths].some((target) => pathWithin(path, target))) {
+    return false
+  }
+  await ownership?.whenActive()
+  const document = documentForPath(path)
+  if (!document || document.revision === document.savedRevision) return true
+  if (document.conflict) return false
+  const generation = sessionGeneration
+  const revision = document.revision
+  const content = document.content
+  const expected = document.baseStat ?? undefined
+  try {
+    const stat = await currentAdapter.write(path, content, expected)
     updateMetadata(path, content)
+    recordWaypointContent(path, content)
     if (path === state.settings.snippetsPath.trim()) void loadSnippets()
-    if (state.doc?.path === path) {
-      batch(() => {
-        setState('doc', 'stat', stat)
-        setState('doc', 'dirty', state.doc?.content !== content)
-        setState('conflictPath', null)
-      })
-    }
-    // Expand/refresh a `%% toc %%` marker from the note's own headings, but only
-    // when the active doc still equals the saved snapshot (don't clobber keystrokes).
-    if (state.doc?.path === path && state.doc?.content === content && hasToc(content)) {
-      const list = generateTocList(parseHeadings(content), path.replace(/\.md$/i, ''))
-      const next = updateTocInContent(content, list)
-      if (next !== null && next !== content) setDocContent(next)
+    if (generation === sessionGeneration && adapter === currentAdapter && state.session) {
+      const latest = documentForPath(path)
+      if (latest) {
+        let next = removeDraft(state.session, path, revision)
+        next = cloneSession(next)
+        const target = next.workspace.documents[path]
+        target.baseStat = stat
+        target.savedRevision = Math.max(target.savedRevision, revision)
+        target.conflict = null
+        replaceSession(next, false)
+        await flushSessionPersistence()
+        if (latest.revision === revision && latest.content === content && hasToc(content)) {
+          const list = generateTocList(parseHeadings(content), path.replace(/\.md$/i, ''))
+          const expanded = updateTocInContent(content, list)
+          if (expanded !== null && expanded !== content) setDocContent(path, expanded, revision)
+        }
+      }
     }
     if (folderNotePath(state.tree, parentPath(path)) === path)
       void refreshWaypointsFor(parentPath(path))
     return true
-  } catch (err) {
-    if (err instanceof ConflictError) {
-      if (state.doc?.path === path) setState('conflictPath', path)
+  } catch (error) {
+    if (error instanceof ConflictError) {
+      try {
+        const disk = await currentAdapter.read(path)
+        if (generation === sessionGeneration && state.session && documentForPath(path)) {
+          const next = cloneSession(state.session)
+          next.workspace.documents[path].conflict = {
+            kind: 'external-change',
+            diskContent: disk.content,
+            diskStat: disk.stat,
+          }
+          replaceSession(next)
+        }
+      } catch {
+        // Keep the local document and draft when the conflicting disk file cannot be read.
+      }
       return false
     }
-    notify(`Save failed: ${errMsg(err)}`)
+    notify(`Save failed: ${errMsg(error)}`)
     return false
   }
 }
 
-// Re-read the file from disk, discarding in-memory edits (conflict resolution).
-export async function reloadFromDisk(): Promise<void> {
-  if (!adapter || !state.doc) return
-  const path = state.doc.path
+export async function reloadFromDisk(path: string | null = activePath()): Promise<void> {
+  if (state.editorMutationFrozen) return
+  if (!adapter || !path) return
   try {
-    const { content, stat } = await adapter.read(path)
-    updateMetadata(path, content)
-    if (state.doc?.path !== path) return
-    batch(() => {
-      setState('doc', { path, content, stat, dirty: false })
-      setState('conflictPath', null)
-    })
-  } catch (err) {
-    if (!(err instanceof DOMException && err.name === 'NotFoundError')) {
-      // Transient read error (permission/IO) — keep the unsaved doc + banner.
-      notify(`Couldn't reload "${path}": ${errMsg(err)}`)
+    const disk = await adapter.read(path)
+    if (state.editorMutationFrozen) return
+    updateMetadata(path, disk.content)
+    recordWaypointContent(path, disk.content)
+    if (!state.session || !documentForPath(path)) return
+    const next = cloneSession(state.session)
+    const document = next.workspace.documents[path]
+    document.content = disk.content
+    document.revision = Math.max(document.revision + 1, (next.drafts[path]?.revision ?? 0) + 1)
+    document.savedRevision = document.revision
+    document.baseStat = disk.stat
+    document.conflict = null
+    delete next.drafts[path]
+    hydratedPaths.add(path)
+    replaceSession(next, false)
+    await flushSessionPersistence()
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
+      notify(`Couldn't reload "${path}": ${errMsg(error)}`)
       return
     }
-    // The file was deleted on disk; drop it from the UI.
-    openRequests.invalidate()
     removeMetadata(path)
-    await refreshTree()
-    if (state.doc?.path === path) {
-      const result = deleteTabPaths(
-        state.tabs,
-        path,
-        state.activeFile,
-        state.settings.tabCloseBehavior,
-      )
-      setState('tabs', result.tabs)
-      clearActiveFile()
-      if (result.nextPath) await openFile(result.nextPath)
-    }
+    await restartVaultDiscovery()
+    if (state.session)
+      replaceSession(deleteSessionPath(state.session, path, state.settings.tabCloseBehavior))
     notify(`"${path}" was deleted on disk.`)
   }
 }
 
-// Force-write over the external change (conflict resolution).
-export async function overwriteConflict(): Promise<void> {
-  if (!adapter || !state.doc) return
+export function useRecoveredDraft(path: string | null = activePath()): void {
+  if (state.editorMutationFrozen) return
+  if (!path || !state.session || !Object.hasOwn(state.session.drafts, path)) return
+  const next = cloneSession(state.session)
+  const draft = next.drafts[path]
+  const document = next.workspace.documents[path]
+  if (!document) return
+  document.content = draft.content
+  document.revision = Math.max(document.revision, draft.revision) + 1
+  document.baseStat = document.conflict?.diskStat ?? document.baseStat
+  document.conflict = null
+  replaceSession(next, false)
+  scheduleDraft(path, document.revision)
+  scheduleSave(path)
+}
+
+export function applyManualMerge(path: string, content: string): void {
+  if (state.editorMutationFrozen) return
+  const document = documentForPath(path)
+  if (!document) return
+  const revision = document.revision
+  if (!setDocContent(path, content, revision) || !state.session) return
+  const next = cloneSession(state.session)
+  next.workspace.documents[path].baseStat =
+    next.workspace.documents[path].conflict?.diskStat ?? next.workspace.documents[path].baseStat
+  next.workspace.documents[path].conflict = null
+  replaceSession(next, false)
+}
+
+export async function overwriteConflict(path: string | null = activePath()): Promise<void> {
+  if (!adapter || !path) return
   await ownership?.whenActive()
-  const doc = state.doc
-  if (!doc) return
-  const { path, content } = doc
+  const document = documentForPath(path)
+  if (!document) return
+  const generation = sessionGeneration
+  const revision = document.revision
+  const content = document.content
   try {
     const stat = await adapter.write(path, content)
     updateMetadata(path, content)
-    await refreshTree() // may have re-created a file deleted on disk
-    if (state.doc?.path !== path) return
-    batch(() => {
-      setState('doc', 'stat', stat)
-      setState('doc', 'dirty', state.doc?.content !== content)
-      setState('conflictPath', null)
-    })
-  } catch (err) {
-    notify(`Save failed: ${errMsg(err)}`)
+    if (generation !== sessionGeneration || !state.session || !documentForPath(path)) return
+    let next = removeDraft(state.session, path, revision)
+    next = cloneSession(next)
+    next.workspace.documents[path].baseStat = stat
+    next.workspace.documents[path].savedRevision = Math.max(
+      next.workspace.documents[path].savedRevision,
+      revision,
+    )
+    next.workspace.documents[path].conflict = null
+    replaceSession(next, false)
+    await flushSessionPersistence()
+  } catch (error) {
+    notify(`Save failed: ${errMsg(error)}`)
   }
 }
 
 export async function createNote(folderPath: string, name: string): Promise<boolean> {
-  if (!adapter) return false
+  if (!adapter || state.editorMutationFrozen) return false
+  const currentAdapter = adapter
+  const generation = sessionGeneration
   const trimmed = name.trim()
   if (entryNameError(findFolder(state.tree, folderPath), 'note', trimmed) != null) return false
   await ownership?.whenActive()
-  if (folderPath !== '' && !(await adapter.exists(folderPath))) {
+  if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+  if (folderPath !== '' && !(await currentAdapter.exists(folderPath))) {
     notify(`Couldn't create note: "${folderPath}" no longer exists.`)
     return false
   }
-  if (!(await flushPendingSaveAsync())) return false // resolve the current note's conflict first
   const file = ensureMdExt(trimmed)
   const path = folderPath ? `${folderPath}/${file}` : file
   try {
-    const stat = await adapter.create(path, '')
-    await refreshTree()
+    if (state.editorMutationFrozen) return false
+    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+    await currentAdapter.create(path, '')
+    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+    if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
     updateMetadata(path, '')
-    openRequests.invalidate()
-    batch(() => {
-      setState('doc', { path, content: '', stat, dirty: false })
-      setState('activeFile', path)
-      setTabsForOpenedPath(path, false)
-      setState('mode', 'live')
-    })
+    await openFile(path, { preview: false })
+    setState('mode', 'live')
     markMarkdownOpenedForMetadata(path, '')
     void refreshWaypointsFor(folderPath)
     return true
@@ -714,25 +2170,29 @@ export async function createNote(folderPath: string, name: string): Promise<bool
 }
 
 export async function createFolder(parent: string, name: string): Promise<boolean> {
-  if (!adapter) return false
+  if (!adapter || state.editorMutationFrozen) return false
+  const currentAdapter = adapter
+  const generation = sessionGeneration
   const trimmed = name.trim()
   if (entryNameError(findFolder(state.tree, parent), 'folder', trimmed) != null) return false
   await ownership?.whenActive()
-  if (parent !== '' && !(await adapter.exists(parent))) {
+  if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+  if (parent !== '' && !(await currentAdapter.exists(parent))) {
     notify(`Couldn't create folder: "${parent}" no longer exists.`)
     return false
   }
   const path = parent ? `${parent}/${trimmed}` : trimmed
-  if (await adapter.exists(path)) {
+  if (await currentAdapter.exists(path)) {
     notify(`Couldn't create folder: "${path}" already exists.`)
     return false
   }
   try {
-    await adapter.createFolder(path)
-    batch(() => {
-      setState('expanded', path, true)
-    })
-    await refreshTree()
+    if (state.editorMutationFrozen) return false
+    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+    await currentAdapter.createFolder(path)
+    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+    setFolderExpanded(path, true)
+    if (!patchCreatedEntry(path, 'folder')) await restartVaultDiscovery()
     void refreshWaypointsFor(parent)
     return true
   } catch (err) {
@@ -741,49 +2201,183 @@ export async function createFolder(parent: string, name: string): Promise<boolea
   }
 }
 
+async function persistCommittedMutation(label: string): Promise<void> {
+  try {
+    await flushSessionPersistence()
+  } catch (error) {
+    notify(`${label} completed, but workspace recovery state could not be saved: ${errMsg(error)}`)
+  }
+}
+
+async function inspectFailedMove(
+  currentAdapter: VaultAdapter,
+  from: string,
+  to: string,
+): Promise<boolean> {
+  const journals = (await loadMoveJournals(currentAdapter.vaultId)).filter(
+    (journal) => journal.from === from && journal.to === to,
+  )
+  const recoveries: MoveRecoveryItem[] = []
+  for (const journal of journals) {
+    const evidence = await currentAdapter.inspectMoveRecovery(journal)
+    const recommended = classifyMoveRecovery(journal, evidence)
+    if (
+      evidence.source === 'missing' &&
+      evidence.destination === 'matches' &&
+      (recommended === 'clear' || recommended === 'cleanup-stage')
+    ) {
+      await currentAdapter.recoverMove(journal)
+      return true
+    }
+    recoveries.push({ journal, evidence, recommended })
+  }
+  if (recoveries.length > 0) {
+    setState('move', {
+      phase: 'needs-recovery',
+      progress: null,
+      error:
+        'The move stopped with recoverable on-disk state. Review both copies before continuing.',
+      recoveries,
+    })
+  }
+  return false
+}
+
 export async function renameEntry(from: string, to: string): Promise<void> {
-  if (!adapter || from === to) return
-  openRequests.invalidate()
+  if (!adapter || from === to || !state.session || state.editorMutationFrozen) return
+  invalidateNavigation()
+  const currentAdapter = adapter
+  const generation = sessionGeneration
   await ownership?.whenActive()
-  const wasActive = pathWithin(state.activeFile, from)
-  if (wasActive && !(await flushPendingSaveAsync())) {
-    notify('Resolve the edit conflict on this note before moving it.')
+  if (adapter !== currentAdapter || generation !== sessionGeneration) return
+  if (await currentAdapter.exists(to)) {
+    notify(`Couldn't move: "${to}" already exists.`)
     return
   }
-  // Renaming a folder with a name-matched folder note (Folder/Folder.md) should
-  // follow-rename that note so it stays the folder note of the new folder.
-  const renameFolderNote =
-    findEntry(state.tree, from)?.kind === 'folder' &&
-    folderNotePath(state.tree, from) === `${from}/${nameOf(from)}.md`
   try {
-    await adapter.rename(from, to)
-    let movedNote: string | null = null
-    const renamedNote = `${to}/${nameOf(to)}.md`
-    if (renameFolderNote) {
-      const candidate = `${to}/${nameOf(from)}.md`
-      if (
-        candidate !== renamedNote &&
-        (await adapter.exists(candidate)) &&
-        !(await adapter.exists(renamedNote))
-      ) {
-        await adapter.rename(candidate, renamedNote)
-        movedNote = candidate
+    renameSessionPath(state.session, from, to)
+  } catch (error) {
+    notify(`Couldn't move: ${errMsg(error)}`)
+    return
+  }
+  const affectedDocuments = Object.values(state.session.workspace.documents).filter((document) =>
+    pathWithin(document.path, from),
+  )
+  const saves = await Promise.all(
+    affectedDocuments
+      .filter((document) => document.revision !== document.savedRevision)
+      .map((document) => save(document.path)),
+  )
+  if (saves.some((saved) => !saved)) {
+    notify('Resolve the edit conflict before moving this entry.')
+    return
+  }
+  if (state.editorMutationFrozen) return
+  const sourceIsFolder =
+    (await currentAdapter.stat(from)) === null && (await currentAdapter.exists(from))
+  const renameFolderNote =
+    sourceIsFolder && (await currentAdapter.exists(`${from}/${nameOf(from)}.md`))
+  if (state.editorMutationFrozen) return
+  if (adapter !== currentAdapter || generation !== sessionGeneration) return
+  pendingRenameSources.add(from)
+  moveController?.abort(new DOMException('Move superseded', 'AbortError'))
+  const controller = new AbortController()
+  moveController = controller
+  setState('move', { phase: 'moving', progress: null, error: null, recoveries: [] })
+  let committed = false
+  try {
+    await currentAdapter.move(from, to, {
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (moveController === controller) setState('move', 'progress', progress)
+      },
+    })
+    committed = true
+  } catch (error) {
+    try {
+      committed = await inspectFailedMove(currentAdapter, from, to)
+    } catch (inspectionError) {
+      setState('move', {
+        phase: 'failed',
+        progress: null,
+        error: `Move failed and its recovery journal could not be inspected: ${errMsg(inspectionError)}`,
+        recoveries: [],
+      })
+    }
+    if (!committed) {
+      pendingRenameSources.delete(from)
+      rescheduleDirtyDocumentsWithin(from)
+      if (state.move.phase !== 'needs-recovery' && moveController === controller) {
+        setState('move', {
+          phase: controller.signal.aborted ? 'idle' : 'failed',
+          progress: null,
+          error: controller.signal.aborted ? null : errMsg(error),
+          recoveries: state.move.recoveries,
+        })
       }
+      if (!controller.signal.aborted) notify(`Couldn't move: ${errMsg(error)}`)
+      return
     }
-    await refreshTree()
-    openRequests.invalidate()
-    applyOpenPathRename(from, to)
-    renameMetadata(from, to)
-    setState('tabs', (tabs) => renameTabPaths(tabs, from, to))
-    if (movedNote) {
-      applyOpenPathRename(movedNote, renamedNote)
-      renameMetadata(movedNote, renamedNote)
-      setState('tabs', (tabs) => renameTabPaths(tabs, movedNote, renamedNote))
+  }
+  if (adapter !== currentAdapter || !state.session) {
+    if (moveController === controller) {
+      pendingRenameSources.delete(from)
+      moveController = null
     }
-    await refreshWaypointsFor(to)
-    await refreshWaypointsFor(parentPath(from))
-  } catch (err) {
-    notify(`Couldn't rename: ${errMsg(err)}`)
+    return
+  }
+
+  replaceSession(renameSessionPath(state.session, from, to), false)
+  pendingRenameSources.delete(from)
+  for (const document of Object.values(state.session.workspace.documents)) {
+    if (!pathWithin(document.path, to) || document.revision === document.savedRevision) continue
+    scheduleDraft(document.path, document.revision)
+    scheduleSave(document.path)
+  }
+  for (const path of [...hydratedPaths]) {
+    if (!pathWithin(path, from)) continue
+    hydratedPaths.delete(path)
+    hydratedPaths.add(path === from ? to : `${to}${path.slice(from.length)}`)
+  }
+  renameMetadata(from, to)
+  await persistCommittedMutation('Move')
+  if (!patchMovedEntry(from, to, sourceIsFolder ? 'folder' : 'file')) {
+    await restartVaultDiscovery()
+  }
+  await revalidateActiveDocuments()
+
+  const renamedNote = `${to}/${nameOf(to)}.md`
+  const candidate = `${to}/${nameOf(from)}.md`
+  if (
+    renameFolderNote &&
+    candidate !== renamedNote &&
+    (await currentAdapter.exists(candidate)) &&
+    !(await currentAdapter.exists(renamedNote))
+  ) {
+    try {
+      await currentAdapter.move(candidate, renamedNote, {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (moveController === controller) setState('move', 'progress', progress)
+        },
+      })
+      if (state.session) {
+        replaceSession(renameSessionPath(state.session, candidate, renamedNote), false)
+        renameMetadata(candidate, renamedNote)
+        await persistCommittedMutation('Folder-note move')
+      }
+      if (!patchMovedEntry(candidate, renamedNote, 'file')) await restartVaultDiscovery()
+    } catch (error) {
+      notify(
+        `Folder moved, but its folder note kept the old name. You can retry moving "${candidate}" to "${renamedNote}": ${errMsg(error)}`,
+      )
+    }
+  }
+  await refreshWaypointsFor(to)
+  await refreshWaypointsFor(parentPath(from))
+  if (moveController === controller) {
+    moveController = null
+    setState('move', { phase: 'idle', progress: null, error: null, recoveries: [] })
   }
 }
 
@@ -791,20 +2385,191 @@ export function moveEntry(from: string, toFolder: string): Promise<void> {
   const base = nameOf(from)
   return renameEntry(from, toFolder ? `${toFolder}/${base}` : base)
 }
+export function cancelMove(): void {
+  if (!moveController || state.move.phase !== 'moving') return
+  setState('move', 'phase', 'cancelling')
+  moveController.abort(new DOMException('Move cancelled', 'AbortError'))
+}
+
+async function reconcileRecoveredMove(journal: MoveJournalV1): Promise<void> {
+  if (state.session) {
+    try {
+      replaceSession(renameSessionPath(state.session, journal.from, journal.to), false)
+      await flushSessionPersistence()
+    } catch {
+      // The recovered path may not have been part of the restored workspace.
+    }
+  }
+  renameMetadata(journal.from, journal.to)
+  await restartVaultDiscovery()
+}
+
+export async function resolveMoveRecovery(
+  id: string,
+  choice: 'keep-source' | 'keep-destination' | 'resume' | 'preserve-both' | 'discard-destination',
+): Promise<void> {
+  const currentAdapter = adapter
+  const item = state.move.recoveries.find((candidate) => candidate.journal.id === id)
+  if (!currentAdapter || !item) return
+  const journal = item.journal
+  const controller = new AbortController()
+  moveController = controller
+  setState('move', 'phase', 'moving')
+  setState('move', 'error', null)
+  try {
+    const evidence = await currentAdapter.inspectMoveRecovery(journal, controller.signal)
+    if (choice === 'preserve-both') {
+      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+        throw new Error(
+          'The staging copy could not be verified; all copies and the journal were preserved.',
+        )
+      }
+      if (journal.stagePath && evidence.stage === 'matches') {
+        await currentAdapter.remove(parentPath(journal.stagePath))
+      }
+      await clearMoveJournal(currentAdapter.vaultId, journal.id)
+      await restartVaultDiscovery()
+    } else if (choice === 'discard-destination') {
+      if (evidence.source !== 'matches') {
+        throw new Error('The source no longer matches the move journal; nothing was deleted.')
+      }
+      if (evidence.destination !== 'changed') {
+        throw new Error(
+          'The partial destination could not be verified as changed; nothing was deleted.',
+        )
+      }
+      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+        throw new Error('The staging copy could not be verified; nothing was deleted.')
+      }
+      await currentAdapter.remove(journal.to)
+      if (journal.stagePath && evidence.stage === 'matches') {
+        await currentAdapter.remove(parentPath(journal.stagePath))
+      }
+      await clearMoveJournal(currentAdapter.vaultId, journal.id)
+      await restartVaultDiscovery()
+    } else if (choice === 'keep-source') {
+      if (evidence.source !== 'matches') {
+        throw new Error('The source no longer matches the move journal; nothing was deleted.')
+      }
+      if (evidence.destination !== 'matches' && evidence.destination !== 'missing') {
+        throw new Error('The destination has changed; nothing was deleted.')
+      }
+      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+        throw new Error('The staging copy has changed; nothing was deleted.')
+      }
+      if (evidence.destination === 'matches') await currentAdapter.remove(journal.to)
+      if (journal.stagePath && evidence.stage === 'matches') {
+        await currentAdapter.remove(parentPath(journal.stagePath))
+      }
+      await clearMoveJournal(currentAdapter.vaultId, journal.id)
+      await restartVaultDiscovery()
+    } else if (choice === 'keep-destination') {
+      if (evidence.destination !== 'matches') {
+        throw new Error('The destination does not match the move journal; nothing was deleted.')
+      }
+      if (evidence.source !== 'matches' && evidence.source !== 'missing') {
+        throw new Error('The source has changed; nothing was deleted.')
+      }
+      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+        throw new Error('The staging copy has changed; nothing was deleted.')
+      }
+      if (evidence.source === 'matches') await currentAdapter.remove(journal.from)
+      if (journal.stagePath && evidence.stage === 'matches') {
+        await currentAdapter.remove(parentPath(journal.stagePath))
+      }
+      await clearMoveJournal(currentAdapter.vaultId, journal.id)
+      await reconcileRecoveredMove(journal)
+    } else {
+      const recommended = classifyMoveRecovery(journal, evidence)
+      if (recommended === 'needs-recovery') {
+        throw new Error('The current evidence is not safe to resume; both copies were preserved.')
+      }
+      await currentAdapter.recoverMove(journal, {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (moveController === controller) setState('move', 'progress', progress)
+        },
+      })
+      await reconcileRecoveredMove(journal)
+    }
+    if (adapter === currentAdapter) await inspectPersistedMoves(currentAdapter)
+  } catch (error) {
+    if (adapter === currentAdapter) {
+      setState('move', 'phase', 'needs-recovery')
+      setState('move', 'error', errMsg(error))
+    }
+  } finally {
+    if (moveController === controller) moveController = null
+  }
+}
 
 export async function deleteEntry(path: string): Promise<void> {
-  if (!adapter) return
-  openRequests.invalidate()
+  if (!adapter || state.editorMutationFrozen) return
+  invalidateNavigation()
+  const request = navigationEpoch
   await ownership?.whenActive()
+  const currentAdapter = adapter
+  const generation = sessionGeneration
   const entry = findEntry(state.tree, path)
-  const isFolder = entry?.kind === 'folder'
-  const affectsActive = pathWithin(state.activeFile, path)
-  if (affectsActive) {
-    cancelPendingSave() // don't resurrect a file we're deleting
-  } else if (!(await flushPendingSaveAsync())) return
+  const isFolder =
+    entry?.kind === 'folder' ||
+    (entry == null &&
+      (await currentAdapter.stat(path)) === null &&
+      (await currentAdapter.exists(path)))
+  if (state.session) {
+    const preview = deleteSessionPath(state.session, path, state.settings.tabCloseBehavior)
+    const successorPaths = new Set<string>()
+    for (const group of state.session.workspace.groups) {
+      const active = group.tabs.find((tab) => tab.id === group.activeTabId)
+      if (!active || !pathWithin(active.path, path)) continue
+      const previewGroup = preview.workspace.groups.find((candidate) => candidate.id === group.id)
+      const successor = previewGroup?.tabs.find((tab) => tab.id === previewGroup.activeTabId)
+      if (successor) successorPaths.add(successor.path)
+    }
+    try {
+      await Promise.all([...successorPaths].map((successor) => hydrateDocument(successor)))
+    } catch (error) {
+      if (request === navigationEpoch) {
+        notify(`Couldn't prepare the next note: ${errMsg(error)}`)
+      }
+      return
+    }
+    if (request !== navigationEpoch) return
+  }
+  pendingDeletePaths.add(path)
+  for (const [documentPath, timer] of [...saveTimers]) {
+    if (!pathWithin(documentPath, path)) continue
+    window.clearTimeout(timer)
+    saveTimers.delete(documentPath)
+  }
+  for (const [documentPath, timer] of [...draftTimers]) {
+    if (!pathWithin(documentPath, path)) continue
+    window.clearTimeout(timer)
+    draftTimers.delete(documentPath)
+  }
+  await Promise.all(
+    [...inFlightSaves]
+      .filter(([documentPath]) => pathWithin(documentPath, path))
+      .map(([, operation]) => operation),
+  )
   try {
-    await adapter.remove(path)
-    await refreshTree()
+    if (state.editorMutationFrozen) {
+      pendingDeletePaths.delete(path)
+      rescheduleDirtyDocumentsWithin(path)
+      return
+    }
+    if (adapter !== currentAdapter || generation !== sessionGeneration) return
+    await currentAdapter.remove(path)
+    if (adapter !== currentAdapter || generation !== sessionGeneration) return
+    if (state.session) {
+      replaceSession(deleteSessionPath(state.session, path, state.settings.tabCloseBehavior), false)
+    }
+    for (const hydrated of [...hydratedPaths]) {
+      if (pathWithin(hydrated, path)) hydratedPaths.delete(hydrated)
+    }
+    pendingDeletePaths.delete(path)
+    await persistCommittedMutation('Delete')
+    if (!patchDeletedEntry(path)) await restartVaultDiscovery()
     void refreshWaypointsFor(parentPath(path))
     if (isFolder) {
       forgetPendingMetadataPath(path)
@@ -812,20 +2577,9 @@ export async function deleteEntry(path: string): Promise<void> {
     } else {
       removeMetadata(path)
     }
-    openRequests.invalidate()
-    const currentAffectsActive = pathWithin(state.activeFile, path)
-    const result = deleteTabPaths(
-      state.tabs,
-      path,
-      state.activeFile,
-      state.settings.tabCloseBehavior,
-    )
-    setState('tabs', result.tabs)
-    if (currentAffectsActive) {
-      clearActiveFile()
-      if (result.nextPath) await openFile(result.nextPath)
-    }
   } catch (err) {
+    pendingDeletePaths.delete(path)
+    rescheduleDirtyDocumentsWithin(path)
     notify(`Couldn't delete: ${errMsg(err)}`)
   }
 }
@@ -843,6 +2597,7 @@ export function setFlavor(flavor: Flavor): void {
 export function setMode(mode: ViewMode): void {
   setState('mode', mode)
   saveMode(mode)
+  updateSessionPreferences((preferences) => ({ ...preferences, viewMode: mode }))
 }
 
 export function cycleMode(): void {
@@ -851,11 +2606,21 @@ export function cycleMode(): void {
 }
 
 export function toggleLeft(): void {
-  setState('ui', 'left', (v) => !v)
+  const leftOpen = !state.ui.left
+  setState('ui', 'left', leftOpen)
+  updateSessionPreferences((preferences) => ({
+    ...preferences,
+    sidebar: { ...preferences.sidebar, leftOpen },
+  }))
 }
 
 export function toggleRight(): void {
-  setState('ui', 'right', (v) => !v)
+  const rightOpen = !state.ui.right
+  setState('ui', 'right', rightOpen)
+  updateSessionPreferences((preferences) => ({
+    ...preferences,
+    sidebar: { ...preferences.sidebar, rightOpen },
+  }))
 }
 
 export function setSidebarWidthVar(side: 'left' | 'right', px: number): number {
@@ -869,6 +2634,10 @@ export function setLeftWidth(px: number): void {
   const clamped = clampLeft(px)
   setState('leftWidth', clamped)
   document.documentElement.style.setProperty('--sidebar-w', `${clamped}px`)
+  updateSessionPreferences((preferences) => ({
+    ...preferences,
+    sidebar: { ...preferences.sidebar, leftWidth: clamped },
+  }))
   try {
     localStorage.setItem(LEFT_WIDTH_KEY, String(clamped))
   } catch {
@@ -880,6 +2649,10 @@ export function setRightWidth(px: number): void {
   const clamped = clampRight(px)
   setState('rightWidth', clamped)
   document.documentElement.style.setProperty('--right-w', `${clamped}px`)
+  updateSessionPreferences((preferences) => ({
+    ...preferences,
+    sidebar: { ...preferences.sidebar, rightWidth: clamped },
+  }))
   try {
     localStorage.setItem(RIGHT_WIDTH_KEY, String(clamped))
   } catch {
@@ -892,10 +2665,14 @@ export function setRightTab(tab: RightTab): void {
     setState('ui', 'rightTab', tab)
     setState('ui', 'right', true)
   })
+  updateSessionPreferences((preferences) => ({
+    ...preferences,
+    sidebar: { ...preferences.sidebar, rightOpen: true },
+  }))
 }
 
 export function toggleFolder(path: string): void {
-  setState('expanded', path, (v) => !v)
+  setFolderExpanded(path, !state.expanded[path])
 }
 
 export function setOverlay(key: 'palette' | 'switcher' | 'search' | 'graph', open: boolean): void {
@@ -961,7 +2738,7 @@ export { parentPath }
 
 function loadSettings(): OpalSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY)
+    const raw = readLocalStorage(SETTINGS_STORAGE_KEY)
     return parseStoredSettings(raw ? JSON.parse(raw) : null)
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -1005,8 +2782,12 @@ export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSett
   applySettings(state.settings)
   persistSettings()
   if (key === 'snippetsPath') void loadSnippets()
-  if (key === 'tabOpenLimitEnabled' || key === 'tabOpenLimit') {
-    setState('tabs', (tabs) => limitTabs(tabs, state.activeFile, tabLimitOptions()))
+  if ((key === 'tabOpenLimitEnabled' || key === 'tabOpenLimit') && state.session) {
+    let next = state.session
+    for (const group of state.session.workspace.groups) {
+      next = limitSessionTabs(next, group.id, tabLimitOptions())
+    }
+    replaceSession(next)
   }
 }
 
@@ -1053,7 +2834,7 @@ async function ensureParentDirs(path: string): Promise<void> {
 }
 
 export async function openSnippetsFile(): Promise<void> {
-  if (!adapter) return
+  if (!adapter || state.editorMutationFrozen) return
   await ownership?.whenActive()
   if (!(await flushPendingSaveAsync())) return
   const path = state.settings.snippetsPath.trim()
@@ -1065,9 +2846,10 @@ export async function openSnippetsFile(): Promise<void> {
     if (await adapter.exists(path)) {
       await openFile(path)
     } else {
+      if (state.editorMutationFrozen) return
       await ensureParentDirs(path)
       await adapter.create(path, DEFAULT_SNIPPETS_TEMPLATE)
-      await refreshTree()
+      if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
       updateMetadata(path, DEFAULT_SNIPPETS_TEMPLATE)
       await openFile(path)
       void loadSnippets()
@@ -1089,16 +2871,18 @@ export function localToday(): string {
 // Toggle a task anywhere in the vault. Active doc -> in-memory (normal autosave);
 // background file -> read + toggle + conflict-checked write + reindex.
 export async function toggleTaskAt(path: string, line: number): Promise<void> {
-  if (!adapter) return
+  if (!adapter || state.editorMutationFrozen) return
   await ownership?.whenActive()
   const today = localToday()
-  if (state.doc?.path === path) {
-    const next = cycleTaskLine(state.doc.content, line, today)
-    if (next !== null) setDocContent(next)
+  const document = documentForPath(path)
+  if (document) {
+    const next = cycleTaskLine(document.content, line, today)
+    if (next !== null) setDocContent(path, next, document.revision)
     return
   }
   try {
     const { content, stat } = await adapter.read(path)
+    if (state.editorMutationFrozen) return
     const next = cycleTaskLine(content, line, today)
     if (next === null) return
     await adapter.write(path, next, stat)
@@ -1116,16 +2900,18 @@ export async function setTaskStatusAt(
   line: number,
   status: TaskStatus,
 ): Promise<void> {
-  if (!adapter) return
+  if (!adapter || state.editorMutationFrozen) return
   await ownership?.whenActive()
   const today = localToday()
-  if (state.doc?.path === path) {
-    const next = setTaskStatusLine(state.doc.content, line, status, today)
-    if (next !== null) setDocContent(next)
+  const document = documentForPath(path)
+  if (document) {
+    const next = setTaskStatusLine(document.content, line, status, today)
+    if (next !== null) setDocContent(path, next, document.revision)
     return
   }
   try {
     const { content, stat } = await adapter.read(path)
+    if (state.editorMutationFrozen) return
     const next = setTaskStatusLine(content, line, status, today)
     if (next === null) return
     await adapter.write(path, next, stat)
@@ -1137,107 +2923,189 @@ export async function setTaskStatusAt(
 
 // ---- Waypoint ----------------------------------------------------------
 
-// Folder paths whose folder note holds a waypoint — parent maps prune at these.
-let waypointFolders = new Set<string>()
+function recordWaypointContent(path: string, content: string): void {
+  const generation = waypointMembership.generation
+  applyWaypointTransition({ type: 'candidate-upsert', path, generation })
+  const pending = pendingWaypointReads(waypointMembership).find((read) => read.path === path)
+  if (!pending) return
+  applyWaypointTransition({
+    type: 'candidate-result',
+    path,
+    hasWaypoint: hasWaypoint(content),
+    generation,
+    revision: pending.revision,
+  })
+}
 
-export async function updateWaypoint(path: string): Promise<boolean> {
-  if (!adapter) return false
-  await ownership?.whenActive()
+function waypointContextIsCurrent(currentAdapter: VaultAdapter, generation: number): boolean {
+  return adapter === currentAdapter && sessionGeneration === generation
+}
+
+async function updateWaypointFor(
+  path: string,
+  currentAdapter: VaultAdapter,
+  generation: number,
+): Promise<boolean> {
+  if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
+    return false
+  const currentOwnership = ownership
+  await currentOwnership?.whenActive()
+  if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
+    return false
   const folder = findFolder(state.tree, parentPath(path))
   if (!folder) return false
-  const list = generateWaypointList(folder, waypointFolders)
-  if (state.doc?.path === path) {
-    const next = updateWaypointInContent(state.doc.content, list)
-    if (next === null || next === state.doc.content) return false
-    setDocContent(next)
+  const list = generateWaypointList(folder, waypointMembership.folders)
+  const document = documentForPath(path)
+  if (document) {
+    const next = updateWaypointInContent(document.content, list)
+    if (next === null || next === document.content) return false
+    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
+      return false
+    setDocContent(path, next, document.revision)
+    recordWaypointContent(path, next)
     return true
   }
   try {
-    const { content, stat } = await adapter.read(path)
+    const { content, stat } = await currentAdapter.read(path)
+    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
+      return false
     const next = updateWaypointInContent(content, list)
     if (next === null || next === content) return false
-    await adapter.write(path, next, stat)
+    await currentAdapter.write(path, next, stat)
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
     updateMetadata(path, next)
+    recordWaypointContent(path, next)
     return true
   } catch (err) {
-    notify(`Couldn't update waypoint: ${errMsg(err)}`)
+    if (waypointContextIsCurrent(currentAdapter, generation))
+      notify(`Couldn't update waypoint: ${errMsg(err)}`)
     return false
   }
 }
 
-// Regenerate the waypoint in a folder's note and its ancestors (their maps
-// include descendants) after the folder's contents change.
-export async function refreshWaypointsFor(folderPath: string): Promise<void> {
-  await scanWaypointFolders()
-  const done = new Set<string>()
+export async function updateWaypoint(path: string): Promise<boolean> {
+  const currentAdapter = adapter
+  if (!currentAdapter) return false
+  return updateWaypointFor(path, currentAdapter, sessionGeneration)
+}
+
+// Coalesce all callers onto one ancestor pass. A note is written at most once
+// per pass even when several mutations affect the same branch.
+export function refreshWaypointsFor(folderPath: string): Promise<void> {
+  const currentAdapter = adapter
+  if (!currentAdapter) return Promise.resolve()
+  const generation = sessionGeneration
+  const epoch = waypointRefreshEpoch
+  const pending = waypointRefreshPending
   let dir: string | null = folderPath
   while (dir !== null) {
     const note = folderNotePath(state.tree, dir)
-    if (note && !done.has(note)) {
-      done.add(note)
-      await updateWaypoint(note)
-    }
+    if (note) pending.add(note)
     dir = dir === '' ? null : parentPath(dir)
   }
+  if (!waypointRefreshOperation) {
+    let operation: Promise<void>
+    operation = Promise.resolve()
+      .then(async () => {
+        while (
+          epoch === waypointRefreshEpoch &&
+          waypointContextIsCurrent(currentAdapter, generation) &&
+          pending.size > 0
+        ) {
+          const paths = [...pending]
+          pending.clear()
+          for (const path of paths) {
+            if (
+              epoch !== waypointRefreshEpoch ||
+              !waypointContextIsCurrent(currentAdapter, generation)
+            )
+              return
+            await updateWaypointFor(path, currentAdapter, generation)
+          }
+        }
+      })
+      .finally(() => {
+        if (epoch === waypointRefreshEpoch && waypointRefreshOperation === operation)
+          waypointRefreshOperation = null
+      })
+    waypointRefreshOperation = operation
+  }
+  return waypointRefreshOperation
 }
 
-// Walk the tree, read each folder note, and rebuild `waypointFolders` (the set of
-// folders whose note holds a waypoint) so parent maps prune at them. Rebuilt on
-// every refresh so a deleted/renamed folder note can't leave a stale entry.
-async function scanWaypointFolders(): Promise<{ dir: string; note: string }[]> {
-  const folders: { dir: string; note: string }[] = []
-  const walk = (folder: TFolder): void => {
-    for (const ch of folder.children) {
-      if (ch.kind !== 'folder') continue
-      const note = folderNotePath(state.tree, ch.path)
-      if (note) folders.push({ dir: ch.path, note })
-      walk(ch)
-    }
-  }
-  if (state.tree) walk(state.tree)
-  const found = new Set<string>()
-  for (const f of folders) {
-    try {
-      if (adapter && hasWaypoint((await adapter.read(f.note)).content)) found.add(f.dir)
-    } catch {
-      // ignore unreadable folder notes
-    }
-  }
-  waypointFolders = found
-  return folders
-}
-
-// Expand every folder note that contains a waypoint marker — runs on vault open
-// so seeded / hand-typed markers render without a manual command.
 export async function refreshAllWaypoints(): Promise<void> {
-  if (!adapter) return
-  const folders = await scanWaypointFolders()
-  for (const f of folders) if (waypointFolders.has(f.dir)) await updateWaypoint(f.note)
+  const currentAdapter = adapter
+  if (!currentAdapter) return
+  const generation = sessionGeneration
+  const paths = new Set<string>()
+  for (const folderPath of waypointMembership.folders) {
+    const note = folderNotePath(state.tree, folderPath)
+    if (note) paths.add(note)
+  }
+  for (const path of paths) {
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return
+    await updateWaypointFor(path, currentAdapter, generation)
+  }
+}
+
+export async function rebuildWaypointMembership(): Promise<void> {
+  await restartVaultDiscovery()
+  if (state.waypoints.complete) await refreshAllWaypoints()
 }
 
 // Create (or open) a folder's note: Folder/Folder.md seeded with a waypoint marker.
 export async function createFolderNote(folderPath: string): Promise<void> {
-  if (!adapter) return
-  await ownership?.whenActive()
+  const currentAdapter = adapter
+  const generation = sessionGeneration
+  if (!currentAdapter || state.editorMutationFrozen) return
+  const currentOwnership = ownership
+  await currentOwnership?.whenActive()
+  if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
   const existing = folderNotePath(state.tree, folderPath)
   if (existing) {
-    await openFile(existing)
+    if (waypointContextIsCurrent(currentAdapter, generation)) await openFile(existing)
     return
   }
   if (!(await flushPendingSaveAsync())) return
+  if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
   const name = nameOf(folderPath)
   const path = `${folderPath}/${name}.md`
   const content = `# ${name}\n\n${getWaypointFlag()}\n`
   try {
-    await adapter.create(path, content)
-    await refreshTree()
+    if (await currentAdapter.exists(path)) {
+      if (waypointContextIsCurrent(currentAdapter, generation)) await openFile(path)
+      return
+    }
+    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
+    await currentAdapter.create(path, content)
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return
+    if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
     updateMetadata(path, content)
+    recordWaypointContent(path, content)
     await openFile(path)
     await refreshWaypointsFor(folderPath)
   } catch (err) {
-    notify(`Couldn't create folder note: ${errMsg(err)}`)
+    if (waypointContextIsCurrent(currentAdapter, generation))
+      notify(`Couldn't create folder note: ${errMsg(err)}`)
   }
 }
+
+function flushVisibilityBoundary(): void {
+  if (document.visibilityState !== 'hidden') return
+  void flushPendingDrafts()
+    .then(async () => {
+      await flushPendingSaveAsync()
+      await flushSessionPersistence()
+    })
+    .catch(reportBackgroundPersistenceFailure)
+}
+
+document.addEventListener('visibilitychange', flushVisibilityBoundary)
+window.addEventListener('pagehide', () => {
+  void flushPendingDrafts()
+    .then(() => flushSessionPersistence())
+    .catch(reportBackgroundPersistenceFailure)
+})
 
 applySettings(state.settings)
 
@@ -1247,7 +3115,7 @@ document.documentElement.style.setProperty('--sidebar-w', `${state.leftWidth}px`
 document.documentElement.style.setProperty('--right-w', `${state.rightWidth}px`)
 
 function loadMode(): ViewMode {
-  const m = localStorage.getItem(MODE_STORAGE_KEY)
+  const m = readLocalStorage(MODE_STORAGE_KEY)
   return m === 'source' || m === 'live' || m === 'read' ? m : 'live'
 }
 
@@ -1268,11 +3136,11 @@ function clampRight(px: number): number {
 }
 
 function loadLeftWidth(): number {
-  const v = parseInt(localStorage.getItem(LEFT_WIDTH_KEY) ?? '', 10)
+  const v = parseInt(readLocalStorage(LEFT_WIDTH_KEY) ?? '', 10)
   return clampLeft(Number.isNaN(v) ? 280 : v)
 }
 
 function loadRightWidth(): number {
-  const v = parseInt(localStorage.getItem(RIGHT_WIDTH_KEY) ?? '', 10)
+  const v = parseInt(readLocalStorage(RIGHT_WIDTH_KEY) ?? '', 10)
   return clampRight(Number.isNaN(v) ? 320 : v)
 }

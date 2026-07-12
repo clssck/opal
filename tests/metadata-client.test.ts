@@ -1,0 +1,221 @@
+import { describe, expect, it } from 'vitest'
+import { MetadataClient, type MetadataClientError, MetadataDisposedError } from '../src/metadata'
+import { cancelledInitError } from '../src/metadata/protocol'
+
+class FakeWorker {
+  readonly posts: unknown[] = []
+  terminateCount = 0
+  postFailure: unknown = null
+  onmessage: Worker['onmessage'] = null
+  onerror: Worker['onerror'] = null
+  onmessageerror: Worker['onmessageerror'] = null
+
+  postMessage(message: unknown): void {
+    if (this.postFailure !== null) throw this.postFailure
+    this.posts.push(message)
+  }
+
+  terminate(): void {
+    this.terminateCount++
+  }
+
+  emit(message: unknown): void {
+    this.onmessage?.call(this as unknown as Worker, { data: message } as MessageEvent)
+  }
+
+  crash(message: string): void {
+    this.onerror?.call(
+      this as unknown as Worker,
+      {
+        message,
+        error: new Error(message),
+      } as ErrorEvent,
+    )
+  }
+
+  emitMessageError(): void {
+    this.onmessageerror?.call(this as unknown as Worker, {} as MessageEvent)
+  }
+}
+
+function setup(): { client: MetadataClient; worker: FakeWorker } {
+  const worker = new FakeWorker()
+  return { client: new MetadataClient(worker as unknown as Worker), worker }
+}
+
+function requestId(worker: FakeWorker, index = worker.posts.length - 1): number {
+  const request = worker.posts[index] as { id: number }
+  return request.id
+}
+
+describe('MetadataClient lifecycle', () => {
+  it('resolves successful responses through the existing query API', async () => {
+    const { client, worker } = setup()
+    const result = client.search('opal', 12)
+
+    expect(worker.posts).toEqual([{ type: 'search', query: 'opal', limit: 12, id: 1 }])
+    worker.emit({
+      type: 'response',
+      id: requestId(worker),
+      ok: true,
+      result: [{ path: 'opal.md', title: 'Opal' }],
+    })
+
+    await expect(result).resolves.toEqual([{ path: 'opal.md', title: 'Opal' }])
+  })
+
+  it('transports sampled and full graph modes explicitly', async () => {
+    const { client, worker } = setup()
+    const sampled = client.graph()
+    const full = client.graph('full')
+
+    expect(worker.posts).toEqual([
+      { type: 'graph', mode: 'sampled', id: 1 },
+      { type: 'graph', mode: 'full', id: 2 },
+    ])
+
+    worker.emit({ type: 'response', id: requestId(worker, 0), ok: true, result: 'sampled' })
+    worker.emit({ type: 'response', id: requestId(worker, 1), ok: true, result: 'full' })
+    await expect(sampled).resolves.toBe('sampled')
+    await expect(full).resolves.toBe('full')
+  })
+
+  it('rejects a structured remote failure with its typed code and message', async () => {
+    const { client, worker } = setup()
+    const result = client.tags()
+
+    worker.emit({
+      type: 'response',
+      id: requestId(worker),
+      ok: false,
+      error: { code: 'request-failed', message: 'database unavailable' },
+    })
+
+    await expect(result).rejects.toMatchObject({
+      name: 'MetadataClientError',
+      code: 'request-failed',
+      message: 'database unavailable',
+    } satisfies Partial<MetadataClientError>)
+  })
+
+  it('disposal rejects every pending request and all future calls without posting', async () => {
+    const { client, worker } = setup()
+    const first = client.tags()
+    const second = client.backlinks('note.md')
+    const firstRejection = expect(first).rejects.toBeInstanceOf(MetadataDisposedError)
+    const secondRejection = expect(second).rejects.toMatchObject({ code: 'disposed' })
+
+    client.dispose()
+
+    await firstRejection
+    await secondRejection
+    await expect(client.tasks()).rejects.toBeInstanceOf(MetadataDisposedError)
+    expect(worker.posts).toHaveLength(2)
+    expect(worker.terminateCount).toBe(1)
+
+    client.dispose()
+    expect(worker.terminateCount).toBe(1)
+  })
+
+  it('notifies terminal observers exactly once without letting them block cleanup', async () => {
+    const { client, worker } = setup()
+    const observed: string[] = []
+    client.onTerminalError((error) => observed.push(error.code))
+    client.onTerminalError(() => {
+      throw new Error('observer failure')
+    })
+    const pending = client.graph('full')
+    const rejection = expect(pending).rejects.toMatchObject({ code: 'worker-crashed' })
+
+    worker.crash('terminal')
+    worker.crash('late duplicate')
+
+    await rejection
+    expect(observed).toEqual(['worker-crashed'])
+    expect(worker.terminateCount).toBe(1)
+
+    const late: string[] = []
+    client.onTerminalError((error) => late.push(error.code))
+    expect(late).toEqual(['worker-crashed'])
+  })
+
+  it('a worker crash rejects all pending and makes the client terminal', async () => {
+    const { client, worker } = setup()
+    const first = client.graph()
+    const second = client.pages()
+    const firstRejection = expect(first).rejects.toMatchObject({
+      code: 'worker-crashed',
+      message: 'worker exploded',
+    })
+    const secondRejection = expect(second).rejects.toMatchObject({ code: 'worker-crashed' })
+
+    worker.crash('worker exploded')
+
+    await firstRejection
+    await secondRejection
+    await expect(client.pause()).rejects.toMatchObject({ code: 'worker-crashed' })
+    expect(worker.posts).toHaveLength(2)
+    expect(worker.terminateCount).toBe(1)
+  })
+
+  it('a worker message error rejects all pending and makes the client terminal', async () => {
+    const { client, worker } = setup()
+    const first = client.tags()
+    const second = client.tasks()
+    const firstRejection = expect(first).rejects.toMatchObject({ code: 'worker-message-error' })
+    const secondRejection = expect(second).rejects.toMatchObject({ code: 'worker-message-error' })
+
+    worker.emitMessageError()
+
+    await firstRejection
+    await secondRejection
+    await expect(client.resume()).rejects.toMatchObject({ code: 'worker-message-error' })
+    expect(worker.posts).toHaveLength(2)
+    expect(worker.terminateCount).toBe(1)
+  })
+
+  it('rejects a synchronous postMessage failure without leaking or terminalizing the client', async () => {
+    const { client, worker } = setup()
+    worker.postFailure = new DOMException('could not clone root', 'DataCloneError')
+
+    await expect(client.pause()).rejects.toMatchObject({
+      code: 'post-message-failed',
+      message: 'could not clone root',
+    })
+    expect(worker.posts).toHaveLength(0)
+
+    worker.postFailure = null
+    const next = client.resume()
+    worker.emit({ type: 'response', id: requestId(worker), ok: true, result: null })
+    await expect(next).resolves.toBeNull()
+    expect(worker.terminateCount).toBe(0)
+  })
+
+  it('rejects a malformed matching response and safely ignores malformed and late messages', async () => {
+    const { client, worker } = setup()
+    const malformed = client.tags()
+    const malformedId = requestId(worker)
+
+    worker.emit({ type: 'response', id: malformedId, ok: false, error: 'legacy string error' })
+    await expect(malformed).rejects.toMatchObject({ code: 'protocol-error' })
+
+    worker.emit({ type: 'response', id: malformedId, ok: true, result: ['late'] })
+    worker.emit({ type: 'response', id: 'not-a-number', ok: true, result: ['malformed'] })
+    worker.emit(null)
+
+    const next = client.tags()
+    const nextId = requestId(worker)
+    worker.emit({ type: 'response', id: nextId, ok: true, result: [{ tag: '#safe', count: 1 }] })
+    await expect(next).resolves.toEqual([{ tag: '#safe', count: 1 }])
+  })
+})
+
+describe('cancelledInitError', () => {
+  it('returns a structured cancellation only for a superseded init token', () => {
+    expect(cancelledInitError(7, 7)).toBeNull()
+    expect(cancelledInitError(7, 8)).toEqual({
+      code: 'cancelled',
+      message: 'Metadata initialization was cancelled before completion.',
+    })
+  })
+})

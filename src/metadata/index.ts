@@ -1,23 +1,77 @@
 import type { DvPage } from '../dataview/types'
-import type { RequestMessage } from './protocol'
-import type { Backlink, GraphData, IndexProgress, SearchHit, TagCount, TaskItem } from './types'
+import type { RequestMessage, WorkerResponseError, WorkerResponseErrorCode } from './protocol'
+import type {
+  Backlink,
+  GraphData,
+  GraphMode,
+  IndexProgress,
+  SearchHit,
+  TagCount,
+  TaskItem,
+} from './types'
 
 interface Pending {
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
 }
 
+export type MetadataClientErrorCode =
+  | WorkerResponseErrorCode
+  | 'disposed'
+  | 'worker-crashed'
+  | 'worker-message-error'
+  | 'post-message-failed'
+  | 'protocol-error'
+
+export class MetadataClientError extends Error {
+  constructor(
+    readonly code: MetadataClientErrorCode,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+    this.name = 'MetadataClientError'
+  }
+}
+
+export class MetadataDisposedError extends MetadataClientError {
+  constructor() {
+    super('disposed', 'Metadata client has been disposed.')
+    this.name = 'MetadataDisposedError'
+  }
+}
+
 // Main-thread bridge to the indexing worker: a typed, promise-based RPC plus
 // progress/change subscriptions the store turns into Solid signals.
 export class MetadataClient {
-  private readonly worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+  private readonly worker: Worker
   private seq = 0
   private readonly pending = new Map<number, Pending>()
   private readonly progressCbs = new Set<(p: IndexProgress) => void>()
   private readonly changeCbs = new Set<() => void>()
+  private readonly terminalErrorCbs = new Set<(error: MetadataClientError) => void>()
+  private terminalError: MetadataClientError | null = null
 
-  constructor() {
-    this.worker.onmessage = (e: MessageEvent) => this.onMessage(e.data)
+  constructor(worker?: Worker) {
+    this.worker = worker ?? new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+    this.worker.onmessage = (event: MessageEvent) => this.onMessage(event.data)
+    this.worker.onerror = (event: ErrorEvent) => {
+      this.failTerminal(
+        new MetadataClientError(
+          'worker-crashed',
+          event.message || 'Metadata worker crashed.',
+          event.error === undefined ? undefined : { cause: event.error },
+        ),
+      )
+    }
+    this.worker.onmessageerror = () => {
+      this.failTerminal(
+        new MetadataClientError(
+          'worker-message-error',
+          'Metadata worker emitted an unreadable message.',
+        ),
+      )
+    }
   }
 
   init(root: FileSystemDirectoryHandle, vaultId: string): Promise<{ count: number }> {
@@ -47,8 +101,8 @@ export class MetadataClient {
   tags(): Promise<TagCount[]> {
     return this.request<TagCount[]>({ type: 'tags' })
   }
-  graph(): Promise<GraphData> {
-    return this.request<GraphData>({ type: 'graph' })
+  graph(mode: GraphMode = 'sampled'): Promise<GraphData> {
+    return this.request<GraphData>({ type: 'graph', mode })
   }
   tasks(): Promise<TaskItem[]> {
     return this.request<TaskItem[]>({ type: 'tasks' })
@@ -69,19 +123,38 @@ export class MetadataClient {
     this.changeCbs.add(cb)
     return () => this.changeCbs.delete(cb)
   }
+  onTerminalError(cb: (error: MetadataClientError) => void): () => void {
+    if (this.terminalError) {
+      cb(this.terminalError)
+      return () => undefined
+    }
+    this.terminalErrorCbs.add(cb)
+    return () => this.terminalErrorCbs.delete(cb)
+  }
   dispose(): void {
-    this.worker.terminate()
-    this.pending.clear()
+    this.failTerminal(new MetadataDisposedError())
   }
 
   private request<T>(msg: RequestMessage): Promise<T> {
+    if (this.terminalError) return Promise.reject(this.terminalError)
+
     const id = ++this.seq
     return new Promise<T>((resolve, reject) => {
-      // Trusted in-process RPC: the worker returns the result type each method
-      // declares, so the raw value is handed back through the typed resolve.
+      // The worker returns the result type declared by each public method.
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject })
-      // Handle objects are cloneable but NOT transferable — post without a list.
-      this.worker.postMessage({ ...msg, id })
+      try {
+        // Handle objects are cloneable but NOT transferable — post without a list.
+        this.worker.postMessage({ ...msg, id })
+      } catch (cause) {
+        this.pending.delete(id)
+        reject(
+          new MetadataClientError(
+            'post-message-failed',
+            cause instanceof Error ? cause.message : String(cause),
+            { cause },
+          ),
+        )
+      }
     })
   }
 
@@ -107,12 +180,18 @@ export class MetadataClient {
     const entry = this.pending.get(id)
     if (!entry) return
     this.pending.delete(id)
-    if ('ok' in msg && msg.ok === true) {
-      entry.resolve('result' in msg ? msg.result : undefined)
-    } else {
-      const error = 'error' in msg && typeof msg.error === 'string' ? msg.error : 'worker error'
-      entry.reject(new Error(error))
+
+    if ('ok' in msg && msg.ok === true && 'result' in msg) {
+      entry.resolve(msg.result)
+      return
     }
+
+    if ('ok' in msg && msg.ok === false && 'error' in msg && isWorkerResponseError(msg.error)) {
+      entry.reject(new MetadataClientError(msg.error.code, msg.error.message))
+      return
+    }
+
+    entry.reject(new MetadataClientError('protocol-error', 'Malformed metadata worker response.'))
   }
 
   private handleProgress(msg: { progress: unknown }): void {
@@ -120,6 +199,40 @@ export class MetadataClient {
     const p = msg.progress as IndexProgress
     for (const cb of this.progressCbs) cb(p)
   }
+
+  private failTerminal(error: MetadataClientError): void {
+    if (this.terminalError) return
+    this.terminalError = error
+    for (const cb of this.terminalErrorCbs) {
+      try {
+        cb(error)
+      } catch {
+        // A health observer cannot prevent terminal cleanup or pending rejection.
+      }
+    }
+    this.terminalErrorCbs.clear()
+    this.worker.onmessage = null
+    this.worker.onerror = null
+    this.worker.onmessageerror = null
+    for (const entry of this.pending.values()) entry.reject(error)
+    this.pending.clear()
+    this.progressCbs.clear()
+    this.changeCbs.clear()
+    try {
+      this.worker.terminate()
+    } catch {
+      // The client is terminal even if a nonstandard Worker implementation throws.
+    }
+  }
+}
+
+function isWorkerResponseError(value: unknown): value is WorkerResponseError {
+  if (typeof value !== 'object' || value === null) return false
+  if (!('code' in value) || !('message' in value)) return false
+  return (
+    (value.code === 'cancelled' || value.code === 'request-failed') &&
+    typeof value.message === 'string'
+  )
 }
 
 export * from './types'

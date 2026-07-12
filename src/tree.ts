@@ -1,6 +1,7 @@
 import { buildResolveIndex, type ResolveIndex } from './metadata/resolve'
 import type { TAbstractFile, TFile, TFolder } from './types'
-import { ensureMdExt, isIgnoredName, nameOf } from './vault/walk'
+import type { DiscoveryEvent } from './vault/adapter'
+import { basenameOf, ensureMdExt, extOf, isIgnoredName, nameOf } from './vault/walk'
 
 // Pure helpers over the vault tree. Shared by the store and the (virtualized)
 // explorer so both agree on traversal/flattening.
@@ -8,6 +9,159 @@ import { ensureMdExt, isIgnoredName, nameOf } from './vault/walk'
 export interface FlatNode {
   entry: TAbstractFile
   depth: number
+}
+export interface DiscoveryTreeState {
+  tree: TFolder | null
+  scanned: number
+  complete: boolean
+  /** Append-only path indexes used to keep progressive reduction near-linear. */
+  folderIndex: Map<string, TFolder>
+  seenPaths: Set<string>
+}
+
+export const EMPTY_DISCOVERY_TREE: DiscoveryTreeState = {
+  tree: null,
+  scanned: 0,
+  complete: false,
+  folderIndex: new Map(),
+  seenPaths: new Set(),
+}
+
+function entryFromDiscovery(
+  entry: Extract<DiscoveryEvent, { type: 'entries' }>['entries'][number],
+): TAbstractFile {
+  if (entry.kind === 'folder') {
+    return { kind: 'folder', path: entry.path, name: entry.name, children: [] }
+  }
+  return {
+    kind: 'file',
+    path: entry.path,
+    name: entry.name,
+    basename: basenameOf(entry.name),
+    ext: extOf(entry.name),
+    stat: { size: 0, mtimeMs: 0 },
+  }
+}
+export interface PureDiscoveryTreeState {
+  tree: TFolder | null
+  scanned: number
+  complete: boolean
+}
+
+export const EMPTY_PURE_DISCOVERY_TREE: PureDiscoveryTreeState = {
+  tree: null,
+  scanned: 0,
+  complete: false,
+}
+
+function appendDiscoverySnapshot(
+  folder: TFolder,
+  parentPath: string,
+  entries: readonly TAbstractFile[],
+): TFolder | null {
+  if (folder.path === parentPath) {
+    const existing = new Set(folder.children.map((child) => child.path))
+    if (entries.some((entry) => existing.has(entry.path))) {
+      throw new Error(`Discovery emitted a duplicate child for "${parentPath}".`)
+    }
+    return { ...folder, children: [...folder.children, ...entries] }
+  }
+  for (let index = 0; index < folder.children.length; index++) {
+    const child = folder.children[index]
+    if (child?.kind !== 'folder') continue
+    const updated = appendDiscoverySnapshot(child, parentPath, entries)
+    if (!updated) continue
+    const children = folder.children.slice()
+    children[index] = updated
+    return { ...folder, children }
+  }
+  return null
+}
+
+/** Referentially transparent reducer for consumers that require immutable snapshots. */
+export function reduceDiscoveryTreePure(
+  state: PureDiscoveryTreeState,
+  event: DiscoveryEvent,
+): PureDiscoveryTreeState {
+  if (event.type === 'root') {
+    return { tree: { ...event.root, children: [] }, scanned: 0, complete: false }
+  }
+  if (!state.tree) throw new Error('Discovery entries arrived before the root event.')
+  if (event.type === 'complete') {
+    if (event.scanned !== state.scanned) {
+      throw new Error('Discovery completion count does not match emitted entries.')
+    }
+    return { ...state, complete: true }
+  }
+  if (event.scanned !== state.scanned + event.entries.length) {
+    throw new Error('Discovery scan count is not contiguous.')
+  }
+  const tree = appendDiscoverySnapshot(
+    state.tree,
+    event.parentPath,
+    event.entries.map(entryFromDiscovery),
+  )
+  if (!tree) throw new Error(`Discovery emitted children before parent "${event.parentPath}".`)
+  return { tree, scanned: event.scanned, complete: false }
+}
+
+/** Deterministic, IO-free progressive reducer with append-only indexed internals. */
+export function reduceDiscoveryTree(
+  state: DiscoveryTreeState,
+  event: DiscoveryEvent,
+): DiscoveryTreeState {
+  if (event.type === 'root') {
+    const tree = { ...event.root, children: [] }
+    return {
+      tree,
+      scanned: 0,
+      complete: false,
+      folderIndex: new Map([['', tree]]),
+      seenPaths: new Set(),
+    }
+  }
+  if (!state.tree) throw new Error('Discovery entries arrived before the root event.')
+  if (event.type === 'complete') {
+    if (event.scanned !== state.scanned) {
+      throw new Error('Discovery completion count does not match emitted entries.')
+    }
+    return { ...state, complete: true }
+  }
+  if (event.scanned !== state.scanned + event.entries.length) {
+    throw new Error('Discovery scan count is not contiguous.')
+  }
+  const parent = state.folderIndex.get(event.parentPath)
+  if (!parent) {
+    throw new Error(`Discovery emitted children before parent "${event.parentPath}".`)
+  }
+  const entries = event.entries.map(entryFromDiscovery)
+  for (const entry of entries) {
+    if (state.seenPaths.has(entry.path)) {
+      throw new Error(`Discovery emitted a duplicate child for "${event.parentPath}".`)
+    }
+    state.seenPaths.add(entry.path)
+    if (entry.kind === 'folder') state.folderIndex.set(entry.path, entry)
+  }
+  parent.children.push(...entries)
+  // The indexed folder graph is intentionally append-only and shared between
+  // progressive states; clone only the root envelope so UI consumers publish a
+  // new top-level identity without repeatedly cloning high-fanout sibling arrays.
+  const tree = { ...state.tree }
+  state.folderIndex.set('', tree)
+  return {
+    tree,
+    scanned: event.scanned,
+    complete: false,
+    folderIndex: state.folderIndex,
+    seenPaths: state.seenPaths,
+  }
+}
+
+export async function treeFromDiscovery(events: AsyncIterable<DiscoveryEvent>): Promise<TFolder> {
+  let state = EMPTY_DISCOVERY_TREE
+  for await (const event of events) state = reduceDiscoveryTree(state, event)
+  if (!state.tree || !state.complete) throw new Error('Discovery ended without completion.')
+  return state.tree
 }
 
 // Depth-first list of currently-visible rows for the virtualizer: a folder's

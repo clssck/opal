@@ -1,4 +1,4 @@
-import type { TAbstractFile, TFolder } from '../types'
+import type { DiscoveredEntry, DiscoveryEvent, DiscoveryOptions } from './adapter'
 
 // Dot-prefixed names (.git, .obsidian, .trash, .opal, ...) are skipped wholesale;
 // node_modules is the one non-dot dir worth ignoring.
@@ -37,61 +37,138 @@ export function nameOf(path: string): string {
   return slash === -1 ? path : path.slice(slash + 1)
 }
 
-function compareEntries(a: TAbstractFile, b: TAbstractFile): number {
+export function compareNaturalNames(a: string, b: string): number {
+  const left = a.match(/\d+|\D+/g) ?? [a]
+  const right = b.match(/\d+|\D+/g) ?? [b]
+  const length = Math.min(left.length, right.length)
+  for (let index = 0; index < length; index++) {
+    const leftPart = left[index] ?? ''
+    const rightPart = right[index] ?? ''
+    const leftNumber = /^\d+$/.test(leftPart)
+    const rightNumber = /^\d+$/.test(rightPart)
+    if (leftNumber && rightNumber) {
+      const normalizedLeft = leftPart.replace(/^0+(?=\d)/, '')
+      const normalizedRight = rightPart.replace(/^0+(?=\d)/, '')
+      if (normalizedLeft.length !== normalizedRight.length) {
+        return normalizedLeft.length - normalizedRight.length
+      }
+      if (normalizedLeft !== normalizedRight) return normalizedLeft < normalizedRight ? -1 : 1
+      if (leftPart.length !== rightPart.length) return leftPart.length - rightPart.length
+      continue
+    }
+    const foldedLeft = leftPart.toLowerCase()
+    const foldedRight = rightPart.toLowerCase()
+    if (foldedLeft !== foldedRight) return foldedLeft < foldedRight ? -1 : 1
+    if (leftPart !== rightPart) return leftPart < rightPart ? -1 : 1
+  }
+  return left.length - right.length
+}
+
+export function compareDiscoveredEntries(a: DiscoveredEntry, b: DiscoveredEntry): number {
   if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
-  return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+  return compareNaturalNames(a.name, b.name)
 }
 
-// Enumerate the directory structure only — no file contents are read, and
-// per-file stats are left as placeholders (hydrated by read()/write()). Keeps
-// "open vault" instant even on a 10k-note vault.
-export async function buildTree(root: FileSystemDirectoryHandle): Promise<TFolder> {
-  return buildFolder(root, '', root.name || 'vault')
+function abortIfRequested(signal?: AbortSignal): void {
+  if (!signal?.aborted) return
+  if (typeof signal.throwIfAborted === 'function') signal.throwIfAborted()
+  throw new DOMException('Discovery aborted', 'AbortError')
 }
 
-async function buildFolder(
+async function directEntries(
   dir: FileSystemDirectoryHandle,
-  path: string,
-  name: string,
-): Promise<TFolder> {
-  const children: TAbstractFile[] = []
-  for await (const entry of dir.values()) {
-    if (isIgnoredName(entry.name)) continue
-    const childPath = joinPath(path, entry.name)
-    if (entry.kind === 'directory') {
-      // kind === 'directory' guarantees a directory handle; the base
-      // FileSystemHandle type is a union the compiler can't narrow by kind.
-      const sub = entry as FileSystemDirectoryHandle
-      children.push(await buildFolder(sub, childPath, entry.name))
-    } else {
-      children.push({
-        kind: 'file',
-        path: childPath,
-        name: entry.name,
-        basename: basenameOf(entry.name),
-        ext: extOf(entry.name),
-        stat: { size: 0, mtimeMs: 0 },
-      })
+  parent: string,
+  maxBufferedEntries: number,
+  signal?: AbortSignal,
+): Promise<DiscoveredEntry[]> {
+  const entries: DiscoveredEntry[] = []
+  for await (const handle of dir.values()) {
+    abortIfRequested(signal)
+    if (isIgnoredName(handle.name)) continue
+    if (entries.length === maxBufferedEntries) {
+      throw new RangeError(
+        `Directory "${parent || '/'}" exceeds the deterministic discovery buffer limit of ${maxBufferedEntries}.`,
+      )
+    }
+    entries.push({
+      kind: handle.kind === 'directory' ? 'folder' : 'file',
+      path: joinPath(parent, handle.name),
+      name: handle.name,
+      handle:
+        handle.kind === 'directory'
+          ? (handle as FileSystemDirectoryHandle)
+          : (handle as FileSystemFileHandle),
+    })
+  }
+  abortIfRequested(signal)
+  entries.sort(compareDiscoveredEntries)
+  return entries
+}
+
+/**
+ * The canonical vault enumerator. Events are deterministic and every folder
+ * entry is emitted before any event for that folder's children. Global direct-
+ * child ordering requires one directory-wide sort before its first entries
+ * batch; maxBufferedEntriesPerDirectory truthfully bounds that retained work.
+ * Aborting is cooperative between browser filesystem operations.
+ */
+export async function* discover(
+  root: FileSystemDirectoryHandle,
+  options: DiscoveryOptions = {},
+): AsyncGenerator<DiscoveryEvent> {
+  const batchSize = options.batchSize ?? 256
+  const maxBufferedEntries = options.maxBufferedEntriesPerDirectory ?? 100_000
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+    throw new RangeError('Discovery batchSize must be a positive integer.')
+  }
+  if (!Number.isSafeInteger(maxBufferedEntries) || maxBufferedEntries < 1) {
+    throw new RangeError('Discovery maxBufferedEntriesPerDirectory must be a positive integer.')
+  }
+  abortIfRequested(options.signal)
+  yield {
+    type: 'root',
+    root: { kind: 'folder', path: '', name: root.name || 'vault', children: [] },
+    scanned: 0,
+  }
+
+  let scanned = 0
+  async function* scan(
+    directory: FileSystemDirectoryHandle,
+    parent: string,
+  ): AsyncGenerator<DiscoveryEvent> {
+    const entries = await directEntries(directory, parent, maxBufferedEntries, options.signal)
+    for (let offset = 0; offset < entries.length; offset += batchSize) {
+      abortIfRequested(options.signal)
+      const batch = entries.slice(offset, offset + batchSize)
+      scanned += batch.length
+      yield { type: 'entries', parentPath: parent, entries: batch, scanned }
+    }
+    for (const entry of entries) {
+      if (entry.kind !== 'folder') continue
+      abortIfRequested(options.signal)
+      yield* scan(entry.handle as FileSystemDirectoryHandle, entry.path)
     }
   }
-  children.sort(compareEntries)
-  return { kind: 'folder', path, name, children }
+
+  yield* scan(root, '')
+  abortIfRequested(options.signal)
+  yield { type: 'complete', scanned }
 }
 
-// Recursively yield every (non-ignored) file handle with its vault path.
+// File-handle enumeration is a projection of discover(), never a second walk.
 export async function* walkFiles(
   dir: FileSystemDirectoryHandle,
   prefix = '',
+  options: DiscoveryOptions = {},
 ): AsyncGenerator<{ path: string; handle: FileSystemFileHandle }> {
-  for await (const entry of dir.values()) {
-    if (isIgnoredName(entry.name)) continue
-    const childPath = joinPath(prefix, entry.name)
-    if (entry.kind === 'directory') {
-      const sub = entry as FileSystemDirectoryHandle
-      yield* walkFiles(sub, childPath)
-    } else {
-      const file = entry as FileSystemFileHandle
-      yield { path: childPath, handle: file }
+  for await (const event of discover(dir, options)) {
+    if (event.type !== 'entries') continue
+    for (const entry of event.entries) {
+      if (entry.kind !== 'file') continue
+      yield {
+        path: joinPath(prefix, entry.path),
+        handle: entry.handle as FileSystemFileHandle,
+      }
     }
   }
 }
