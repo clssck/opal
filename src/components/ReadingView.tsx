@@ -15,7 +15,15 @@ import {
   renderToc,
   runMarkdownPostProcessors,
 } from '../markdown'
-import { getMetadata, openFileAtHeading, setOverlay, state } from '../store'
+import { type ScrollToLineDetail, scrollTargetsPane } from '../paneGeometry'
+import {
+  activeDocument,
+  activePath,
+  getMetadata,
+  openFileAtHeading,
+  setOverlay,
+  state,
+} from '../store'
 import { attachTaskStatusMenu, hideTaskStatusMenu } from '../taskStatusMenu'
 import './ReadingView.css'
 
@@ -95,18 +103,21 @@ function handleTagClick(target: HTMLElement): void {
 
 // Full Obsidian-flavored markdown: wikilinks, callouts, tags, interactive tasks,
 // math, footnotes, highlighted code, image embeds, and a frontmatter table.
-export const ReadingView: Component = () => {
+export const ReadingView: Component<{ group?: string }> = (props) => {
+  const group = () => props.group ?? state.activePaneId
   let scroller: HTMLDivElement | undefined
   let markdownEl: HTMLDivElement | undefined
   // Object URLs currently live in the DOM (or pending from in-flight renders).
   let created: string[] = []
   let lastPath: string | null = null
 
-  const hasDataview = createMemo(() => DATAVIEW_FENCE_RE.test(state.doc?.content ?? ''))
+  const hasDataview = createMemo(() =>
+    DATAVIEW_FENCE_RE.test(activeDocument(group())?.content ?? ''),
+  )
 
   const source = (): RenderSource => ({
-    content: state.doc?.content ?? '',
-    path: state.activeFile ?? '',
+    content: activeDocument(group())?.content ?? '',
+    path: activePath(group()) ?? '',
     tree: state.tree,
     version: hasDataview() ? state.indexVersion : 0,
   })
@@ -161,10 +172,11 @@ export const ReadingView: Component = () => {
 
   const onScrollToLine = (event: Event): void => {
     // CustomEvent detail carries a 0-based source line; the global event map isn't augmented here.
-    const custom = event as CustomEvent<{ line: number }>
+    const custom = event as CustomEvent<ScrollToLineDetail>
     const detail = custom.detail
     const el = markdownEl
     if (!el || !detail || typeof detail.line !== 'number') return
+    if (!scrollTargetsPane(detail, group(), activePath(group()))) return
     const targetEl = nearestLineElement(el, detail.line)
     if (!targetEl) return
     const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches

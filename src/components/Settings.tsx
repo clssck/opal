@@ -553,11 +553,11 @@ export const Settings: Component = () => {
 
             <Show when={state.settings.tabOpenLimitEnabled}>
               <div class="settings-row">
-                <span class="settings-label">Open editors</span>
+                <span class="settings-label">Open editors per pane</span>
                 <div class="settings-control settings-slider-control">
                   <Slider
                     class="settings-slider"
-                    aria-label="Maximum open editors"
+                    aria-label="Maximum open editors per pane"
                     minValue={1}
                     maxValue={60}
                     step={1}

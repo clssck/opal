@@ -28,13 +28,17 @@ function activeView(): EditorView | null {
   return dom ? EditorView.findFromDOM(dom) : null
 }
 
-const ToolButton: Component<{ label: string; onTrigger: () => void; children: JSX.Element }> = (
-  props,
-) => (
+const ToolButton: Component<{
+  label: string
+  disabled?: boolean
+  onTrigger: () => void
+  children: JSX.Element
+}> = (props) => (
   <Tooltip>
     <TooltipTrigger
       class={buttonVariants({ variant: 'ghost', size: 'icon' })}
       aria-label={props.label}
+      disabled={props.disabled}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => props.onTrigger()}
     >
@@ -44,9 +48,9 @@ const ToolButton: Component<{ label: string; onTrigger: () => void; children: JS
   </Tooltip>
 )
 
-export const EditorToolbar: Component = () => {
+export const EditorToolbar: Component<{ getView?: () => EditorView | undefined }> = (props) => {
   const fmt = (action: FormatAction) => () => {
-    const view = activeView()
+    const view = props.getView?.() ?? activeView()
     if (view) applyFormat(view, action)
   }
 
@@ -56,38 +60,50 @@ export const EditorToolbar: Component = () => {
   return (
     <div class="editor-toolbar">
       <div class="editor-toolbar-group">
-        <ToolButton label="Heading 1" onTrigger={fmt('h1')}>
+        <ToolButton label="Heading 1" disabled={state.editorMutationFrozen} onTrigger={fmt('h1')}>
           <Heading1 size={16} />
         </ToolButton>
-        <ToolButton label="Heading 2" onTrigger={fmt('h2')}>
+        <ToolButton label="Heading 2" disabled={state.editorMutationFrozen} onTrigger={fmt('h2')}>
           <Heading2 size={16} />
         </ToolButton>
-        <ToolButton label="Heading 3" onTrigger={fmt('h3')}>
+        <ToolButton label="Heading 3" disabled={state.editorMutationFrozen} onTrigger={fmt('h3')}>
           <Heading3 size={16} />
         </ToolButton>
       </div>
       <div class="editor-toolbar-group">
-        <ToolButton label="Bold" onTrigger={fmt('bold')}>
+        <ToolButton label="Bold" disabled={state.editorMutationFrozen} onTrigger={fmt('bold')}>
           <Bold size={16} />
         </ToolButton>
-        <ToolButton label="Italic" onTrigger={fmt('italic')}>
+        <ToolButton label="Italic" disabled={state.editorMutationFrozen} onTrigger={fmt('italic')}>
           <Italic size={16} />
         </ToolButton>
-        <ToolButton label="Strikethrough" onTrigger={fmt('strike')}>
+        <ToolButton
+          label="Strikethrough"
+          disabled={state.editorMutationFrozen}
+          onTrigger={fmt('strike')}
+        >
           <Strikethrough size={16} />
         </ToolButton>
-        <ToolButton label="Inline code" onTrigger={fmt('code')}>
+        <ToolButton
+          label="Inline code"
+          disabled={state.editorMutationFrozen}
+          onTrigger={fmt('code')}
+        >
           <Code size={16} />
         </ToolButton>
       </div>
       <div class="editor-toolbar-group">
-        <ToolButton label="Bullet list" onTrigger={fmt('bullet')}>
+        <ToolButton
+          label="Bullet list"
+          disabled={state.editorMutationFrozen}
+          onTrigger={fmt('bullet')}
+        >
           <List size={16} />
         </ToolButton>
-        <ToolButton label="Quote" onTrigger={fmt('quote')}>
+        <ToolButton label="Quote" disabled={state.editorMutationFrozen} onTrigger={fmt('quote')}>
           <Quote size={16} />
         </ToolButton>
-        <ToolButton label="Link" onTrigger={fmt('link')}>
+        <ToolButton label="Link" disabled={state.editorMutationFrozen} onTrigger={fmt('link')}>
           <Link size={16} />
         </ToolButton>
       </div>

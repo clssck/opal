@@ -2,16 +2,25 @@ import type { LanguageDescription } from '@codemirror/language'
 import type { Extension } from '@codemirror/state'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { type Component, createEffect, on, onCleanup, onMount, Show } from 'solid-js'
+import { type Component, createEffect, createRoot, on, onCleanup, onMount, Show } from 'solid-js'
 import { baseExtensions, markdownExtension } from '../editor/setup'
+import { EditorStateCache, reconfigureCachedEditorState } from '../editor/stateCache'
 import { catppuccinEditorTheme, editorFont } from '../editor/theme'
+import { type ScrollToLineDetail, scrollTargetsPane } from '../paneGeometry'
 import {
+  activeDocument,
+  activePath,
+  activeTab,
+  applyManualMerge,
+  commitCreatedFiles,
+  documentForPath,
   getAdapter,
   overwriteConflict,
-  refreshTree,
   reloadFromDisk,
   setDocContent,
   state,
+  updateTabView,
+  useRecoveredDraft,
 } from '../store'
 import { PALETTES } from '../theme/catppuccin'
 import { ExistsError, type VaultAdapter } from '../vault/adapter'
@@ -84,19 +93,42 @@ async function savePastedImages(adapter: VaultAdapter, files: readonly File[]): 
   return paths
 }
 
+const editorStateCache = new EditorStateCache<EditorState>(12)
+
+// The editor state cache is a module-global keyed by `${vaultId}\0${tabId}`.
+// Forgetting or switching a vault nulls the session before any pane unmounts, so
+// per-pane cleanup can neither compute nor scope the outgoing vault's keys and
+// would strand full CodeMirror documents + undo history in memory. Evict the
+// whole cache from a standalone reactive scope (independent of pane mount) the
+// moment the session's vault changes or clears, so a forgotten vault leaves
+// nothing cached.
+createRoot(() => {
+  let cachedVaultId = state.session?.vaultId ?? null
+  createEffect(() => {
+    const vaultId = state.session?.vaultId ?? null
+    if (cachedVaultId !== null && cachedVaultId !== vaultId) editorStateCache.clear()
+    cachedVaultId = vaultId
+  })
+})
+
 // CodeMirror 6 editor: Catppuccin syntax theme, wikilink autocomplete, live
 // autosave through setDocContent, and external-edit conflict resolution.
-export const EditorPane: Component = () => {
+export const EditorPane: Component<{ group?: string }> = (props) => {
+  const group = () => props.group ?? state.activePaneId
   let host: HTMLDivElement | undefined
   let view: EditorView | undefined
   // True while the doc is replaced programmatically (file switch / disk reload),
   // so the update listener doesn't echo that change back into the store.
   let applyingExternal = false
-  let lastContent = state.doc?.content ?? ''
-  // Path backing the current EditorState; a change means swap in a fresh state.
+  let lastContent = activeDocument(group())?.content ?? ''
   let currentPath: string | null = null
+  let currentTabId: string | null = null
+  let currentGroupId: string | null = null
+  let viewCaptureTimer: number | undefined
+  let mergeInput: HTMLTextAreaElement | undefined
   const themeCompartment = new Compartment()
   const markdownCompartment = new Compartment()
+  const editableCompartment = new Compartment()
   // 'live' mode layers Live Preview decorations + the proportional reading font
   // onto the SAME EditorState; 'source' stays raw monospace. Both ride their own
   // Compartments so switching mode only reconfigures (no state recreation), so
@@ -149,10 +181,11 @@ export const EditorPane: Component = () => {
   // nothing dispatches the event, this never runs.
   const onScrollToLine = (event: Event): void => {
     // CustomEvent detail carries a 0-based source line; the global event map isn't augmented here.
-    const custom = event as CustomEvent<{ line: number }>
+    const custom = event as CustomEvent<ScrollToLineDetail>
     const detail = custom.detail
     const v = view
     if (!v || !detail || typeof detail.line !== 'number') return
+    if (!scrollTargetsPane(detail, group(), currentPath)) return
     const lineNo = Math.min(Math.max(detail.line + 1, 1), v.state.doc.lines)
     const pos = v.state.doc.line(lineNo).from
     v.dispatch({
@@ -167,17 +200,20 @@ export const EditorPane: Component = () => {
     files: readonly File[],
     editorView: EditorView,
     expectedPath: string,
+    expectedRevision: number,
     selection: { from: number; to: number },
   ): void => {
     void savePastedImages(adapter, files)
-      .then(async (paths) => {
+      .then((paths) => {
         if (paths.length === 0) return
+        if (state.editorMutationFrozen) return
         if (getAdapter() !== adapter) return
-        await refreshTree()
+        commitCreatedFiles(paths)
         if (
           view !== editorView ||
           currentPath !== expectedPath ||
-          state.activeFile !== expectedPath
+          activePath(group()) !== expectedPath ||
+          documentForPath(expectedPath)?.revision !== expectedRevision
         )
           return
         const embed = paths.map((path) => `![[${path}]]`).join('\n')
@@ -191,9 +227,51 @@ export const EditorPane: Component = () => {
       .catch(() => undefined)
   }
 
+  const cacheKey = (tabId: string): string => `${state.session?.vaultId ?? ''}\u0000${tabId}`
+
+  const activeCacheKeys = (): Set<string> =>
+    new Set(
+      state.session?.workspace.groups
+        .map((group) =>
+          group.activeTabId ? `${state.session?.vaultId ?? ''}\u0000${group.activeTabId}` : null,
+        )
+        .filter((key): key is string => key !== null) ?? [],
+    )
+
+  const captureView = (): void => {
+    const editorView = view
+    if (!editorView || !currentPath || !currentTabId || !currentGroupId) return
+    const tabStillOpen = state.session?.workspace.groups
+      .find((group) => group.id === currentGroupId)
+      ?.tabs.some((tab) => tab.id === currentTabId)
+    if (!tabStillOpen) {
+      editorStateCache.delete(cacheKey(currentTabId))
+      return
+    }
+    const selection = editorView.state.selection.main
+    updateTabView(
+      currentTabId,
+      {
+        scrollTop: editorView.scrollDOM.scrollTop,
+        selection: { anchor: selection.anchor, head: selection.head },
+      },
+      currentGroupId,
+    )
+    editorStateCache.put(cacheKey(currentTabId), currentPath, editorView.state, activeCacheKeys())
+  }
+
+  const scheduleViewCapture = (): void => {
+    window.clearTimeout(viewCaptureTimer)
+    viewCaptureTimer = window.setTimeout(captureView, 80)
+  }
+
   // The editor's full config. Rebuilt (with the current flavor) whenever we
   // create a fresh EditorState so each note gets its own undo history.
   const buildExtensions = () => [
+    EditorState.transactionFilter.of((transaction) =>
+      state.editorMutationFrozen && transaction.docChanged ? [] : transaction,
+    ),
+    editableCompartment.of(EditorView.editable.of(!state.editorMutationFrozen)),
     markdownCompartment.of(markdownExtension(codeLanguages)),
     ...baseExtensions,
     themeCompartment.of(catppuccinEditorTheme(PALETTES[state.flavor], state.flavor !== 'latte')),
@@ -201,32 +279,58 @@ export const EditorPane: Component = () => {
     fontCompartment.of(editorFont(state.mode === 'live')),
     EditorView.domEventHandlers({
       paste: (event, editorView) => {
+        if (state.editorMutationFrozen) return false
         const files = clipboardImageFiles(event.clipboardData)
         if (files.length === 0) return false
         const adapter = getAdapter()
         const expectedPath = currentPath
-        if (!adapter || !expectedPath) return false
+        const expectedRevision = expectedPath ? documentForPath(expectedPath)?.revision : undefined
+        if (!adapter || !expectedPath || expectedRevision === undefined) return false
         event.preventDefault()
-        pasteImageFiles(adapter, files, editorView, expectedPath, editorView.state.selection.main)
+        pasteImageFiles(
+          adapter,
+          files,
+          editorView,
+          expectedPath,
+          expectedRevision,
+          editorView.state.selection.main,
+        )
         return true
       },
     }),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged && !applyingExternal) {
+      if (update.docChanged && !applyingExternal && currentPath) {
         const text = update.state.doc.toString()
-        lastContent = text
-        setDocContent(text)
+        const document = documentForPath(currentPath)
+        if (document && setDocContent(currentPath, text, document.revision)) lastContent = text
       }
+      if (update.selectionSet || update.docChanged) scheduleViewCapture()
     }),
   ]
 
   onMount(() => {
     if (!host) return
-    currentPath = state.activeFile
+    const tab = activeTab(group())
+    const document = activeDocument(group())
+    currentPath = tab?.path ?? null
+    currentTabId = tab?.id ?? null
+    currentGroupId = group()
+    const selection = tab?.view.selection ?? { anchor: 0, head: 0 }
+    const content = document?.content ?? ''
     view = new EditorView({
       parent: host,
-      state: EditorState.create({ doc: state.doc?.content ?? '', extensions: buildExtensions() }),
+      state: EditorState.create({
+        doc: content,
+        selection: {
+          anchor: Math.min(selection.anchor, content.length),
+          head: Math.min(selection.head, content.length),
+        },
+        extensions: buildExtensions(),
+      }),
     })
+    lastContent = content
+    view.scrollDOM.scrollTop = tab?.view.scrollTop ?? 0
+    view.scrollDOM.addEventListener('scroll', scheduleViewCapture, { passive: true })
     loadLivePreviewForPath(currentPath)
     loadCodeLanguages()
     window.addEventListener('opal:scroll-to-line', onScrollToLine)
@@ -235,7 +339,10 @@ export const EditorPane: Component = () => {
   onCleanup(() => {
     livePreviewLoadVersion += 1
     codeLanguageLoadVersion += 1
+    window.clearTimeout(viewCaptureTimer)
+    captureView()
     window.removeEventListener('opal:scroll-to-line', onScrollToLine)
+    view?.scrollDOM.removeEventListener('scroll', scheduleViewCapture)
     view?.destroy()
     view = undefined
   })
@@ -245,26 +352,63 @@ export const EditorPane: Component = () => {
   // (disk reload / task toggle) is an incremental dispatch. On keystrokes the
   // store already equals the editor, so this is a no-op (no caret jump, no loop).
   createEffect(() => {
-    const path = state.activeFile
-    const content = state.doc?.content ?? ''
-    const v = view
-    if (!v) return
-    if (path !== currentPath) {
+    const tab = activeTab(group())
+    const path = tab?.path ?? null
+    const tabId = tab?.id ?? null
+    const groupId = group()
+    const content = activeDocument(group())?.content ?? ''
+    const editorView = view
+    if (!editorView) return
+    if (path !== currentPath || tabId !== currentTabId || groupId !== currentGroupId) {
+      window.clearTimeout(viewCaptureTimer)
+      captureView()
       livePreviewLoadVersion += 1
       currentPath = path
+      currentTabId = tabId
+      currentGroupId = groupId
       applyingExternal = true
-      v.setState(EditorState.create({ doc: content, extensions: buildExtensions() }))
+      const cached = path && tabId ? editorStateCache.take(cacheKey(tabId), path) : null
+      if (cached && cached.doc.toString() === content) {
+        const reconfigured = reconfigureCachedEditorState(cached, [
+          markdownCompartment.reconfigure(markdownExtension(codeLanguages)),
+          themeCompartment.reconfigure(
+            catppuccinEditorTheme(PALETTES[state.flavor], state.flavor !== 'latte'),
+          ),
+          liveCompartment.reconfigure(livePreviewConfig()),
+          fontCompartment.reconfigure(editorFont(state.mode === 'live')),
+          editableCompartment.reconfigure(EditorView.editable.of(!state.editorMutationFrozen)),
+        ])
+        editorView.setState(reconfigured)
+      } else {
+        const selection = tab?.view.selection ?? { anchor: 0, head: 0 }
+        editorView.setState(
+          EditorState.create({
+            doc: content,
+            selection: {
+              anchor: Math.min(selection.anchor, content.length),
+              head: Math.min(selection.head, content.length),
+            },
+            extensions: buildExtensions(),
+          }),
+        )
+      }
       lastContent = content
       applyingExternal = false
+      requestAnimationFrame(() => {
+        if (currentTabId === tabId) editorView.scrollDOM.scrollTop = tab?.view.scrollTop ?? 0
+      })
       loadLivePreviewForPath(path)
       return
     }
     if (content === lastContent) return
     applyingExternal = true
-    v.dispatch({
-      changes: { from: 0, to: v.state.doc.length, insert: content },
-      selection: { anchor: 0 },
-      scrollIntoView: true,
+    const selection = editorView.state.selection.main
+    editorView.dispatch({
+      changes: { from: 0, to: editorView.state.doc.length, insert: content },
+      selection: {
+        anchor: Math.min(selection.anchor, content.length),
+        head: Math.min(selection.head, content.length),
+      },
     })
     lastContent = content
     applyingExternal = false
@@ -277,6 +421,13 @@ export const EditorPane: Component = () => {
       effects: themeCompartment.reconfigure(
         catppuccinEditorTheme(PALETTES[flavor], flavor !== 'latte'),
       ),
+    })
+  })
+
+  createEffect(() => {
+    const editable = !state.editorMutationFrozen
+    view?.dispatch({
+      effects: editableCompartment.reconfigure(EditorView.editable.of(editable)),
     })
   })
 
@@ -305,19 +456,87 @@ export const EditorPane: Component = () => {
 
   return (
     <div class="editor">
-      <EditorToolbar />
-      <Show when={state.conflictPath}>
-        <div class="conflict">
-          <span>This note changed on disk outside Opal.</span>
-          <div class="conflict-actions">
-            <button type="button" class="btn" onClick={() => void reloadFromDisk()}>
-              Reload disk
-            </button>
-            <button type="button" class="btn btn-primary" onClick={() => void overwriteConflict()}>
-              Keep mine
-            </button>
-          </div>
-        </div>
+      <EditorToolbar getView={() => view} />
+      <Show when={activeDocument(group())?.conflict}>
+        {(conflict) => {
+          const path = () => activePath(group()) ?? ''
+          const draft = () => state.session?.drafts[path()]
+          const recovered = () => conflict().kind === 'recovered-draft'
+          return (
+            <div class="conflict" role="alert">
+              <span>
+                {recovered()
+                  ? 'This recovered draft has a different disk version.'
+                  : 'This note changed on disk outside Opal.'}
+              </span>
+              <Show when={recovered()}>
+                <details class="conflict-compare">
+                  <summary>Compare disk and recovered draft</summary>
+                  <div class="conflict-versions">
+                    <section>
+                      <strong>Disk</strong>
+                      <pre>{conflict().diskContent}</pre>
+                    </section>
+                    <section>
+                      <strong>Recovered draft</strong>
+                      <pre>{draft()?.content ?? ''}</pre>
+                    </section>
+                  </div>
+                  <label>
+                    Manual merge
+                    <textarea
+                      ref={mergeInput}
+                      value={draft()?.content ?? ''}
+                      disabled={state.editorMutationFrozen}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    class="btn"
+                    disabled={state.editorMutationFrozen}
+                    onClick={() => {
+                      if (mergeInput) applyManualMerge(path(), mergeInput.value)
+                    }}
+                  >
+                    Use manual merge
+                  </button>
+                </details>
+              </Show>
+              <div class="conflict-actions">
+                <button
+                  type="button"
+                  class="btn"
+                  disabled={state.editorMutationFrozen}
+                  onClick={() => void reloadFromDisk(path())}
+                >
+                  Use disk
+                </button>
+                <Show
+                  when={recovered()}
+                  fallback={
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      disabled={state.editorMutationFrozen}
+                      onClick={() => void overwriteConflict(path())}
+                    >
+                      Keep mine
+                    </button>
+                  }
+                >
+                  <button
+                    type="button"
+                    class="btn btn-primary"
+                    disabled={state.editorMutationFrozen}
+                    onClick={() => useRecoveredDraft(path())}
+                  >
+                    Use recovered draft
+                  </button>
+                </Show>
+              </div>
+            </div>
+          )
+        }}
       </Show>
       <div class="editor-cm" ref={host} />
     </div>
