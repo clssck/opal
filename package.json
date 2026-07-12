@@ -6,6 +6,7 @@
   "description": "Opal — a buttery-smooth, browser-based Obsidian-compatible markdown vault editor.",
   "scripts": {
     "dev": "vite",
+    "changelog:generate": "bun scripts/generateRecentChanges.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
