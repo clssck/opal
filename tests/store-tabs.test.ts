@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { taskStatusMenuTarget } from '../src/taskStatusMenu'
 import type { FileStat } from '../src/types'
 import type {
   BinaryWriteData,
@@ -13,7 +14,9 @@ import type {
   VaultAdapter,
   VaultKind,
 } from '../src/vault/adapter'
+import { DEMO_NOTES, DEMO_VAULT_DIR, DEMO_VAULT_ID } from '../src/vault/demo'
 import type { VaultSessionEnvelope } from '../src/workspace/types'
+import { MemoryFileSystem } from './fixtures/filesystem'
 
 const persistence = vi.hoisted(() => ({
   sessions: new Map<string, VaultSessionEnvelope>(),
@@ -30,13 +33,38 @@ const persistence = vi.hoisted(() => ({
     promise: Promise<void>
     resolve(value: void): void
   } | null,
+  clearPersistedVault: vi.fn(async () => undefined),
 }))
+
+interface MetadataInitAttempt {
+  promise: Promise<{ count: number }>
+  resolve(value: { count: number }): void
+  reject(error: unknown): void
+}
+
+interface MetadataClientDouble {
+  readonly initAttempts: MetadataInitAttempt[]
+  readonly init: () => Promise<{ count: number }>
+  readonly pause: () => Promise<void>
+  readonly resume: () => Promise<void>
+  readonly search: (query: string) => Promise<Array<{ path: string }>>
+  readonly dispose: () => void
+}
 
 const ownershipTest = vi.hoisted(() => ({
   gate: null as {
     promise: Promise<void>
     resolve(value: void): void
   } | null,
+  current: null as {
+    acquire(): Promise<void>
+    release(): Promise<void>
+  } | null,
+}))
+
+const metadataTest = vi.hoisted(() => ({
+  holdInit: false,
+  instances: [] as MetadataClientDouble[],
 }))
 
 vi.mock('../src/workspace/persist', () => ({
@@ -52,7 +80,7 @@ vi.mock('../src/workspace/persist', () => ({
 }))
 
 vi.mock('../src/vault/persist', () => ({
-  clearPersistedVault: vi.fn(async () => undefined),
+  clearPersistedVault: persistence.clearPersistedVault,
   loadMoveJournals: vi.fn(async (vaultId: string) =>
     persistence.journals.filter((journal) => journal.vaultId === vaultId),
   ),
@@ -69,21 +97,35 @@ vi.mock('../src/vault/ownership', () => ({
     _vaultId: string,
     hooks: {
       onAcquire(): Promise<void>
+      onRelease(): Promise<void>
       onChange?(active: boolean): void
     },
   ) => {
     let active = false
     let acquiring: Promise<void> | null = null
     const whenActive = (): Promise<void> => {
+      if (active) return Promise.resolve()
       if (acquiring) return acquiring
-      acquiring = (async () => {
+      const run = (async () => {
         await ownershipTest.gate?.promise
         await hooks.onAcquire()
         active = true
         hooks.onChange?.(true)
       })()
-      return acquiring
+      const pending = run.finally(() => {
+        if (acquiring === pending) acquiring = null
+      })
+      acquiring = pending
+      return pending
     }
+    const release = async (): Promise<void> => {
+      if (!active) return
+      await hooks.onRelease()
+      active = false
+      hooks.onChange?.(false)
+    }
+    const controls = { acquire: whenActive, release }
+    ownershipTest.current = controls
     return {
       start: () => void whenActive(),
       whenActive,
@@ -91,6 +133,7 @@ vi.mock('../src/vault/ownership', () => ({
       dispose: () => {
         active = false
         hooks.onChange?.(false)
+        if (ownershipTest.current === controls) ownershipTest.current = null
       },
     }
   },
@@ -105,10 +148,33 @@ vi.mock('../src/metadata', () => {
       super(message)
     }
   }
-  class MetadataClient {
-    init = vi.fn(async () => ({ count: 0 }))
-    pause = vi.fn(async () => undefined)
+  class MetadataClient implements MetadataClientDouble {
+    readonly initAttempts: MetadataInitAttempt[] = []
+    private initialized = false
+
+    constructor() {
+      metadataTest.instances.push(this)
+    }
+
+    init = vi.fn(async () => {
+      if (!metadataTest.holdInit) {
+        this.initialized = true
+        return { count: 0 }
+      }
+      const attempt = Promise.withResolvers<{ count: number }>()
+      this.initAttempts.push(attempt)
+      const result = await attempt.promise
+      this.initialized = true
+      return result
+    })
+    pause = vi.fn(async () => {
+      if (this.initialized) return
+      this.initAttempts
+        .at(-1)
+        ?.reject(new MetadataClientError('cancelled', 'Metadata initialization was cancelled.'))
+    })
     resume = vi.fn(async () => undefined)
+    search = vi.fn(async (_query: string) => (this.initialized ? [{ path: 'note.md' }] : []))
     update = vi.fn(async () => undefined)
     remove = vi.fn(async () => undefined)
     rename = vi.fn(async () => undefined)
@@ -116,7 +182,9 @@ vi.mock('../src/metadata', () => {
     onProgress = vi.fn()
     onChange = vi.fn()
     onTerminalError = vi.fn()
-    dispose = vi.fn()
+    dispose = vi.fn(() => {
+      this.initialized = false
+    })
   }
   return { MetadataClient, MetadataClientError }
 })
@@ -181,6 +249,7 @@ import {
   flushSessionPersistence,
   forgetVaultOnThisDevice,
   freezeEditorMutations,
+  getMetadata,
   MAX_DRAFT_BYTES,
   moveWorkspaceTab,
   openFile,
@@ -196,8 +265,10 @@ import {
   setLeftWidth,
   setMode,
   setRightWidth,
+  setTaskStatusAt,
   splitPane,
   state,
+  switchToDemoVault,
   toggleFolder,
   toggleLeft,
   toggleRight,
@@ -215,8 +286,6 @@ function deferred<T>(): Deferred<T> {
 }
 
 class TestVault implements VaultAdapter {
-  readonly kind: VaultKind = 'opfs'
-  readonly name = 'test-vault'
   readonly root = {} as FileSystemDirectoryHandle
   readonly files = new Map<string, { content: string; stat: FileStat }>()
   readonly writes: Array<{ path: string; content: string }> = []
@@ -242,7 +311,17 @@ class TestVault implements VaultAdapter {
     stage: 'missing',
   }
 
-  constructor(readonly vaultId: string) {}
+  readonly kind: VaultKind
+  readonly name: string
+
+  constructor(
+    readonly vaultId: string,
+    kind: VaultKind = 'opfs',
+    name = 'test-vault',
+  ) {
+    this.kind = kind
+    this.name = name
+  }
 
   async *discover(options?: { signal?: AbortSignal }): AsyncIterable<DiscoveryEvent> {
     options?.signal?.throwIfAborted()
@@ -541,6 +620,19 @@ async function emptyVault(vaultId: string): Promise<TestVault> {
   return adapter
 }
 
+async function startHeldMetadata(vaultId: string): Promise<MetadataClientDouble> {
+  metadataTest.holdInit = true
+  await emptyVault(vaultId)
+  expect(await createNote('', 'note')).toBe(true)
+  const afterPaint = vi.mocked(requestAnimationFrame).mock.calls.at(-1)?.[0]
+  expect(afterPaint).toBeTypeOf('function')
+  afterPaint?.(0)
+  await vi.waitFor(() => expect(metadataTest.instances).toHaveLength(1))
+  const client = metadataTest.instances[0]
+  await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(1))
+  return client
+}
+
 describe('persisted workspace continuity store', () => {
   beforeEach(() => {
     unfreezeEditorMutations()
@@ -549,6 +641,9 @@ describe('persisted workspace continuity store', () => {
     persistence.clearMoveJournals.mockClear()
     persistence.journalClearGate = null
     ownershipTest.gate = null
+    ownershipTest.current = null
+    metadataTest.holdInit = false
+    metadataTest.instances.length = 0
     persistence.saveError = null
     persistence.clear.mockClear()
     vi.clearAllMocks()
@@ -608,6 +703,49 @@ describe('persisted workspace continuity store', () => {
     expect(state.active).toBe(true)
     expect(activePath()).toBe('destination.md')
     expect(persistence.journals).toEqual([])
+  })
+
+  it('restarts cancelled metadata initialization on every ownership reacquire', async () => {
+    const client = await startHeldMetadata('metadata-pause-resume')
+    const controls = ownershipTest.current
+    expect(controls).not.toBeNull()
+
+    await controls?.release()
+    await controls?.acquire()
+    await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(2))
+
+    await controls?.release()
+    await controls?.acquire()
+    await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(3))
+
+    client.initAttempts[2]?.resolve({ count: 1 })
+    await vi.waitFor(() => expect(state.metadataHealth.status).toBe('ready'))
+
+    expect(metadataTest.instances).toEqual([client])
+    expect(client.pause).toHaveBeenCalledTimes(2)
+    expect(client.resume).toHaveBeenCalledTimes(2)
+    await expect(client.search('note')).resolves.toEqual([{ path: 'note.md' }])
+  })
+
+  it('does not suppress a genuine failure after cancelled metadata initialization', async () => {
+    const client = await startHeldMetadata('metadata-cancel-then-fail')
+    const controls = ownershipTest.current
+    expect(controls).not.toBeNull()
+
+    await controls?.release()
+    await controls?.acquire()
+    await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(2))
+
+    client.initAttempts[1]?.reject(new Error('Metadata database did not open.'))
+    await vi.waitFor(() => expect(state.metadataHealth.status).toBe('failed'))
+
+    expect(state.metadataHealth.error).toMatchObject({
+      code: 'worker-init-failed',
+      message: 'Metadata database did not open.',
+    })
+    expect(getMetadata()).toBeNull()
+    expect(client.dispose).toHaveBeenCalledTimes(1)
+    expect(metadataTest.instances).toEqual([client])
   })
 
   it('recovers a matching-base draft as dirty canonical content', async () => {
@@ -727,6 +865,28 @@ describe('persisted workspace continuity store', () => {
     expect(state.session?.workspace.documents['note.md']?.content).toBe('shared edit')
     expect(state.session?.workspace.groups.flatMap((group) => group.tabs)).toHaveLength(2)
     expect(state.session?.workspace.groups.every((group) => group.tabs[0].pinned)).toBe(true)
+  })
+
+  it('updates the owning inactive pane task without activating or mutating the other pane', async () => {
+    const adapter = await emptyVault('inactive-pane-task')
+    const left = '- [ ] left first\n- [ ] left target'
+    const right = '- [ ] right first\n- [ ] right second'
+    adapter.files.set('left.md', { content: left, stat: statFor(left, 1) })
+    adapter.files.set('right.md', { content: right, stat: statFor(right, 1) })
+    await openFile('left.md', { groupId: 'main', preview: false })
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    if (!secondaryId) throw new Error('missing secondary pane')
+    await openFile('right.md', { groupId: secondaryId, preview: false })
+    expect(activePath()).toBe('right.md')
+
+    const target = taskStatusMenuTarget('left.md', 1, 'todo')
+    await setTaskStatusAt(target.path, target.line, 'done')
+
+    const leftLines = state.session?.workspace.documents['left.md']?.content.split('\n')
+    expect(leftLines?.[0]).toBe('- [ ] left first')
+    expect(leftLines?.[1]).toMatch(/^- \[x\] left target/)
+    expect(state.session?.workspace.documents['right.md']?.content).toBe(right)
+    expect(activePath()).toBe('right.md')
   })
 
   it('wraps same-group reorder and cross-pane tab movement without copying documents', async () => {
@@ -1679,5 +1839,76 @@ describe('persisted workspace continuity store', () => {
     expect(newVault.files.get('same.md')?.content).toBe('new')
     expect(activePath()).toBe('same.md')
     expect(state.tree?.children.some((entry) => entry.path === 'same.md')).toBe(true)
+  })
+  it('safely switches from a real vault and resets only the demo workspace', async () => {
+    const opfs = new MemoryFileSystem(
+      {
+        [DEMO_VAULT_DIR]: { 'Welcome.md': '# stale demo', 'Extra.md': '# stale' },
+        'unrelated-cache': { 'keep.txt': 'keep me' },
+      },
+      'opfs',
+    )
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { storage: { getDirectory: async () => opfs.root } },
+    })
+    const realVault = new TestVault('real-vault-id', 'fsa', 'My real vault')
+    realVault.files.set('Private.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openVault(realVault)
+    await openFile('Private.md', { preview: false })
+    setDocContent('Private.md', 'saved before switching', activeDocument()?.revision ?? 0)
+    persistence.sessions.set(
+      DEMO_VAULT_ID,
+      restoredSession(DEMO_VAULT_ID, 'Extra.md', statFor('# stale', 1)),
+    )
+
+    await switchToDemoVault({ reset: true })
+
+    expect(realVault.files.get('Private.md')?.content).toBe('saved before switching')
+    expect(realVault.writes).toContainEqual({
+      path: 'Private.md',
+      content: 'saved before switching',
+    })
+    expect(persistence.sessions.has('real-vault-id')).toBe(true)
+    expect(persistence.clear).toHaveBeenCalledWith(DEMO_VAULT_ID)
+    expect(persistence.clear).not.toHaveBeenCalledWith('real-vault-id')
+    expect(persistence.clearPersistedVault).not.toHaveBeenCalled()
+    expect(state).toMatchObject({
+      status: 'ready',
+      vaultName: 'Demo Vault',
+      vaultKind: 'opfs',
+      session: { vaultId: DEMO_VAULT_ID },
+    })
+    expect(activePath()).toBe('Welcome.md')
+    expect(opfs.text('unrelated-cache/keep.txt')).toBe('keep me')
+    expect(opfs.exists(`${DEMO_VAULT_DIR}/Extra.md`)).toBe(false)
+    expect(opfs.text(`${DEMO_VAULT_DIR}/Welcome.md`)).toBe(
+      DEMO_NOTES.find((note) => note.path === 'Welcome.md')?.content,
+    )
+  })
+
+  it('keeps the real vault active when its pending edit cannot be saved for a switch', async () => {
+    const opfs = new MemoryFileSystem(
+      { [DEMO_VAULT_DIR]: { 'Welcome.md': '# existing demo' } },
+      'opfs',
+    )
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { storage: { getDirectory: async () => opfs.root } },
+    })
+    const realVault = new TestVault('blocked-real-vault', 'fsa', 'Private')
+    realVault.files.set('Private.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openVault(realVault)
+    await openFile('Private.md', { preview: false })
+    setDocContent('Private.md', 'unsaved', activeDocument()?.revision ?? 0)
+    realVault.writeError = new Error('disk unavailable')
+
+    await expect(switchToDemoVault({ reset: true })).rejects.toThrow('resolve every note conflict')
+
+    expect(state.session?.vaultId).toBe('blocked-real-vault')
+    expect(activeDocument()?.content).toBe('unsaved')
+    expect(opfs.text(`${DEMO_VAULT_DIR}/Welcome.md`)).toBe('# existing demo')
+    expect(persistence.clear).not.toHaveBeenCalledWith(DEMO_VAULT_ID)
+    expect(persistence.clearPersistedVault).not.toHaveBeenCalled()
   })
 })

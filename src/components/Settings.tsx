@@ -18,9 +18,12 @@ import {
   setSetting,
   setSettingsOpen,
   setSettingsWindowBounds,
+  showVaultSelector,
   state,
+  switchToDemoVault,
 } from '../store'
 import { FLAVORS, PALETTES } from '../theme/catppuccin'
+import { DEMO_VAULT_ACTIONS } from '../vault/demo'
 import './Settings.css'
 
 // Font family lives in three independent settings keys, all `string`. The select
@@ -146,6 +149,30 @@ export const Settings: Component = () => {
     } catch (err) {
       setPrivacyError(err instanceof Error ? err.message : String(err))
     } finally {
+      setPrivacyBusy(false)
+    }
+  }
+
+  const onChooseVault = async (): Promise<void> => {
+    setPrivacyBusy(true)
+    setPrivacyError(null)
+    try {
+      await showVaultSelector()
+      setSettingsOpen(false)
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : String(err))
+      setPrivacyBusy(false)
+    }
+  }
+
+  const onDemoVault = async (reset: boolean): Promise<void> => {
+    setPrivacyBusy(true)
+    setPrivacyError(null)
+    try {
+      await switchToDemoVault({ reset })
+      setSettingsOpen(false)
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : String(err))
       setPrivacyBusy(false)
     }
   }
@@ -289,17 +316,47 @@ export const Settings: Component = () => {
       <div class="settings-body">
         <div class="settings-grid">
           <SettingsSection
-            title="Privacy & safety"
+            title="Vaults & privacy"
             class="settings-section-wide settings-privacy"
-            description="Local vault access and search data stay on this device."
+            description="Switch vaults locally without deleting or replacing their files."
           >
             <div class="settings-privacy-layout">
               <p class="settings-privacy-summary">
-                Saved vault access and Opal’s local search/index cache live in this browser. Use
-                this action to revoke the saved folder handle and clear Opal’s local cache without
-                deleting vault files.
+                The demo is a sandbox in this browser’s private storage. Opening or resetting it
+                first saves the current vault, preserves a real vault’s folder access and local
+                data, and never writes demo files into that folder.
               </p>
               <div class="settings-privacy-action">
+                <div class="settings-vault-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={privacyBusy()}
+                    onClick={() => void onChooseVault()}
+                  >
+                    Choose another vault…
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={privacyBusy()}
+                    onClick={() => void onDemoVault(false)}
+                  >
+                    {DEMO_VAULT_ACTIONS.open.label}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={privacyBusy()}
+                    onClick={() => void onDemoVault(true)}
+                  >
+                    {DEMO_VAULT_ACTIONS.reset.label}
+                  </Button>
+                </div>
+                <p class="settings-privacy-note">
+                  Reset affects only the demo. Forgetting below clears saved access and Opal caches,
+                  but never vault files.
+                </p>
                 <Button
                   type="button"
                   variant="secondary"
@@ -307,11 +364,8 @@ export const Settings: Component = () => {
                   disabled={privacyBusy()}
                   onClick={() => void onForgetVault()}
                 >
-                  {privacyBusy() ? 'Forgetting…' : 'Forget this browser’s saved vault access/cache'}
+                  {privacyBusy() ? 'Working…' : 'Forget this browser’s saved vault access/cache'}
                 </Button>
-                <p class="settings-privacy-note">
-                  Full Privacy / Security details are on the vault selector before folder access.
-                </p>
                 <Show when={privacyError()}>
                   <p class="settings-error" role="alert">
                     {privacyError()}

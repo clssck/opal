@@ -3,15 +3,19 @@ import {
   commitCreatedFiles,
   getAdapter,
   getMetadata,
+  notify,
   openFile,
   rebuildWaypointMembership,
   refreshWaypointsFor,
   setFlavor,
   setOverlay,
+  showVaultSelector,
+  switchToDemoVault,
   toggleSettings,
   updateWaypoint,
 } from '../store'
 import { FLAVORS } from '../theme/catppuccin'
+import { DEMO_VAULT_ACTIONS } from '../vault/demo'
 import { registerPlugin } from './api'
 
 // Web-native equivalents of the Obsidian core plugins users expect: daily
@@ -44,6 +48,24 @@ export function registerBuiltins(): void {
         run: () => toggleSettings(),
       })
       ctx.addCommand({
+        id: 'opal:vault-selector',
+        name: 'Vault: Choose another vault',
+        icon: 'folder-open',
+        run: () => runVaultAction(showVaultSelector),
+      })
+      ctx.addCommand({
+        id: 'opal:demo-vault',
+        name: DEMO_VAULT_ACTIONS.open.commandName,
+        icon: 'archive',
+        run: () => runVaultAction(() => switchToDemoVault()),
+      })
+      ctx.addCommand({
+        id: 'opal:reset-demo-vault',
+        name: DEMO_VAULT_ACTIONS.reset.commandName,
+        icon: 'refresh-cw',
+        run: () => runVaultAction(() => switchToDemoVault({ reset: true })),
+      })
+      ctx.addCommand({
         id: 'opal:update-waypoint',
         name: 'Update waypoint in this note',
         icon: 'map',
@@ -68,6 +90,14 @@ export function registerBuiltins(): void {
       }
     },
   })
+}
+
+async function runVaultAction(action: () => Promise<void>): Promise<void> {
+  try {
+    await action()
+  } catch (error) {
+    notify(error instanceof Error ? error.message : String(error))
+  }
 }
 
 // Today's note at `Daily/YYYY-MM-DD.md`; created from a tiny template the first

@@ -35,6 +35,8 @@ import {
   type VaultAdapter,
   type VaultKind,
 } from './vault/adapter'
+import { DEMO_VAULT_ID } from './vault/demo'
+import { openDemoVault } from './vault/open'
 import { createVaultOwnership, type VaultOwnership } from './vault/ownership'
 import {
   clearMoveJournal,
@@ -761,6 +763,35 @@ export async function forgetVaultOnThisDevice(): Promise<void> {
   resetVaultSession()
 }
 
+export interface SwitchToDemoVaultOptions {
+  /** Recreate the sandboxed demo contents and discard only its saved workspace. */
+  reset?: boolean
+}
+
+/**
+ * Flush and close the active vault before entering the sandboxed OPFS demo.
+ * Closing here deliberately does not call clearPersistedVault(), so switching
+ * away from a real File System Access vault preserves its saved handle, files,
+ */
+export async function switchToDemoVault(options: SwitchToDemoVaultOptions = {}): Promise<void> {
+  await showVaultSelector()
+  if (options.reset) await clearVaultSession(DEMO_VAULT_ID)
+  const demo = await openDemoVault({ reset: options.reset })
+  await openVault(demo)
+  if (options.reset) await openFile('Welcome.md', { preview: false })
+}
+
+/** Close the current session without forgetting its folder handle or local data. */
+export async function showVaultSelector(): Promise<void> {
+  if (!adapter) return
+  await flushPendingDrafts()
+  if (!(await flushPendingSaveAsync())) {
+    throw new Error('Save or resolve every note conflict before switching vaults.')
+  }
+  await flushSessionPersistence()
+  resetVaultSession()
+}
+
 function resetVaultSession(): void {
   sessionGeneration += 1
   invalidateNavigation()
@@ -1437,8 +1468,12 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   let initialOwnershipAcquire = true
   const nextOwnership = createVaultOwnership(next.vaultId, {
     onAcquire: async () => {
-      await metadata?.resume()
+      const client = metadata
+      await client?.resume()
       if (generation !== sessionGeneration || adapter !== next) return
+      if (client && metadata === client && !metadataInitFinished) {
+        initMetadataClient(client, next)
+      }
       try {
         await inspectPersistedMoves(next)
       } catch (error) {
@@ -1800,8 +1835,11 @@ export function updateTabView(
   replaceSession(updateSessionTabView(state.session, groupId, tabId, view))
 }
 
-export async function openFileAtHeading(path: string, anchor: string | null): Promise<void> {
-  const groupId = state.activePaneId
+export async function openFileAtHeading(
+  path: string,
+  anchor: string | null,
+  groupId: string = state.activePaneId,
+): Promise<void> {
   if (path !== activePath(groupId) && !(await openFile(path, { groupId }))) return
   if (activePath(groupId) !== path || !anchor) return
   const line = findHeadingLine(documentForPath(path)?.content ?? '', anchor)

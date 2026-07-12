@@ -1,5 +1,5 @@
 import type { VaultAdapter } from './adapter'
-import { DEMO_NOTES, DEMO_VAULT_DIR } from './demo'
+import { DEMO_NOTES, DEMO_VAULT_DIR, DEMO_VAULT_ID } from './demo'
 import { HandleAdapter } from './handleAdapter'
 import {
   ensurePermission,
@@ -55,20 +55,39 @@ export async function restoreVault(
   return new HandleAdapter(handle, 'fsa', handle.name, vaultId)
 }
 
-// Sandboxed OPFS vault, seeded once. Lets the user (and headless tests) try
-// Opal without granting access to real files.
-export async function openDemoVault(): Promise<VaultAdapter> {
+export interface OpenDemoVaultOptions {
+  /**
+   * Delete only Opal's sandboxed demo directory before seeding it again.
+   * Other OPFS data and any File System Access vault are outside this boundary.
+   */
+  reset?: boolean
+}
+
+// Sandboxed OPFS vault, seeded on first use. Reset is explicit because ordinary
+// opens preserve a user's demo edits; the reset path removes only DEMO_VAULT_DIR.
+export async function openDemoVault(options: OpenDemoVaultOptions = {}): Promise<VaultAdapter> {
   const opfsRoot = await navigator.storage.getDirectory()
+  if (options.reset) await removeDemoDirectory(opfsRoot)
   const dir = await opfsRoot.getDirectoryHandle(DEMO_VAULT_DIR, { create: true })
-  if (await isEmpty(dir)) {
-    for (const note of DEMO_NOTES) {
-      const handle = await resolveFile(dir, note.path, true)
-      const writable = await handle.createWritable()
-      await writable.write(note.content)
-      await writable.close()
-    }
+  if (await isEmpty(dir)) await seedDemoVault(dir)
+  return new HandleAdapter(dir, 'opfs', 'Demo Vault', DEMO_VAULT_ID)
+}
+
+async function removeDemoDirectory(opfsRoot: FileSystemDirectoryHandle): Promise<void> {
+  try {
+    await opfsRoot.removeEntry(DEMO_VAULT_DIR, { recursive: true })
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
   }
-  return new HandleAdapter(dir, 'opfs', 'Demo Vault', 'opfs:demo')
+}
+
+async function seedDemoVault(dir: FileSystemDirectoryHandle): Promise<void> {
+  for (const note of DEMO_NOTES) {
+    const handle = await resolveFile(dir, note.path, true)
+    const writable = await handle.createWritable()
+    await writable.write(note.content)
+    await writable.close()
+  }
 }
 
 async function isEmpty(dir: FileSystemDirectoryHandle): Promise<boolean> {

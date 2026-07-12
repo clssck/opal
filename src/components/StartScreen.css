@@ -65,6 +65,21 @@
 .start-reopen .start-btn {
   width: auto;
 }
+.start-demo-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.start-demo-reset {
+  color: var(--text-muted);
+}
+
+.start-demo-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
 
 .start-warn {
   font-size: 13px;

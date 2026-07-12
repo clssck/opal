@@ -8,6 +8,18 @@ export interface DemoNote {
 }
 
 export const DEMO_VAULT_DIR = 'opal-demo-v8'
+export const DEMO_VAULT_ID = 'opfs:demo'
+
+export const DEMO_VAULT_ACTIONS = {
+  open: {
+    label: 'Open demo vault',
+    commandName: 'Demo vault: Open',
+  },
+  reset: {
+    label: 'Reset and open demo vault',
+    commandName: 'Demo vault: Reset and open',
+  },
+} as const
 
 export const DEMO_NOTES: DemoNote[] = [
   {
