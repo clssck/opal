@@ -1,4 +1,5 @@
-import { type Component, createSignal, onMount, Show } from 'solid-js'
+import { type Component, createSignal, For, onMount, Show } from 'solid-js'
+import { RECENT_CHANGES } from '../generated/recentChanges'
 import { prefetchAppShell } from '../prefetch'
 import { forgetVaultOnThisDevice, openVault, switchToDemoVault } from '../store'
 import {
@@ -121,11 +122,18 @@ export const StartScreen: Component = () => {
             <details class="start-changes">
               <summary class="start-changes-summary">Recent changes</summary>
               <ul class="start-changes-list">
-                <li class="start-changes-item">Privacy notes now explain local vault access.</li>
-                <li class="start-changes-item">
-                  Saved access and local caches can be cleared together.
-                </li>
-                <li class="start-changes-item">Unsupported browsers get a clearer demo path.</li>
+                <For each={RECENT_CHANGES}>
+                  {(change) => (
+                    <li class="start-changes-item">
+                      {change.summary}
+                      <Show when={change.pullRequest}>
+                        {(pullRequest) => (
+                          <span class="start-changes-pr"> · PR #{pullRequest()}</span>
+                        )}
+                      </Show>
+                    </li>
+                  )}
+                </For>
               </ul>
             </details>
 
