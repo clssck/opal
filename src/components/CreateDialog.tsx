@@ -1,17 +1,16 @@
-import { Motion } from '@motionone/solid'
-import { type Component, createMemo, createSignal, For, onMount } from 'solid-js'
+import { type Component, createMemo, createSignal, createUniqueId, For } from 'solid-js'
 import { Button } from '~/components/ui/button'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
 import { closeCreator, createFolder, createNote, state } from '../store'
 import { collectFolders, entryNameError, findFolder, uniqueChildName } from '../tree'
 import { ensureMdExt } from '../vault/walk'
+import { OverlayDialog } from './ui/dialog'
 import './Overlay.css'
 
 // Floating window for creating a note/folder: choose the NAME and the
 // DESTINATION folder before anything is written. Mounted (keyed) by AppShell
 // only while state.creator is set, so its signals start fresh on every open.
 export const CreateDialog: Component<{ kind: 'note' | 'folder'; folder: string }> = (props) => {
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const isNote = props.kind === 'note'
   const suggested = isNote
     ? uniqueChildName(findFolder(state.tree, props.folder), 'Untitled', 'md').replace(/\.md$/i, '')
@@ -19,10 +18,7 @@ export const CreateDialog: Component<{ kind: 'note' | 'folder'; folder: string }
   const [name, setName] = createSignal(suggested)
   const [folder, setFolder] = createSignal(props.folder)
   let input: HTMLInputElement | undefined
-  onMount(() => {
-    input?.focus()
-    input?.select()
-  })
+  const previewId = createUniqueId()
 
   const folders = createMemo(() => collectFolders(state.tree))
   const destFolder = createMemo(() => findFolder(state.tree, folder()))
@@ -42,27 +38,28 @@ export const CreateDialog: Component<{ kind: 'note' | 'folder'; folder: string }
     if (ok) closeCreator()
   }
 
-  const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      void submit()
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      closeCreator()
-    }
-  }
-
   return (
-    <div class="ov-backdrop">
-      <button type="button" class="ov-dismiss" aria-label="Close" onClick={() => closeCreator()} />
-      <Motion.div
-        class="ov-panel ov-create bg-popover border border-border rounded-lg shadow-lg text-popover-foreground"
-        initial={reduce ? false : { opacity: 0, y: -10, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={reduce ? { duration: 0 } : { duration: 0.16, easing: [0.16, 1, 0.3, 1] }}
+    <OverlayDialog
+      onClose={closeCreator}
+      class="ov-create"
+      title={isNote ? 'New note' : 'New folder'}
+      titleClass="ov-create-title"
+      description={
+        isNote
+          ? 'Choose a name and destination folder for the note.'
+          : 'Choose a name and destination folder.'
+      }
+      descriptionClass="ov-create-desc"
+      initialFocus={() => input}
+      selectInitial
+    >
+      <form
+        class="ov-create-form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
       >
-        <h2 class="ov-create-title">{isNote ? 'New note' : 'New folder'}</h2>
-
         <label class="ov-field">
           <span class="ov-label">Name</span>
           <TextField>
@@ -70,8 +67,9 @@ export const CreateDialog: Component<{ kind: 'note' | 'folder'; folder: string }
               ref={input}
               value={name()}
               placeholder={isNote ? 'Untitled' : 'New folder'}
+              aria-describedby={previewId}
+              aria-invalid={error() != null}
               onInput={(e) => setName(e.currentTarget.value)}
-              onKeyDown={onKey}
             />
           </TextField>
         </label>
@@ -88,19 +86,24 @@ export const CreateDialog: Component<{ kind: 'note' | 'folder'; folder: string }
           </select>
         </label>
 
-        <p class="ov-preview" classList={{ bad: error() != null }}>
+        <p
+          id={previewId}
+          class="ov-preview"
+          classList={{ bad: error() != null }}
+          aria-live="polite"
+        >
           {error() ?? previewPath()}
         </p>
 
         <div class="ov-foot">
-          <Button variant="ghost" onClick={() => closeCreator()}>
+          <Button type="button" variant="ghost" onClick={() => closeCreator()}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={error() != null}>
+          <Button type="submit" disabled={error() != null}>
             Create
           </Button>
         </div>
-      </Motion.div>
-    </div>
+      </form>
+    </OverlayDialog>
   )
 }
