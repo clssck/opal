@@ -508,12 +508,12 @@ export const Settings: Component = () => {
                 <div class="settings-control settings-slider-control">
                   <Slider
                     class="settings-slider"
-                    aria-label="Fixed tab width"
-                    minValue={96}
-                    maxValue={260}
+                    aria-label={['Fixed tab width']}
+                    min={96}
+                    max={260}
                     step={4}
                     value={[state.settings.tabWidth]}
-                    onChange={(v) => setSetting('tabWidth', v[0])}
+                    onValueChange={({ value }) => setSetting('tabWidth', value[0])}
                   />
                   <span class="settings-val">{state.settings.tabWidth}px</span>
                 </div>
@@ -526,12 +526,12 @@ export const Settings: Component = () => {
                 <div class="settings-control settings-slider-control">
                   <Slider
                     class="settings-slider"
-                    aria-label="Maximum visible tabs before scrolling"
-                    minValue={1}
-                    maxValue={30}
+                    aria-label={['Maximum visible tabs before scrolling']}
+                    min={1}
+                    max={30}
                     step={1}
                     value={[state.settings.maxVisibleTabs]}
-                    onChange={(v) => setSetting('maxVisibleTabs', v[0])}
+                    onValueChange={({ value }) => setSetting('maxVisibleTabs', value[0])}
                   />
                   <span class="settings-val">{state.settings.maxVisibleTabs}</span>
                 </div>
@@ -611,12 +611,12 @@ export const Settings: Component = () => {
                 <div class="settings-control settings-slider-control">
                   <Slider
                     class="settings-slider"
-                    aria-label="Maximum open editors per pane"
-                    minValue={1}
-                    maxValue={60}
+                    aria-label={['Maximum open editors per pane']}
+                    min={1}
+                    max={60}
                     step={1}
                     value={[state.settings.tabOpenLimit]}
-                    onChange={(v) => setSetting('tabOpenLimit', v[0])}
+                    onValueChange={({ value }) => setSetting('tabOpenLimit', value[0])}
                   />
                   <span class="settings-val">{state.settings.tabOpenLimit}</span>
                 </div>
@@ -638,12 +638,12 @@ export const Settings: Component = () => {
               <div class="settings-control settings-slider-control">
                 <Slider
                   class="settings-slider"
-                  aria-label="Font size"
-                  minValue={12}
-                  maxValue={22}
+                  aria-label={['Font size']}
+                  min={12}
+                  max={22}
                   step={1}
                   value={[state.settings.fontSize]}
-                  onChange={(v) => setSetting('fontSize', v[0])}
+                  onValueChange={({ value }) => setSetting('fontSize', value[0])}
                 />
                 <span class="settings-val">{state.settings.fontSize}px</span>
               </div>
@@ -660,12 +660,12 @@ export const Settings: Component = () => {
               <div class="settings-control settings-slider-control">
                 <Slider
                   class="settings-slider"
-                  aria-label="Line width"
-                  minValue={560}
-                  maxValue={1100}
+                  aria-label={['Line width']}
+                  min={560}
+                  max={1100}
                   step={10}
                   value={[state.settings.lineWidth]}
-                  onChange={(v) => setSetting('lineWidth', v[0])}
+                  onValueChange={({ value }) => setSetting('lineWidth', value[0])}
                 />
                 <span class="settings-val">{state.settings.lineWidth}px</span>
               </div>
@@ -676,12 +676,12 @@ export const Settings: Component = () => {
               <div class="settings-control settings-slider-control">
                 <Slider
                   class="settings-slider"
-                  aria-label="Line height"
-                  minValue={1.3}
-                  maxValue={2.2}
+                  aria-label={['Line height']}
+                  min={1.3}
+                  max={2.2}
                   step={0.05}
                   value={[state.settings.lineHeight]}
-                  onChange={(v) => setSetting('lineHeight', v[0])}
+                  onValueChange={({ value }) => setSetting('lineHeight', value[0])}
                 />
                 <span class="settings-val">{state.settings.lineHeight.toFixed(2)}</span>
               </div>
@@ -692,12 +692,12 @@ export const Settings: Component = () => {
               <div class="settings-control settings-slider-control">
                 <Slider
                   class="settings-slider"
-                  aria-label="Heading scale"
-                  minValue={0.85}
-                  maxValue={1.4}
+                  aria-label={['Heading scale']}
+                  min={0.85}
+                  max={1.4}
                   step={0.05}
                   value={[state.settings.headingScale]}
-                  onChange={(v) => setSetting('headingScale', v[0])}
+                  onValueChange={({ value }) => setSetting('headingScale', value[0])}
                 />
                 <span class="settings-val">{state.settings.headingScale.toFixed(2)}×</span>
               </div>

@@ -13,7 +13,7 @@ export function editorThemeForFlavor(flavor: Flavor): Extension {
   return catppuccinEditorTheme(PALETTES[flavor], flavor !== 'latte')
 }
 
-// A complete Catppuccin theme for CodeMirror: chrome (EditorView.theme) plus
+// A complete palette-driven CodeMirror theme: chrome (EditorView.theme) plus
 // syntax token colors (HighlightStyle) for the Lezer markdown grammar. Built
 // from a Palette so it can swap live via a Compartment on flavor change. Kept as
 // one builder because both halves share the palette and ship together.

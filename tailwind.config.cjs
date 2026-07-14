@@ -7,8 +7,8 @@ module.exports = {
   corePlugins: { preflight: false },
   theme: {
     extend: {
-      // shadcn semantic tokens mapped onto Opal's flavor-aware CSS vars, so every
-      // solid-ui component inherits Catppuccin across all four flavors for free.
+      // shadcn-style semantic tokens map onto Opal's flavor-aware CSS vars, so
+      // shared UI components inherit every palette without flavor-specific CSS.
       colors: {
         border: 'var(--border)',
         input: 'var(--border)',

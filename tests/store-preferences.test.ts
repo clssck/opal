@@ -85,7 +85,7 @@ describe('store boot preferences', () => {
 
     const { state } = await bootStore()
 
-    expect(state.flavor).toBe('mocha')
+    expect(state.flavor).toBe('neutral')
     expect(state.mode).toBe('live')
     expect(state.leftWidth).toBe(280)
     expect(state.rightWidth).toBe(320)

@@ -1,6 +1,6 @@
-/* Dimmed, blurred backdrop. Kobalte renders it as a sibling of the panel inside
-   a portal, so a click anywhere on it counts as an interaction outside the modal
-   content and dismisses the dialog. */
+/* Dimmed, blurred backdrop. Ark renders it alongside the panel's Positioner
+   inside a portal, so a click anywhere on it counts as an interaction outside
+   the modal content and dismisses the dialog. */
 .ov-backdrop {
   position: fixed;
   inset: 0;
@@ -26,7 +26,7 @@
   background: var(--bg-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow);
   animation: ov-panel-in var(--dur) var(--ease-out);
 }
 

@@ -35,9 +35,11 @@
   width: 100%;
   text-align: left;
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  margin-bottom: 4px;
   transition: background var(--dur-fast) var(--ease);
+}
+
+.rsb-item + .rsb-item {
+  border-top: 1px solid var(--border);
 }
 
 .rsb-item:hover {

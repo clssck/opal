@@ -396,7 +396,7 @@ export const RightSidebar: Component = () => {
   return (
     <div class="rsb">
       <div class="rsb-tabs">
-        <Tabs value={tab()} onChange={(v) => select(v as Tab)}>
+        <Tabs value={tab()} onValueChange={({ value }) => select(value as Tab)}>
           <TabsList class="w-full">
             <For each={TABS}>
               {(t) => (

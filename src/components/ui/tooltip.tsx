@@ -1,39 +1,44 @@
-import type { PolymorphicProps } from '@kobalte/core/polymorphic'
-import * as TooltipPrimitive from '@kobalte/core/tooltip'
-import { type JSX, mergeProps, splitProps, type ValidComponent } from 'solid-js'
+import {
+  type TooltipContentProps as ArkTooltipContentProps,
+  Tooltip as TooltipPrimitive,
+  type TooltipRootProps,
+} from '@ark-ui/solid/tooltip'
+import { type JSX, mergeProps, splitProps } from 'solid-js'
+import { Portal } from 'solid-js/web'
 import { cn } from '../../lib/utils'
 
-const Tooltip = (props: TooltipPrimitive.TooltipRootProps) => {
+const Tooltip = (props: TooltipRootProps) => {
   const merged = mergeProps({ openDelay: 300 }, props)
   return <TooltipPrimitive.Root {...merged} />
 }
 
 const TooltipTrigger = TooltipPrimitive.Trigger
 
-type TooltipContentProps<T extends ValidComponent = 'div'> =
-  TooltipPrimitive.TooltipContentProps<T> & {
-    class?: string
-    children?: JSX.Element
-  }
+type TooltipContentProps = ArkTooltipContentProps & {
+  class?: string
+  children?: JSX.Element
+}
 
-const TooltipContent = <T extends ValidComponent = 'div'>(
-  props: PolymorphicProps<T, TooltipContentProps<T>>,
-) => {
-  const [local, rest] = splitProps(props as TooltipContentProps, ['class', 'children'])
+const TooltipContent = (props: TooltipContentProps) => {
+  const [local, rest] = splitProps(props, ['class', 'children'])
   return (
-    <TooltipPrimitive.Portal>
-      <TooltipPrimitive.Content
-        class={cn(
-          'z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow-md',
-          'data-[expanded]:animate-in data-[expanded]:fade-in-0 data-[closed]:animate-out data-[closed]:fade-out-0',
-          local.class,
-        )}
-        {...rest}
-      >
-        {local.children}
-        <TooltipPrimitive.Arrow />
-      </TooltipPrimitive.Content>
-    </TooltipPrimitive.Portal>
+    <Portal>
+      <TooltipPrimitive.Positioner>
+        <TooltipPrimitive.Content
+          class={cn(
+            'z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow-sm',
+            'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
+            local.class,
+          )}
+          {...rest}
+        >
+          {local.children}
+          <TooltipPrimitive.Arrow class="[--arrow-size:10px]">
+            <TooltipPrimitive.ArrowTip class="[--arrow-background:var(--bg-alt)] border-l border-t border-border" />
+          </TooltipPrimitive.Arrow>
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Positioner>
+    </Portal>
   )
 }
 

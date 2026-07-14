@@ -2,9 +2,10 @@
 // theme.css mirrors these as CSS custom properties for the DOM; JS consumers
 // (CodeMirror theme, canvas graph) read them from here.
 
-export type Flavor = 'latte' | 'frappe' | 'macchiato' | 'mocha' | 'github-dark'
+export type Flavor = 'neutral' | 'latte' | 'frappe' | 'macchiato' | 'mocha' | 'github-dark'
 
 export const FLAVORS: { id: Flavor; label: string; dark: boolean }[] = [
+  { id: 'neutral', label: 'Neutral', dark: true },
   { id: 'latte', label: 'Latte', dark: false },
   { id: 'frappe', label: 'Frappé', dark: true },
   { id: 'macchiato', label: 'Macchiato', dark: true },
@@ -43,6 +44,34 @@ export type CatppuccinColor =
 export type Palette = Record<CatppuccinColor, string>
 
 export const PALETTES: Record<Flavor, Palette> = {
+  neutral: {
+    rosewater: '#fafafa',
+    flamingo: '#d4d4d4',
+    pink: '#efa8ff',
+    mauve: '#ebebeb',
+    red: '#ffc6c1',
+    maroon: '#ffaeaa',
+    peach: '#ffb37f',
+    yellow: '#eec12f',
+    green: '#a6d2a2',
+    teal: '#83dac9',
+    sky: '#a0caff',
+    sapphire: '#83b7f5',
+    blue: '#a0caff',
+    lavender: '#d4d4d4',
+    text: '#fafafa',
+    subtext1: '#d4d4d4',
+    subtext0: '#a3a3a3',
+    overlay2: '#737373',
+    overlay1: '#525252',
+    overlay0: '#404040',
+    surface2: '#404040',
+    surface1: '#303030',
+    surface0: '#262626',
+    base: '#1b1b1b',
+    mantle: '#171717',
+    crust: '#0a0a0a',
+  },
   latte: {
     rosewater: '#dc8a78',
     flamingo: '#dd7878',
@@ -185,11 +214,16 @@ export const PALETTES: Record<Flavor, Palette> = {
   },
 }
 
-export const DEFAULT_FLAVOR: Flavor = 'mocha'
+export const DEFAULT_FLAVOR: Flavor = 'neutral'
 export const FLAVOR_STORAGE_KEY = 'opal-flavor'
 
 export function isFlavor(v: unknown): v is Flavor {
   return (
-    v === 'latte' || v === 'frappe' || v === 'macchiato' || v === 'mocha' || v === 'github-dark'
+    v === 'neutral' ||
+    v === 'latte' ||
+    v === 'frappe' ||
+    v === 'macchiato' ||
+    v === 'mocha' ||
+    v === 'github-dark'
   )
 }

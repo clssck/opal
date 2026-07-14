@@ -11,6 +11,10 @@
   );
 }
 
+html[data-flavor="neutral"] .start {
+  background-image: none;
+}
+
 .start-card {
   width: min(420px, 92vw);
   display: flex;
@@ -29,6 +33,10 @@
   line-height: 1;
   color: var(--accent);
   filter: drop-shadow(0 2px 12px color-mix(in srgb, var(--accent) 50%, transparent));
+}
+
+html[data-flavor="neutral"] .start-logo {
+  filter: none;
 }
 
 .start-card h1 {

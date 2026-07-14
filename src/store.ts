@@ -1488,12 +1488,13 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   const session = restored ?? createEmptyVaultSession(next.vaultId)
   const paneId = session.workspace.activeGroupId
   const preferences = session.preferences
+  const showPersistedSidebars = defaultSidebarOpen(window.innerWidth)
   batch(() => {
     setState('session', session)
     setState('activePaneId', paneId)
     setState('expanded', reconcile(expandedFolderRecord(preferences.expandedFolders)))
-    setState('ui', 'left', preferences.sidebar.leftOpen)
-    setState('ui', 'right', preferences.sidebar.rightOpen)
+    setState('ui', 'left', showPersistedSidebars && preferences.sidebar.leftOpen)
+    setState('ui', 'right', showPersistedSidebars && preferences.sidebar.rightOpen)
     setState('leftWidth', preferences.sidebar.leftWidth)
     setState('rightWidth', preferences.sidebar.rightWidth)
     setState('mode', preferences.viewMode)
@@ -2681,6 +2682,16 @@ export function setMode(mode: ViewMode): void {
 export function cycleMode(): void {
   const order: ViewMode[] = ['source', 'live', 'read']
   setMode(order[(order.indexOf(state.mode) + 1) % order.length])
+}
+
+// Crossing the narrow breakpoint changes only current visibility. Explicit
+// drawer toggles below remain user preferences and persist normally.
+export function syncSidebarVisibilityForViewport(narrow: boolean): void {
+  const preferred = state.session?.preferences.sidebar
+  batch(() => {
+    setState('ui', 'left', narrow ? false : (preferred?.leftOpen ?? true))
+    setState('ui', 'right', narrow ? false : (preferred?.rightOpen ?? true))
+  })
 }
 
 export function toggleLeft(): void {

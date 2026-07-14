@@ -9,6 +9,7 @@ import {
   setRightWidth,
   setSidebarWidthVar,
   state,
+  syncSidebarVisibilityForViewport,
   toggleLeft,
   toggleRight,
 } from '../store'
@@ -127,8 +128,12 @@ export const AppShell: Component = () => {
     warmShellChunks()
 
     const mq = window.matchMedia(`(max-width: ${NARROW_MAX}px)`)
-    setNarrow(mq.matches)
-    const onNarrowChange = (e: MediaQueryListEvent) => setNarrow(e.matches)
+    const syncNarrow = (isNarrow: boolean) => {
+      setNarrow(isNarrow)
+      syncSidebarVisibilityForViewport(isNarrow)
+    }
+    syncNarrow(mq.matches)
+    const onNarrowChange = (e: MediaQueryListEvent) => syncNarrow(e.matches)
     mq.addEventListener('change', onNarrowChange)
 
     // Escape closes an open drawer — but only once nothing higher (overlays,

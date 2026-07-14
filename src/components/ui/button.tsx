@@ -1,7 +1,6 @@
-import * as ButtonPrimitive from '@kobalte/core/button'
-import type { PolymorphicProps } from '@kobalte/core/polymorphic'
+import { ark, type HTMLArkProps } from '@ark-ui/solid/factory'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { splitProps, type ValidComponent } from 'solid-js'
+import { splitProps } from 'solid-js'
 import { cn } from '../../lib/utils'
 
 export const buttonVariants = cva(
@@ -9,10 +8,10 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:opacity-90',
+        default: 'bg-primary text-primary-foreground hover:bg-[var(--accent-hover)]',
         destructive: 'bg-destructive text-destructive-foreground hover:opacity-90',
         outline: 'border border-input bg-background hover:bg-accent hover:text-accent-foreground',
-        secondary: 'bg-secondary text-secondary-foreground hover:opacity-80',
+        secondary: 'bg-secondary text-secondary-foreground hover:bg-accent',
         ghost: 'hover:bg-accent hover:text-accent-foreground',
         link: 'text-primary underline-offset-4 hover:underline',
       },
@@ -30,17 +29,13 @@ export const buttonVariants = cva(
   },
 )
 
-type ButtonProps<T extends ValidComponent = 'button'> = ButtonPrimitive.ButtonRootProps<T> &
-  VariantProps<typeof buttonVariants> & {
-    class?: string
-  }
+type ButtonProps = HTMLArkProps<'button'> & VariantProps<typeof buttonVariants>
 
-const Button = <T extends ValidComponent = 'button'>(
-  props: PolymorphicProps<T, ButtonProps<T>>,
-) => {
-  const [local, rest] = splitProps(props as ButtonProps, ['class', 'variant', 'size'])
+const Button = (props: ButtonProps) => {
+  const [local, rest] = splitProps(props, ['class', 'variant', 'size', 'type'])
   return (
-    <ButtonPrimitive.Root
+    <ark.button
+      type={local.type ?? 'button'}
       class={cn(buttonVariants({ variant: local.variant, size: local.size }), local.class)}
       {...rest}
     />

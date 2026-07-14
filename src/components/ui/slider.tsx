@@ -1,25 +1,27 @@
-import type { PolymorphicProps } from '@kobalte/core/polymorphic'
-import * as SliderPrimitive from '@kobalte/core/slider'
-import { splitProps, type ValidComponent } from 'solid-js'
+import { Slider as SliderPrimitive } from '@ark-ui/solid/slider'
+import { splitProps } from 'solid-js'
 import { cn } from '../../lib/utils'
 
-type SliderProps<T extends ValidComponent = 'div'> = SliderPrimitive.SliderRootProps<T> & {
-  class?: string
-}
+type SliderProps = SliderPrimitive.RootProps
 
-const Slider = <T extends ValidComponent = 'div'>(props: PolymorphicProps<T, SliderProps<T>>) => {
-  const [local, rest] = splitProps(props as SliderProps, ['class'])
+const Slider = (props: SliderProps) => {
+  const [local, rest] = splitProps(props, ['class'])
   return (
     <SliderPrimitive.Root
       class={cn('relative flex w-full touch-none select-none items-center', local.class)}
       {...rest}
     >
-      <SliderPrimitive.Track class="relative h-2 grow rounded-full bg-secondary">
-        <SliderPrimitive.Fill class="absolute h-full rounded-full bg-primary" />
-        <SliderPrimitive.Thumb class="-top-1 block h-4 w-4 rounded-full border border-primary bg-background outline-none ring-ring transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50">
-          <SliderPrimitive.Input />
+      <SliderPrimitive.Control class="relative flex w-full touch-none select-none items-center">
+        <SliderPrimitive.Track class="relative h-1.5 grow rounded-sm bg-secondary">
+          <SliderPrimitive.Range class="absolute h-full rounded-sm bg-primary" />
+        </SliderPrimitive.Track>
+        <SliderPrimitive.Thumb
+          index={0}
+          class="-top-1 block h-3.5 w-3.5 rounded-sm border border-[var(--border-strong)] bg-background shadow-sm outline-none ring-ring transition-colors focus-visible:ring-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+        >
+          <SliderPrimitive.HiddenInput />
         </SliderPrimitive.Thumb>
-      </SliderPrimitive.Track>
+      </SliderPrimitive.Control>
     </SliderPrimitive.Root>
   )
 }

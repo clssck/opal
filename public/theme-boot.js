@@ -3,9 +3,9 @@
 // allowance for scripts.
 ; (function() {
   try {
-    var f = localStorage.getItem('opal-flavor') || 'mocha'
+    var f = localStorage.getItem('opal-flavor') || 'neutral'
     document.documentElement.setAttribute('data-flavor', f)
   } catch (e) {
-    document.documentElement.setAttribute('data-flavor', 'mocha')
+    document.documentElement.setAttribute('data-flavor', 'neutral')
   }
 })()

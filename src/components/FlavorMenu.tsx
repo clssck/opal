@@ -12,7 +12,7 @@ import { FLAVORS, PALETTES } from '../theme/catppuccin'
 import './FlavorMenu.css'
 
 export const FlavorMenu: Component = () => (
-  <DropdownMenu placement="bottom-end">
+  <DropdownMenu positioning={{ placement: 'bottom-end' }}>
     <DropdownMenuTrigger
       class={buttonVariants({ variant: 'ghost', size: 'icon' })}
       title="Theme"
@@ -23,7 +23,7 @@ export const FlavorMenu: Component = () => (
     <DropdownMenuContent>
       <For each={FLAVORS}>
         {(f) => (
-          <DropdownMenuItem class="gap-2.5" onSelect={() => setFlavor(f.id)}>
+          <DropdownMenuItem value={f.id} class="gap-2.5" onSelect={() => setFlavor(f.id)}>
             <span
               class="flavor-swatch"
               style={{ background: PALETTES[f.id].base, 'border-color': PALETTES[f.id].surface2 }}

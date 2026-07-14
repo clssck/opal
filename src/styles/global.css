@@ -84,26 +84,35 @@ select {
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  justify-content: center;
+  min-height: 34px;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
   transition:
     background var(--dur-fast) var(--ease),
-    transform var(--dur-fast) var(--ease);
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 .btn:hover {
+  border-color: var(--border-strong);
   background: var(--surface-hover);
 }
 .btn:active {
-  transform: translateY(1px);
+  background: var(--surface-active);
 }
 .btn-primary {
+  border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
 }
 .btn-primary:hover {
+  border-color: var(--accent-hover);
   background: var(--accent-hover);
 }
 
