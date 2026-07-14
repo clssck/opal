@@ -5,18 +5,7 @@
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  animation: graph-fade var(--dur) var(--ease-out);
 }
-
-@keyframes graph-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 .graph-header {
   flex: 0 0 auto;
   height: var(--topbar-h);

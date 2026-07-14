@@ -13,14 +13,32 @@ function selectionTouchesRange(state: EditorState, from: number, to: number): bo
   return false
 }
 
+function indexCommentEnds(comments: CommentLine[]): Map<string, number[]> {
+  const endIndices = new Map<string, number[]>()
+  for (let i = 0; i < comments.length; i++) {
+    const end = comments[i].end
+    if (!end) continue
+    const indices = endIndices.get(end)
+    if (indices) indices.push(i)
+    else endIndices.set(end, [i])
+  }
+  return endIndices
+}
+
 export function revealedCommentLines(state: EditorState, comments: CommentLine[]): boolean[] {
   const reveal = new Array<boolean>(comments.length).fill(false)
   const usedEnd = new Set<number>()
+  const endIndices = indexCommentEnds(comments)
+  const nextEnd = new Map<string, number>()
 
   for (let i = 0; i < comments.length; i++) {
     const comment = comments[i]
     if (!comment.begin) continue
-    const endIndex = matchingCommentEnd(comments, usedEnd, i, comment.begin)
+    const indices = endIndices.get(comment.begin)
+    let cursor = nextEnd.get(comment.begin) ?? 0
+    while (indices && cursor < indices.length && indices[cursor] <= i) cursor++
+    const endIndex = indices?.[cursor] ?? -1
+    nextEnd.set(comment.begin, endIndex >= 0 ? cursor + 1 : cursor)
     if (endIndex >= 0) {
       usedEnd.add(endIndex)
       if (selectionTouchesRange(state, comment.from, comments[endIndex].to)) {
@@ -34,17 +52,6 @@ export function revealedCommentLines(state: EditorState, comments: CommentLine[]
 
   revealStandaloneComments(state, comments, usedEnd, reveal)
   return reveal
-}
-
-function matchingCommentEnd(
-  comments: CommentLine[],
-  usedEnd: Set<number>,
-  startIndex: number,
-  begin: string,
-): number {
-  return comments.findIndex((comment, index) => {
-    return index > startIndex && !usedEnd.has(index) && comment.end === begin
-  })
 }
 
 function revealStandaloneComments(

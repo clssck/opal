@@ -198,7 +198,6 @@ const taskWidgetDetachers = new WeakMap<HTMLElement, () => void>()
 class TaskWidget extends WidgetType {
   constructor(
     readonly status: TaskStatus,
-    readonly line: number,
     readonly owner: LivePreviewOwner,
   ) {
     super()
@@ -206,7 +205,6 @@ class TaskWidget extends WidgetType {
   eq(other: TaskWidget): boolean {
     return (
       other.status === this.status &&
-      other.line === this.line &&
       other.owner.path === this.owner.path &&
       other.owner.groupId === this.owner.groupId
     )
@@ -215,11 +213,17 @@ class TaskWidget extends WidgetType {
     const el = document.createElement('span')
     el.className = 'cm-lp-task'
     el.dataset.status = this.status
-    el.dataset.taskLine = String(this.line)
-    const detach = attachTaskStatusMenu(
-      el,
-      taskStatusMenuTarget(this.owner.path, this.line, this.status),
-    )
+    const detach = attachTaskStatusMenu(el, () => {
+      if (!el.isConnected) return null
+      const editorView = EditorView.findFromDOM(el)
+      if (!editorView) return null
+      const pos = editorView.posAtDOM(el)
+      return taskStatusMenuTarget(
+        this.owner.path,
+        editorView.state.doc.lineAt(pos).number - 1,
+        this.status,
+      )
+    })
     taskWidgetDetachers.set(el, detach)
     return el
   }
@@ -422,6 +426,13 @@ interface PendingReplace extends TextRange {
 type FrontmatterRange = { to: number; closeTo: number } | null
 type SyntaxTreeSnapshot = ReturnType<typeof syntaxTree>
 
+interface CodeFenceRange extends TextRange {
+  openFrom: number
+  openTo: number
+  closeFrom?: number
+  closeTo?: number
+}
+
 let frontmatterRangeCache: { doc: Text; value: FrontmatterRange } | null = null
 let protectedRangesCache: { tree: SyntaxTreeSnapshot; value: TextRange[] } | null = null
 let blockMathRangesCache: {
@@ -432,6 +443,11 @@ let blockMathRangesCache: {
 let commentLinesCache: { doc: Text; tree: SyntaxTreeSnapshot; value: CommentLine[] } | null = null
 let dataviewBlocksCache: { doc: Text; value: DataviewBlock[] } | null = null
 let tableRangesCache: { doc: Text; value: TextRange[] } | null = null
+let codeFenceRangesCache: {
+  doc: Text
+  tree: SyntaxTreeSnapshot
+  value: CodeFenceRange[]
+} | null = null
 
 // Line numbers (1-based) touched by any selection range; their marks stay raw.
 function activeLines(view: EditorView): Set<number> {
@@ -450,6 +466,18 @@ function sameNumberSet(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean 
     if (!b.has(value)) return false
   }
   return true
+}
+
+function visibleActiveLines(view: EditorView, active: ReadonlySet<number>): Set<number> {
+  const visible = new Set<number>()
+  for (const range of view.visibleRanges) {
+    const first = view.state.doc.lineAt(range.from).number
+    const last = view.state.doc.lineAt(range.to).number
+    for (let line = first; line <= last; line++) {
+      if (active.has(line)) visible.add(line)
+    }
+  }
+  return visible
 }
 
 // The leading YAML block: line 1 is exactly '---' and a later line is '---'
@@ -743,7 +771,7 @@ function scanTasks(
     replaces.push({
       from: markerFrom,
       to: markerTo,
-      deco: Decoration.replace({ widget: new TaskWidget(status, line.number - 1, owner) }),
+      deco: Decoration.replace({ widget: new TaskWidget(status, owner) }),
     })
     if (status === 'done') marks.push(taskDoneLine.range(line.from))
     else if (status === 'cancelled') marks.push(taskCancelledLine.range(line.from))
@@ -989,10 +1017,16 @@ function livePreviewPlugin(resolveOwner: LivePreviewOwnerResolver): Extension {
 
         const active = activeLines(update.view)
         const tree = syntaxTree(update.state)
-        if (tree === this.tree && sameNumberSet(active, this.active)) return
+        const shouldRebuild =
+          tree !== this.tree ||
+          !sameNumberSet(
+            visibleActiveLines(update.view, active),
+            visibleActiveLines(update.view, this.active),
+          )
         this.tree = tree
         this.active = active
-        this.decorations = buildDecorations(update.view, resolveOwner, this.active)
+        if (shouldRebuild)
+          this.decorations = buildDecorations(update.view, resolveOwner, this.active)
       }
     },
     { decorations: (plugin) => plugin.decorations },
@@ -1185,6 +1219,8 @@ function collectTableRanges(state: EditorState): TextRange[] {
 // (sanitized — it embeds note-controlled field values); the caret entering the
 // block reveals the raw query. Re-renders on index change (other notes edited),
 // with a render token so a stale async result can't clobber a newer render.
+const dataviewRenderedHtml = new WeakMap<HTMLElement, string>()
+
 class DataviewWidget extends WidgetType {
   private unsub?: () => void
   private token = 0
@@ -1200,7 +1236,7 @@ class DataviewWidget extends WidgetType {
   private async render(div: HTMLElement): Promise<void> {
     const t = ++this.token
     div.className = 'cm-lp-dataview'
-    div.textContent = '\u2026'
+    if (!div.hasChildNodes()) div.textContent = '\u2026'
     const md = getMetadata()
     if (!md) {
       div.textContent = 'Dataview: index unavailable'
@@ -1210,13 +1246,19 @@ class DataviewWidget extends WidgetType {
       const result = runQuery(this.query, await md.pages())
       if (t !== this.token) return
       if (result.ok) {
-        div.innerHTML = DOMPurify.sanitize(result.html, { ADD_TAGS: ['eq', 'eqn'] })
+        const html = DOMPurify.sanitize(result.html, { ADD_TAGS: ['eq', 'eqn'] })
+        if (html !== dataviewRenderedHtml.get(div)) {
+          dataviewRenderedHtml.set(div, html)
+          div.innerHTML = html
+        }
       } else {
+        dataviewRenderedHtml.delete(div)
         div.classList.add('cm-lp-dataview-error')
         div.textContent = result.error
       }
     } catch {
       if (t === this.token) {
+        dataviewRenderedHtml.delete(div)
         div.classList.add('cm-lp-dataview-error')
         div.textContent = 'Dataview query failed'
       }
@@ -1298,39 +1340,62 @@ function tableRender(resolveOwner: LivePreviewOwnerResolver): Extension {
 // in a padded box (Obsidian-style), revealed while the cursor is anywhere in the
 // block (so the markers are editable). inclusiveEnd/inclusiveStart:false stop the
 // fence's block replace from swallowing the adjacent code line's background. FACET.
-const codeFenceHide = EditorView.decorations.compute(['doc', 'selection'], (state) => {
-  const decorations: Range<Decoration>[] = []
-  syntaxTree(state).iterate({
+function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
+  const { doc } = state
+  const tree = syntaxTree(state)
+  if (codeFenceRangesCache?.doc === doc && codeFenceRangesCache.tree === tree) {
+    return codeFenceRangesCache.value
+  }
+
+  const ranges: CodeFenceRange[] = []
+  tree.iterate({
     enter: (node) => {
       if (node.name !== 'FencedCode') return
-      const startLn = state.doc.lineAt(node.from).number
-      const open = state.doc.line(startLn)
-      // Dataview blocks are replaced wholesale by dataviewRender — skip them.
+      const startLine = doc.lineAt(node.from).number
+      const open = doc.line(startLine)
       if (/^\s*(`{3,}|~{3,})\s*dataview\b/i.test(open.text)) return false
-      if (state.selection.ranges.some((r) => r.from <= node.to && r.to >= node.from)) return false
       const opener = /^\s*(`{3,}|~{3,})/.exec(open.text)
       if (!opener) return false
-      decorations.push(
-        Decoration.replace({ block: true, inclusiveEnd: false }).range(
-          open.from,
-          Math.min(open.to + 1, state.doc.length),
-        ),
-      )
-      const endLn = lineNumberAtEnd(state, node.from, node.to)
-      const close = state.doc.line(endLn)
+
+      const range: CodeFenceRange = {
+        from: node.from,
+        to: node.to,
+        openFrom: open.from,
+        openTo: Math.min(open.to + 1, doc.length),
+      }
+      const endLine = lineNumberAtEnd(state, node.from, node.to)
+      const close = doc.line(endLine)
       if (
-        endLn !== startLn &&
+        endLine !== startLine &&
         new RegExp(`^\\s*${opener[1][0]}{${opener[1].length},}\\s*$`).test(close.text)
-      )
-        decorations.push(
-          Decoration.replace({ block: true, inclusiveStart: false }).range(
-            close.from,
-            Math.min(close.to + 1, state.doc.length),
-          ),
-        )
+      ) {
+        range.closeFrom = close.from
+        range.closeTo = Math.min(close.to + 1, doc.length)
+      }
+      ranges.push(range)
       return false
     },
   })
+  codeFenceRangesCache = { doc, tree, value: ranges }
+  return ranges
+}
+
+const codeFenceHide = EditorView.decorations.compute(['doc', 'selection'], (state) => {
+  const decorations: Range<Decoration>[] = []
+  for (const range of collectCodeFenceRanges(state)) {
+    if (state.selection.ranges.some((r) => r.from <= range.to && r.to >= range.from)) continue
+    decorations.push(
+      Decoration.replace({ block: true, inclusiveEnd: false }).range(range.openFrom, range.openTo),
+    )
+    if (range.closeFrom !== undefined && range.closeTo !== undefined) {
+      decorations.push(
+        Decoration.replace({ block: true, inclusiveStart: false }).range(
+          range.closeFrom,
+          range.closeTo,
+        ),
+      )
+    }
+  }
   return decorations.length > 0 ? Decoration.set(decorations, true) : Decoration.none
 })
 

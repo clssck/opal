@@ -18,6 +18,7 @@ import {
   createResource,
   createSignal,
   For,
+  on,
   onCleanup,
   Show,
 } from 'solid-js'
@@ -114,23 +115,51 @@ export const RightSidebar: Component = () => {
     return fm ? Object.entries(fm) : []
   })
 
-  const [backlinks] = createResource(
+  const [backlinks, { mutate: cacheBacklinks }] = createResource(
     () => (tab() === 'backlinks' ? { path: activePath(), v: state.indexVersion } : null),
     async (s) => (s.path ? ((await getMetadata()?.backlinks(s.path)) ?? []) : []),
   )
-  const [tags] = createResource(
+  const [tags, { mutate: cacheTags }] = createResource(
     () => (tab() === 'tags' ? state.indexVersion : null),
     async () => (await getMetadata()?.tags()) ?? [],
   )
 
-  // Focus: every vault task, grouped relative to today. Keyed on indexVersion
-  // only while the Focus tab is visible so inactive sidebar tabs do not wake the
-  // metadata worker on every index update. `today` is captured once — it never
-  // changes during the panel's life.
   const today = localToday()
-  const [tasks] = createResource(
+  const [tasks, { mutate: cacheTasks }] = createResource(
     () => (tab() === 'focus' ? state.indexVersion : null),
     async () => (await getMetadata()?.tasks()) ?? [],
+  )
+
+  // Warm inactive metadata tabs once after initial indexing. Their normal
+  // resources remain visibility-keyed, so later autosaves refresh only the
+  // panel the user is actually looking at.
+  createEffect(
+    on(
+      () => state.index.done,
+      (done) => {
+        if (!done) return
+        const metadata = getMetadata()
+        if (!metadata) return
+        const active = tab()
+        const path = activePath()
+        void Promise.all([
+          active === 'backlinks'
+            ? Promise.resolve(null)
+            : path
+              ? metadata.backlinks(path)
+              : Promise.resolve([]),
+          active === 'tags' ? Promise.resolve(null) : metadata.tags(),
+          active === 'focus' ? Promise.resolve(null) : metadata.tasks(),
+        ])
+          .then(([nextBacklinks, nextTags, nextTasks]) => {
+            if (nextBacklinks && tab() !== 'backlinks' && activePath() === path)
+              cacheBacklinks(nextBacklinks)
+            if (nextTags && tab() !== 'tags') cacheTags(nextTags)
+            if (nextTasks && tab() !== 'focus') cacheTasks(nextTasks)
+          })
+          .catch(() => undefined)
+      },
+    ),
   )
   const groups = createMemo(() => focusGroups(tasks() ?? [], today))
   const [focusFilter, setFocusFilter] = createSignal<'today' | 'overdue' | 'unplanned'>('today')
@@ -177,7 +206,10 @@ export const RightSidebar: Component = () => {
 
       <div class="rsb-body">
         <Show when={tab() === 'backlinks'}>
-          <Show when={!backlinks.loading} fallback={<p class="rsb-empty">Loading…</p>}>
+          <Show
+            when={backlinks.latest !== undefined || !backlinks.loading}
+            fallback={<p class="rsb-empty">Loading…</p>}
+          >
             <For each={backlinks() ?? []} fallback={<p class="rsb-empty">No backlinks</p>}>
               {(b) => (
                 <button type="button" class="rsb-item" onClick={() => void openFile(b.from)}>
@@ -217,19 +249,24 @@ export const RightSidebar: Component = () => {
         </Show>
 
         <Show when={tab() === 'tags'}>
-          <For each={tags() ?? []} fallback={<p class="rsb-empty">No tags</p>}>
-            {(t) => (
-              <button
-                type="button"
-                class="rsb-tag"
-                title={`Search #${t.tag}`}
-                onClick={() => searchTag(t.tag)}
-              >
-                <span class="rsb-tag-name">#{t.tag}</span>
-                <span class="rsb-count">{t.count}</span>
-              </button>
-            )}
-          </For>
+          <Show
+            when={tags.latest !== undefined || !tags.loading}
+            fallback={<p class="rsb-empty">Loading…</p>}
+          >
+            <For each={tags() ?? []} fallback={<p class="rsb-empty">No tags</p>}>
+              {(t) => (
+                <button
+                  type="button"
+                  class="rsb-tag"
+                  title={`Search #${t.tag}`}
+                  onClick={() => searchTag(t.tag)}
+                >
+                  <span class="rsb-tag-name">#{t.tag}</span>
+                  <span class="rsb-count">{t.count}</span>
+                </button>
+              )}
+            </For>
+          </Show>
         </Show>
 
         <Show when={tab() === 'properties'}>

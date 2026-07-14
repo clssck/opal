@@ -6,7 +6,6 @@ import {
   For,
   lazy,
   Match,
-  on,
   onCleanup,
   Show,
   Suspense,
@@ -21,7 +20,6 @@ import {
 } from '../paneGeometry'
 import {
   activeDocument,
-  activePath,
   activeTab,
   closePane,
   resizePaneSplit,
@@ -227,8 +225,6 @@ const PaneSplit: Component<{ node: () => PaneLayoutSplit }> = (props) => {
 }
 
 const PaneLeaf: Component<{ groupId: string }> = (props) => {
-  let contentEl: HTMLDivElement | undefined
-
   const isActive = () => state.activePaneId === props.groupId
   const activate = (): void => {
     if (!isActive()) setActivePane(props.groupId)
@@ -237,22 +233,6 @@ const PaneLeaf: Component<{ groupId: string }> = (props) => {
     const tab = activeTab(props.groupId)
     return tab ? tabDomId(tab.id) : undefined
   }
-
-  // One-shot fade when this pane's open note or the view mode changes — mirrors
-  // the pre-split .opal-main fade, now scoped per pane. Reduced-motion zeroes it
-  // globally (theme media query).
-  createEffect(
-    on(
-      () => [activePath(props.groupId), state.mode],
-      () => {
-        const el = contentEl
-        if (!el) return
-        el.classList.remove('opal-fade')
-        requestAnimationFrame(() => el.classList.add('opal-fade'))
-      },
-      { defer: true },
-    ),
-  )
 
   return (
     <section
@@ -269,7 +249,7 @@ const PaneLeaf: Component<{ groupId: string }> = (props) => {
         <TabStrip group={props.groupId} />
         <PaneControls groupId={props.groupId} />
       </div>
-      <div class="opal-pane-content" ref={contentEl}>
+      <div class="opal-pane-content">
         <Show when={activeDocument(props.groupId)} fallback={<EmptyState />}>
           <Suspense fallback={null}>
             <Show when={state.mode === 'read'} fallback={<EditorPane group={props.groupId} />}>

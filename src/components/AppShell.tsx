@@ -155,7 +155,6 @@ export const AppShell: Component = () => {
       window.removeEventListener('keydown', onEscapeCapture, true)
     })
   })
-
   // Drag a handle to resize the adjacent sidebar live. Window listeners (not
   // pointer capture) keep the drag alive past the handle; move events only update
   // a pending width, then one rAF writes the CSS var. Solid state and localStorage

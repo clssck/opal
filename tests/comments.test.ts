@@ -61,6 +61,24 @@ describe('revealedCommentLines', () => {
     expect(revealComments(doc, comments, endTo + 1)).toEqual([false, false])
   })
 
+  it('pairs repeated marker names with the first unused matching end', () => {
+    const begin = '%% Begin Waypoint %%'
+    const end = '%% End Waypoint %%'
+    const doc = [begin, 'first', end, begin, 'second', end].join('\n')
+    const firstBegin = doc.indexOf(begin)
+    const firstEnd = doc.indexOf(end)
+    const secondBegin = doc.indexOf(begin, firstBegin + begin.length)
+    const secondEnd = doc.indexOf(end, firstEnd + end.length)
+    const comments: CommentLine[] = [
+      { from: firstBegin, to: firstBegin + begin.length, begin: 'waypoint' },
+      { from: firstEnd, to: firstEnd + end.length, end: 'waypoint' },
+      { from: secondBegin, to: secondBegin + begin.length, begin: 'waypoint' },
+      { from: secondEnd, to: secondEnd + end.length, end: 'waypoint' },
+    ]
+
+    expect(revealComments(doc, comments, doc.indexOf('second'))).toEqual([false, false, true, true])
+  })
+
   it('reveals standalone comments only when a cursor or selection endpoint touches them', () => {
     const marker = '%% waypoint %%'
     const doc = ['before', marker, 'after'].join('\n')

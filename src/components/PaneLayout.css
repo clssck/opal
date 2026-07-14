@@ -185,23 +185,6 @@
   position: relative;
 }
 
-/* Per-pane one-shot fade when its open note or the view mode changes. Re-armed
-   from PaneLayout by toggling .opal-fade; reduced-motion zeroes --dur globally. */
-.opal-pane-content.opal-fade {
-  animation: opal-pane-fade var(--dur) var(--ease-out);
-}
-
-@keyframes opal-pane-fade {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 /* ---- Narrow pane switcher --------------------------------------------- */
 .opal-pane-switcher {
   flex: 0 0 auto;
