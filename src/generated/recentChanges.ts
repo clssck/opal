@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
+    summary: 'Preview standalone images',
+    pullRequest: null,
+  },
+  {
     summary: 'Preserve scroll while typing',
     pullRequest: null,
   },
   {
     summary: 'Publish nested discovery updates',
-    pullRequest: null,
-  },
-  {
-    summary: 'Prevent sidebar refresh suspension',
     pullRequest: null,
   },
 ]
