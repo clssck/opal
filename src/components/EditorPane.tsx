@@ -309,7 +309,14 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
       if (update.docChanged && !applyingExternal && currentPath) {
         const text = update.state.doc.toString()
         const document = documentForPath(currentPath)
-        if (document && setDocContent(currentPath, text, document.revision)) lastContent = text
+        const previousContent = lastContent
+        // Solid store observers can run synchronously inside setDocContent.
+        // Mark the editor value current before publishing so the store->editor
+        // effect never echoes a keystroke as a full-document replacement.
+        lastContent = text
+        if (!document || !setDocContent(currentPath, text, document.revision)) {
+          lastContent = previousContent
+        }
       }
       if (update.selectionSet || update.docChanged) scheduleViewCapture()
     }),
@@ -406,6 +413,10 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
       return
     }
     if (content === lastContent) return
+    if (editorView.state.doc.toString() === content) {
+      lastContent = content
+      return
+    }
     applyingExternal = true
     const selection = editorView.state.selection.main
     editorView.dispatch({
