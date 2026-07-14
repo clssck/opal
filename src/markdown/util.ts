@@ -29,6 +29,18 @@ export const IMAGE_EXTENSIONS: readonly string[] = [
   'ico',
 ]
 
+export const IMAGE_MIME_TYPES: Readonly<Record<string, string>> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  ico: 'image/x-icon',
+}
+
 export function extensionOf(path: string): string {
   const slash = path.lastIndexOf('/')
   const dot = path.lastIndexOf('.')

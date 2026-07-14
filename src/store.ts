@@ -1,5 +1,6 @@
 import { batch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
+import { isImagePath } from './markdown/util'
 import { MetadataClient, MetadataClientError } from './metadata'
 import type { IndexProgress, TaskStatus } from './metadata/types'
 import type { InstalledServiceWorkerUpdate } from './pwa/runtime'
@@ -24,7 +25,7 @@ import {
   folderNotePath,
   reduceDiscoveryTree,
 } from './tree'
-import type { TAbstractFile, TFolder } from './types'
+import type { FileStat, TAbstractFile, TFolder } from './types'
 import {
   ConflictError,
   classifyMoveRecovery,
@@ -1080,6 +1081,37 @@ async function prepareStablePrune(tree: TFolder): Promise<VaultSessionEnvelope |
   return null
 }
 
+function createImageDocumentSession(path: string, baseStat: FileStat): DocumentSession {
+  return {
+    path,
+    content: '',
+    revision: 0,
+    savedRevision: 0,
+    baseStat,
+    conflict: null,
+  }
+}
+
+function hydrateImageDocument(path: string, current: DocumentSession, stat: FileStat | null): void {
+  if (stat === null) throw new DOMException(`Missing: ${path}`, 'NotFoundError')
+  if (
+    hydratedPaths.has(path) &&
+    sameStat(current.baseStat, stat) &&
+    current.content === '' &&
+    current.revision === 0 &&
+    current.savedRevision === 0 &&
+    current.conflict === null
+  ) {
+    return
+  }
+  const latestSession = state.session
+  if (!latestSession || !documentForPath(path)) return
+  const next = cloneSession(latestSession)
+  next.workspace.documents[path] = createImageDocumentSession(path, stat)
+  hydratedPaths.add(path)
+  replaceSession(next)
+}
+
 interface PreparedOpenDocument {
   document: DocumentSession
   notice: string | null
@@ -1089,8 +1121,12 @@ async function prepareOpenDocument(path: string): Promise<PreparedOpenDocument> 
   const currentAdapter = adapter
   const session = state.session
   if (!currentAdapter || !session) throw new Error('No vault is open.')
-  const draft = Object.hasOwn(session.drafts, path) ? session.drafts[path] : undefined
   const stat = await currentAdapter.stat(path)
+  if (isImagePath(path)) {
+    if (stat === null) throw new DOMException(`Missing: ${path}`, 'NotFoundError')
+    return { document: createImageDocumentSession(path, stat), notice: null }
+  }
+  const draft = Object.hasOwn(session.drafts, path) ? session.drafts[path] : undefined
   if (stat === null) {
     if (!draft) throw new DOMException(`Missing: ${path}`, 'NotFoundError')
     const revision = Math.max(1, draft.revision)
@@ -1601,6 +1637,10 @@ async function hydrateDocument(path: string): Promise<void> {
     adapter !== currentAdapter ||
     documentForPath(path)?.revision !== revision
   ) {
+    return
+  }
+  if (isImagePath(path)) {
+    hydrateImageDocument(path, current, stat)
     return
   }
   if (stat === null) {

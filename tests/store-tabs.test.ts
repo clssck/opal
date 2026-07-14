@@ -649,6 +649,31 @@ describe('persisted workspace continuity store', () => {
     vi.clearAllMocks()
   })
 
+  it('opens image tabs without decoding binary files as text documents', async () => {
+    const adapter = await emptyVault('image-tab')
+    const path = 'Assets/preview.png'
+    const initialStat = statFor('binary-image', 1)
+    adapter.files.set(path, { content: 'binary-image', stat: initialStat })
+
+    expect(await openFile(path, { preview: false })).toBe(true)
+    expect(activePath()).toBe(path)
+    expect(adapter.readCounts.get(path)).toBeUndefined()
+    expect(activeDocument()).toMatchObject({
+      path,
+      content: '',
+      revision: 0,
+      savedRevision: 0,
+      baseStat: initialStat,
+      conflict: null,
+    })
+
+    const changedStat = statFor('changed-binary-image', 2)
+    adapter.files.set(path, { content: 'changed-binary-image', stat: changedStat })
+    expect(await openFile(path, { preview: false })).toBe(true)
+    expect(adapter.readCounts.get(path)).toBeUndefined()
+    expect(activeDocument()?.baseStat).toEqual(changedStat)
+  })
+
   it('freezes and resumes editor and vault mutations', async () => {
     const adapter = await emptyVault('mutation-freeze')
     adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })

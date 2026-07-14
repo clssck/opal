@@ -14,7 +14,7 @@ import DOMPurify from 'dompurify'
 import katex from 'katex'
 import { runQuery } from '../dataview'
 import { renderDocument } from '../markdown'
-import { extensionOf, isImagePath } from '../markdown/util'
+import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from '../markdown/util'
 import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
 import { resolveLink } from '../metadata/resolve'
 import type { TaskStatus } from '../metadata/types'
@@ -83,16 +83,6 @@ class WikilinkWidget extends WidgetType {
     return span
   }
 }
-const IMAGE_MIME: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  svg: 'image/svg+xml',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  avif: 'image/avif',
-}
 // Resolved vault path -> a shared load promise, so concurrent widgets for the same
 // image reuse one object URL (no duplicate blobs). Session-cached, never re-fetched.
 const imageBlobs = new Map<string, Promise<string | null>>()
@@ -129,7 +119,9 @@ function loadImageBlob(path: string, ext: string): Promise<string | null> {
   if (cached) return cached
   const p = adapter
     .readBinary(path)
-    .then(({ data }) => URL.createObjectURL(new Blob([data], { type: IMAGE_MIME[ext] ?? '' })))
+    .then(({ data }) =>
+      URL.createObjectURL(new Blob([data], { type: IMAGE_MIME_TYPES[ext] ?? '' })),
+    )
     .catch(() => {
       imageBlobs.delete(path) // don't cache failures — allow a later retry
       return null

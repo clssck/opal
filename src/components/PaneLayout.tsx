@@ -11,6 +11,7 @@ import {
   Suspense,
   Switch,
 } from 'solid-js'
+import { isImagePath } from '../markdown/util'
 import {
   containsSplit,
   orderedPaneGroupIds,
@@ -35,6 +36,7 @@ import {
   type PaneLayoutNode,
   type PaneLayoutSplit,
 } from '../workspace/types'
+import { ImagePreview } from './ImagePreview'
 import { focusPaneActiveTab, TabStrip, tabDomId, tabPanelDomId } from './TabStrip'
 import './PaneLayout.css'
 
@@ -252,9 +254,14 @@ const PaneLeaf: Component<{ groupId: string }> = (props) => {
       <div class="opal-pane-content">
         <Show when={activeDocument(props.groupId)} fallback={<EmptyState />}>
           <Suspense fallback={null}>
-            <Show when={state.mode === 'read'} fallback={<EditorPane group={props.groupId} />}>
-              <ReadingView group={props.groupId} />
-            </Show>
+            <Switch fallback={<EditorPane group={props.groupId} />}>
+              <Match when={isImagePath(activeTab(props.groupId)?.path ?? '')}>
+                <ImagePreview group={props.groupId} />
+              </Match>
+              <Match when={state.mode === 'read'}>
+                <ReadingView group={props.groupId} />
+              </Match>
+            </Switch>
           </Suspense>
         </Show>
       </div>

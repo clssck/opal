@@ -1,23 +1,9 @@
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import { getAdapter } from '../store'
-import { extensionOf, isImagePath } from './util'
+import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from './util'
 
 // Embed targets reference all kinds of files; only images get inlined.
 const EMBED_RE = /!\[\[([^\]\n]+?)\]\]/g
-
-// Without an explicit MIME, <img> can't render SVG (and sniffing varies), so
-// stamp the blob type from the extension.
-const MIME: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  svg: 'image/svg+xml',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  avif: 'image/avif',
-  ico: 'image/x-icon',
-}
 
 export interface LoadedImages {
   /** Embed target (no `#`/size suffix) -> object URL. */
@@ -53,7 +39,9 @@ export async function loadEmbeddedImages(
     [...targets].map(async ([target, path]) => {
       try {
         const { data } = await adapter.readBinary(path)
-        const url = URL.createObjectURL(new Blob([data], { type: MIME[extensionOf(target)] ?? '' }))
+        const url = URL.createObjectURL(
+          new Blob([data], { type: IMAGE_MIME_TYPES[extensionOf(target)] ?? '' }),
+        )
         images.set(target, url)
         blobs.push(url)
       } catch {
