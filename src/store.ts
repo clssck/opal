@@ -1318,7 +1318,7 @@ async function discoverVault(
         publishWaypointMembership(false)
         inspectPendingWaypointCandidates(currentAdapter)
         batch(() => {
-          setState('tree', discoveryTreeState.tree)
+          setState('tree', reconcile(discoveryTreeState.tree))
           setState('discovery', 'scanned', event.scanned)
         })
         continue
@@ -1331,7 +1331,7 @@ async function discoverVault(
         if (stablePrune) replaceSession(stablePrune)
       }
       batch(() => {
-        setState('tree', discoveryTreeState.tree)
+        setState('tree', reconcile(discoveryTreeState.tree))
         setState('discovery', {
           generation,
           phase: 'complete',

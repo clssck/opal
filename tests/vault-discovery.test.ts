@@ -6,6 +6,7 @@ import {
   reduceDiscoveryTreePure,
   treeFromDiscovery,
 } from '../src/tree'
+import type { TFolder } from '../src/types'
 import type { DiscoveryEvent } from '../src/vault/adapter'
 import { discover, walkFiles } from '../src/vault/walk'
 import { syntheticDiscoveryEvents } from './fixtures/discovery'
@@ -101,7 +102,12 @@ describe('discovery tree reducer', () => {
     const emptyRootChildren = state.tree?.children
     state = reduceDiscoveryTree(state, events[1] as DiscoveryEvent)
     expect(state.tree?.children).not.toBe(emptyRootChildren)
-    for (const event of events.slice(2)) state = reduceDiscoveryTree(state, event)
+    let beforeNestedBatch: TFolder | null = null
+    for (const event of events.slice(2)) {
+      if (event.type === 'entries' && event.parentPath === 'Notes') beforeNestedBatch = state.tree
+      state = reduceDiscoveryTree(state, event)
+    }
+    expect(beforeNestedBatch?.children[0]).toMatchObject({ path: 'Notes', children: [] })
     expect(state.complete).toBe(true)
     expect(state.scanned).toBe(3)
     expect(state.tree?.children.map((entry) => entry.path)).toEqual(['Notes', 'root.md'])

@@ -142,15 +142,29 @@ export function reduceDiscoveryTree(
     state.seenPaths.add(entry.path)
     if (entry.kind === 'folder') state.folderIndex.set(entry.path, entry)
   }
-  parent.children.push(...entries)
-  // Keep the indexed folder graph append-only, but publish a fresh root child
-  // array so Solid store consumers observe newly discovered top-level entries.
-  // Nested folders stay shared and are traversed after the scanned counter
-  // invalidates their memo, avoiding recursive high-fanout cloning.
-  const tree = { ...state.tree, children: state.tree.children.slice() }
-  state.folderIndex.set('', tree)
+
+  // Clone the changed folder and each ancestor up to the root. Besides making
+  // the returned snapshot immutable, this gives Solid store consumers a changed
+  // reference at every level of the published branch.
+  let branch = { ...parent, children: [...parent.children, ...entries] }
+  let branchPath = event.parentPath
+  state.folderIndex.set(branchPath, branch)
+  while (branchPath !== '') {
+    const separator = branchPath.lastIndexOf('/')
+    const ancestorPath = separator < 0 ? '' : branchPath.slice(0, separator)
+    const ancestor = state.folderIndex.get(ancestorPath)
+    if (!ancestor) {
+      throw new Error(`Discovery lost ancestor "${ancestorPath}" for "${event.parentPath}".`)
+    }
+    branch = {
+      ...ancestor,
+      children: ancestor.children.map((entry) => (entry.path === branchPath ? branch : entry)),
+    }
+    state.folderIndex.set(ancestorPath, branch)
+    branchPath = ancestorPath
+  }
   return {
-    tree,
+    tree: branch,
     scanned: event.scanned,
     complete: false,
     folderIndex: state.folderIndex,
