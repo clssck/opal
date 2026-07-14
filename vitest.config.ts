@@ -1,10 +1,14 @@
+import { fileURLToPath, URL } from 'node:url'
+import solid from 'vite-plugin-solid'
 import { defineConfig } from 'vitest/config'
 
-// Pure-logic tests (parser/resolver) run in Node — no DOM, no jsdom dependency,
-// and independent of the app's Solid Vite config.
+// Logic tests remain in Node. Individual component regressions can opt into a
+// DOM environment with Vitest's per-file environment directive.
 export default defineConfig({
+  resolve: { alias: { '~': fileURLToPath(new URL('./src', import.meta.url)) } },
+  plugins: [solid()],
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
   },
 })
