@@ -17,6 +17,10 @@
   contain: layout style paint;
   padding: 8px;
 }
+.rsb-panel[hidden],
+.focus[hidden] {
+  display: none;
+}
 
 .rsb-empty {
   color: var(--text-faint);

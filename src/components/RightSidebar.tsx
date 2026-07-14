@@ -15,7 +15,6 @@ import {
   type Component,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   For,
   on,
@@ -25,7 +24,7 @@ import {
 import { Dynamic } from 'solid-js/web'
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import { parseMarkdown } from '../metadata/parse'
-import type { TaskItem, TaskPriority } from '../metadata/types'
+import type { Backlink, TagCount, TaskItem, TaskPriority } from '../metadata/types'
 import {
   activeDocument,
   activePath,
@@ -42,6 +41,69 @@ import { focusGroups } from '../tasks'
 import './RightSidebar.css'
 
 type Tab = RightTab | 'properties' | 'focus'
+type AsyncTab = Extract<Tab, 'backlinks' | 'tags' | 'focus'>
+
+function isAsyncTab(tab: Tab): tab is AsyncTab {
+  return tab === 'backlinks' || tab === 'tags' || tab === 'focus'
+}
+function sameBacklinks(previous: readonly Backlink[], next: readonly Backlink[]): boolean {
+  if (previous.length !== next.length) return false
+  for (let i = 0; i < previous.length; i++) {
+    const before = previous[i]
+    const after = next[i]
+    if (
+      before.from !== after.from ||
+      before.title !== after.title ||
+      before.contexts.length !== after.contexts.length
+    )
+      return false
+    for (let j = 0; j < before.contexts.length; j++) {
+      if (
+        before.contexts[j].line !== after.contexts[j].line ||
+        before.contexts[j].text !== after.contexts[j].text
+      )
+        return false
+    }
+  }
+  return true
+}
+
+function sameTags(previous: readonly TagCount[], next: readonly TagCount[]): boolean {
+  if (previous.length !== next.length) return false
+  for (let i = 0; i < previous.length; i++) {
+    if (previous[i].tag !== next[i].tag || previous[i].count !== next[i].count) return false
+  }
+  return true
+}
+
+function sameTasks(previous: readonly TaskItem[], next: readonly TaskItem[]): boolean {
+  if (previous.length !== next.length) return false
+  for (let i = 0; i < previous.length; i++) {
+    const before = previous[i]
+    const after = next[i]
+    if (
+      before.path !== after.path ||
+      before.line !== after.line ||
+      before.checked !== after.checked ||
+      before.status !== after.status ||
+      before.text !== after.text ||
+      before.raw !== after.raw ||
+      before.due !== after.due ||
+      before.done !== after.done ||
+      before.scheduled !== after.scheduled ||
+      before.start !== after.start ||
+      before.created !== after.created ||
+      before.recurring !== after.recurring ||
+      before.priority !== after.priority ||
+      before.tags.length !== after.tags.length
+    )
+      return false
+    for (let j = 0; j < before.tags.length; j++) {
+      if (before.tags[j] !== after.tags[j]) return false
+    }
+  }
+  return true
+}
 
 const TABS: { id: Tab; label: string; icon: typeof Link2 }[] = [
   { id: 'backlinks', label: 'Links', icon: Link2 },
@@ -79,10 +141,28 @@ export const RightSidebar: Component = () => {
   // active tab is held locally. The three core tabs still round-trip through the
   // store (so an external setRightTab and the "reveal sidebar" side effect keep
   // working); this effect mirrors store -> local for that case.
-  const [tab, setTab] = createSignal<Tab>(state.ui.rightTab)
-  createEffect(() => setTab(state.ui.rightTab))
+  const initialTab = state.ui.rightTab
+  const [tab, setTab] = createSignal<Tab>(initialTab)
+  const [mountedAsyncTabs, setMountedAsyncTabs] = createSignal<ReadonlySet<AsyncTab>>(
+    new Set(isAsyncTab(initialTab) ? [initialTab] : []),
+  )
+  const mountAsyncTab = (id: Tab): void => {
+    if (!isAsyncTab(id)) return
+    setMountedAsyncTabs((mounted) => {
+      if (mounted.has(id)) return mounted
+      const next = new Set(mounted)
+      next.add(id)
+      return next
+    })
+  }
+  createEffect(() => {
+    const next = state.ui.rightTab
+    mountAsyncTab(next)
+    setTab(next)
+  })
 
   const select = (id: Tab): void => {
+    mountAsyncTab(id)
     setTab(id)
     if (id !== 'properties' && id !== 'focus') setRightTab(id)
   }
@@ -115,24 +195,153 @@ export const RightSidebar: Component = () => {
     return fm ? Object.entries(fm) : []
   })
 
-  const [backlinks, { mutate: cacheBacklinks }] = createResource(
-    () => (tab() === 'backlinks' ? { path: activePath(), v: state.indexVersion } : null),
-    async (s) => (s.path ? ((await getMetadata()?.backlinks(s.path)) ?? []) : []),
+  let backlinksSnapshot: { path: string | null; version: number; value: Backlink[] } | undefined
+  let tagsSnapshot: { version: number; value: TagCount[] } | undefined
+  let tasksSnapshot: { version: number; value: TaskItem[] } | undefined
+  let backlinksRequest = 0
+  let tagsRequest = 0
+  let tasksRequest = 0
+  const [backlinks, setBacklinks] = createSignal<Backlink[]>()
+  const [tags, setTags] = createSignal<TagCount[]>()
+  const [tasks, setTasks] = createSignal<TaskItem[]>()
+
+  createEffect(
+    on(
+      () => (tab() === 'backlinks' ? { path: activePath(), version: state.indexVersion } : null),
+      (source) => {
+        const request = ++backlinksRequest
+        if (!source) return
+        if (
+          backlinksSnapshot?.path === source.path &&
+          backlinksSnapshot.version === source.version
+        ) {
+          setBacklinks(backlinksSnapshot.value)
+          return
+        }
+        const metadata = getMetadata()
+        const pending =
+          source.path && metadata ? metadata.backlinks(source.path) : Promise.resolve([])
+        void pending
+          .then((fresh) => {
+            if (
+              request !== backlinksRequest ||
+              tab() !== 'backlinks' ||
+              activePath() !== source.path ||
+              state.indexVersion !== source.version
+            )
+              return
+            const value =
+              backlinksSnapshot && sameBacklinks(backlinksSnapshot.value, fresh)
+                ? backlinksSnapshot.value
+                : fresh
+            backlinksSnapshot = { ...source, value }
+            setBacklinks(value)
+          })
+          .catch(() => {
+            if (
+              request === backlinksRequest &&
+              tab() === 'backlinks' &&
+              activePath() === source.path
+            )
+              setBacklinks([])
+          })
+      },
+    ),
   )
-  const [tags, { mutate: cacheTags }] = createResource(
-    () => (tab() === 'tags' ? state.indexVersion : null),
-    async () => (await getMetadata()?.tags()) ?? [],
+
+  createEffect(
+    on(
+      () => (tab() === 'tags' ? state.indexVersion : null),
+      (version) => {
+        const request = ++tagsRequest
+        if (version === null) return
+        if (tagsSnapshot?.version === version) {
+          setTags(tagsSnapshot.value)
+          return
+        }
+        const metadata = getMetadata()
+        if (!metadata) {
+          setTags([])
+          return
+        }
+        void metadata
+          .tags()
+          .then((fresh) => {
+            if (request !== tagsRequest || tab() !== 'tags' || state.indexVersion !== version)
+              return
+            const value =
+              tagsSnapshot && sameTags(tagsSnapshot.value, fresh) ? tagsSnapshot.value : fresh
+            tagsSnapshot = { version, value }
+            setTags(value)
+          })
+          .catch(() => {
+            if (request === tagsRequest && tab() === 'tags') setTags([])
+          })
+      },
+    ),
   )
 
   const today = localToday()
-  const [tasks, { mutate: cacheTasks }] = createResource(
-    () => (tab() === 'focus' ? state.indexVersion : null),
-    async () => (await getMetadata()?.tasks()) ?? [],
+  createEffect(
+    on(
+      () => (tab() === 'focus' ? state.indexVersion : null),
+      (version) => {
+        const request = ++tasksRequest
+        if (version === null) return
+        if (tasksSnapshot?.version === version) {
+          setTasks(tasksSnapshot.value)
+          return
+        }
+        const metadata = getMetadata()
+        if (!metadata) {
+          setTasks([])
+          return
+        }
+        void metadata
+          .tasks()
+          .then((fresh) => {
+            if (request !== tasksRequest || tab() !== 'focus' || state.indexVersion !== version)
+              return
+            const value =
+              tasksSnapshot && sameTasks(tasksSnapshot.value, fresh) ? tasksSnapshot.value : fresh
+            tasksSnapshot = { version, value }
+            setTasks(value)
+          })
+          .catch(() => {
+            if (request === tasksRequest && tab() === 'focus') setTasks([])
+          })
+      },
+    ),
   )
+  const applyPrefetchedBacklinks = (
+    path: string | null,
+    version: number,
+    next: Backlink[] | null,
+  ): void => {
+    if (!next || tab() === 'backlinks' || activePath() !== path) return
+    const value =
+      backlinksSnapshot && sameBacklinks(backlinksSnapshot.value, next)
+        ? backlinksSnapshot.value
+        : next
+    backlinksSnapshot = { path, version, value }
+    setBacklinks(value)
+  }
+  const applyPrefetchedTags = (version: number, next: TagCount[] | null): void => {
+    if (!next || tab() === 'tags') return
+    const value = tagsSnapshot && sameTags(tagsSnapshot.value, next) ? tagsSnapshot.value : next
+    tagsSnapshot = { version, value }
+    setTags(value)
+  }
+  const applyPrefetchedTasks = (version: number, next: TaskItem[] | null): void => {
+    if (!next || tab() === 'focus') return
+    const value = tasksSnapshot && sameTasks(tasksSnapshot.value, next) ? tasksSnapshot.value : next
+    tasksSnapshot = { version, value }
+    setTasks(value)
+  }
 
-  // Warm inactive metadata tabs once after initial indexing. Their normal
-  // resources remain visibility-keyed, so later autosaves refresh only the
-  // panel the user is actually looking at.
+  // Warm inactive metadata tabs once after initial indexing. Later autosaves
+  // query only the visible panel, and identical results keep their signal identity
+  // so unrelated edits do not repaint the sidebar.
   createEffect(
     on(
       () => state.index.done,
@@ -142,6 +351,7 @@ export const RightSidebar: Component = () => {
         if (!metadata) return
         const active = tab()
         const path = activePath()
+        const version = state.indexVersion
         void Promise.all([
           active === 'backlinks'
             ? Promise.resolve(null)
@@ -152,10 +362,10 @@ export const RightSidebar: Component = () => {
           active === 'focus' ? Promise.resolve(null) : metadata.tasks(),
         ])
           .then(([nextBacklinks, nextTags, nextTasks]) => {
-            if (nextBacklinks && tab() !== 'backlinks' && activePath() === path)
-              cacheBacklinks(nextBacklinks)
-            if (nextTags && tab() !== 'tags') cacheTags(nextTags)
-            if (nextTasks && tab() !== 'focus') cacheTasks(nextTasks)
+            if (state.indexVersion !== version) return
+            applyPrefetchedBacklinks(path, version, nextBacklinks)
+            applyPrefetchedTags(version, nextTags)
+            applyPrefetchedTasks(version, nextTasks)
           })
           .catch(() => undefined)
       },
@@ -205,20 +415,19 @@ export const RightSidebar: Component = () => {
       </div>
 
       <div class="rsb-body">
-        <Show when={tab() === 'backlinks'}>
-          <Show
-            when={backlinks.latest !== undefined || !backlinks.loading}
-            fallback={<p class="rsb-empty">Loading…</p>}
-          >
-            <For each={backlinks() ?? []} fallback={<p class="rsb-empty">No backlinks</p>}>
-              {(b) => (
-                <button type="button" class="rsb-item" onClick={() => void openFile(b.from)}>
-                  <div class="rsb-item-title">{b.title}</div>
-                  <For each={b.contexts}>{(c) => <div class="rsb-ctx">{c.text}</div>}</For>
-                </button>
-              )}
-            </For>
-          </Show>
+        <Show when={mountedAsyncTabs().has('backlinks')}>
+          <div class="rsb-panel" hidden={tab() !== 'backlinks'}>
+            <Show when={backlinks() !== undefined} fallback={<p class="rsb-empty">Loading…</p>}>
+              <For each={backlinks() ?? []} fallback={<p class="rsb-empty">No backlinks</p>}>
+                {(b) => (
+                  <button type="button" class="rsb-item" onClick={() => void openFile(b.from)}>
+                    <div class="rsb-item-title">{b.title}</div>
+                    <For each={b.contexts}>{(c) => <div class="rsb-ctx">{c.text}</div>}</For>
+                  </button>
+                )}
+              </For>
+            </Show>
+          </div>
         </Show>
 
         <Show when={tab() === 'outline'}>
@@ -248,25 +457,24 @@ export const RightSidebar: Component = () => {
           </For>
         </Show>
 
-        <Show when={tab() === 'tags'}>
-          <Show
-            when={tags.latest !== undefined || !tags.loading}
-            fallback={<p class="rsb-empty">Loading…</p>}
-          >
-            <For each={tags() ?? []} fallback={<p class="rsb-empty">No tags</p>}>
-              {(t) => (
-                <button
-                  type="button"
-                  class="rsb-tag"
-                  title={`Search #${t.tag}`}
-                  onClick={() => searchTag(t.tag)}
-                >
-                  <span class="rsb-tag-name">#{t.tag}</span>
-                  <span class="rsb-count">{t.count}</span>
-                </button>
-              )}
-            </For>
-          </Show>
+        <Show when={mountedAsyncTabs().has('tags')}>
+          <div class="rsb-panel" hidden={tab() !== 'tags'}>
+            <Show when={tags() !== undefined} fallback={<p class="rsb-empty">Loading…</p>}>
+              <For each={tags() ?? []} fallback={<p class="rsb-empty">No tags</p>}>
+                {(t) => (
+                  <button
+                    type="button"
+                    class="rsb-tag"
+                    title={`Search #${t.tag}`}
+                    onClick={() => searchTag(t.tag)}
+                  >
+                    <span class="rsb-tag-name">#{t.tag}</span>
+                    <span class="rsb-count">{t.count}</span>
+                  </button>
+                )}
+              </For>
+            </Show>
+          </div>
         </Show>
 
         <Show when={tab() === 'properties'}>
@@ -282,8 +490,8 @@ export const RightSidebar: Component = () => {
           </For>
         </Show>
 
-        <Show when={tab() === 'focus'}>
-          <div class="focus">
+        <Show when={mountedAsyncTabs().has('focus')}>
+          <div class="focus" hidden={tab() !== 'focus'}>
             <div class="focus-head">
               <h3 class="focus-title">Focus On Today</h3>
               <div class="focus-date">{dateHeading()}</div>
