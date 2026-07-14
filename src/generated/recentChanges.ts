@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
+    summary: 'Eliminate interaction refreshes',
+    pullRequest: null,
+  },
+  {
     summary: 'Automate hero changelog',
     pullRequest: 20,
   },
   {
     summary: 'Refresh editor themes and restore demo access',
     pullRequest: 19,
-  },
-  {
-    summary: 'Complete reliability and workspace roadmap',
-    pullRequest: 18,
   },
 ]
