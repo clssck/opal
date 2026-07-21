@@ -6,7 +6,7 @@ import { EditorView } from '@codemirror/view'
 import { batch, type Component, createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { render } from 'solid-js/web'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentSession, WorkspaceTab } from '../src/workspace/types'
 
 const path = 'Long note.md'
@@ -116,6 +116,36 @@ beforeAll(async () => {
   ;({ EditorPane } = await import('../src/components/EditorPane'))
 })
 
+beforeEach(() => {
+  const nextDocument = { ...documentSession }
+  batch(() => {
+    setMockState('activePaneId', 'main')
+    setMockState('session', {
+      vaultId: 'editor-sync-test',
+      workspace: {
+        groups: [
+          {
+            id: 'main',
+            tabs: [
+              {
+                ...tab,
+                view: { scrollTop: 0, selection: { anchor: 0, head: 0 } },
+              },
+            ],
+            activeTabId: tab.id,
+          },
+        ],
+        documents: { [path]: nextDocument },
+        activeGroupId: 'main',
+        layout: { kind: 'pane', groupId: 'main' },
+      },
+      drafts: {},
+    })
+    setMockDocument(nextDocument)
+  })
+  acceptContentWrites = true
+})
+
 afterAll(() => {
   vi.doUnmock('../src/components/EditorToolbar')
   vi.doUnmock('../src/store')
@@ -164,6 +194,50 @@ describe('EditorPane content synchronization', () => {
     expect(view.state.doc.toString()).toBe(original)
     acceptContentWrites = true
     expect(documentChanges).toBe(2)
+
+    dispose()
+    root.remove()
+  })
+
+  it('applies external task updates as narrow changes and maps the selection', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <EditorPane group="main" />, root)
+
+    await vi.waitFor(() => expect(root.querySelector('.cm-editor')).not.toBeNull())
+    const editorElement = root.querySelector<HTMLElement>('.cm-editor')
+    expect(editorElement).not.toBeNull()
+    const view = EditorView.findFromDOM(editorElement as HTMLElement)
+    const insertion = '✅ '
+    const changedText = 'Paragraph 20 '
+    const changeFrom = content.indexOf(changedText) + changedText.length
+    const selectionBefore = content.indexOf('Paragraph 30')
+    const changedRanges: Array<{ fromA: number; toA: number; fromB: number; toB: number }> = []
+    view.dispatch({
+      selection: { anchor: selectionBefore },
+      effects: StateEffect.appendConfig.of(
+        EditorView.updateListener.of((update) => {
+          if (!update.docChanged) return
+          update.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+            changedRanges.push({ fromA, toA, fromB, toB })
+          })
+        }),
+      ),
+    })
+
+    const nextContent = `${content.slice(0, changeFrom)}${insertion}${content.slice(changeFrom)}`
+    publishDocument(path, nextContent)
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe(nextContent))
+
+    expect(changedRanges).toEqual([
+      {
+        fromA: changeFrom,
+        toA: changeFrom,
+        fromB: changeFrom,
+        toB: changeFrom + insertion.length,
+      },
+    ])
+    expect(view.state.selection.main.anchor).toBe(selectionBefore + insertion.length)
 
     dispose()
     root.remove()

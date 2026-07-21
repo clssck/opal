@@ -55,6 +55,25 @@ const PASTED_IMAGE_EXTENSIONS: Record<string, string> = {
   'image/webp': 'webp',
 }
 
+function minimalDocumentChange(current: string, next: string) {
+  let from = 0
+  const prefixLimit = Math.min(current.length, next.length)
+  while (from < prefixLimit && current.charCodeAt(from) === next.charCodeAt(from)) from += 1
+
+  let currentTo = current.length
+  let nextTo = next.length
+  while (
+    currentTo > from &&
+    nextTo > from &&
+    current.charCodeAt(currentTo - 1) === next.charCodeAt(nextTo - 1)
+  ) {
+    currentTo -= 1
+    nextTo -= 1
+  }
+
+  return { from, to: currentTo, insert: next.slice(from, nextTo) }
+}
+
 function clipboardImageFiles(data: DataTransfer | null): File[] {
   if (!data) return []
   const itemFiles = Array.from(data.items)
@@ -413,19 +432,13 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
       return
     }
     if (content === lastContent) return
-    if (editorView.state.doc.toString() === content) {
+    const currentContent = editorView.state.doc.toString()
+    if (currentContent === content) {
       lastContent = content
       return
     }
     applyingExternal = true
-    const selection = editorView.state.selection.main
-    editorView.dispatch({
-      changes: { from: 0, to: editorView.state.doc.length, insert: content },
-      selection: {
-        anchor: Math.min(selection.anchor, content.length),
-        head: Math.min(selection.head, content.length),
-      },
-    })
+    editorView.dispatch({ changes: minimalDocumentChange(currentContent, content) })
     lastContent = content
     applyingExternal = false
   })
