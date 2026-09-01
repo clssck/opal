@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
+    summary: 'Refine workspace hierarchy and responsive chrome',
+    pullRequest: null,
+  },
+  {
     summary: 'Preserve scroll on task status updates',
     pullRequest: null,
   },
   {
     summary: 'Adopt Ark and neutral design system',
-    pullRequest: null,
-  },
-  {
-    summary: 'Preview standalone images',
     pullRequest: null,
   },
 ]
