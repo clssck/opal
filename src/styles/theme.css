@@ -193,7 +193,7 @@ html[data-flavor="github-dark"] {
   /* text */
   --text: var(--ctp-text);
   --text-muted: var(--ctp-subtext0);
-  --text-faint: var(--ctp-overlay1);
+  --text-faint: var(--ctp-overlay2);
 
   /* accents */
   --accent: var(--ctp-mauve);

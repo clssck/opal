@@ -116,27 +116,6 @@ export const StartScreen: Component = () => {
             <h1>Opal</h1>
             <p class="start-tag">Your Obsidian vault, right in the browser.</p>
 
-            <button type="button" class="start-privacy-link" onClick={() => setShowSecurity(true)}>
-              Privacy / Security
-            </button>
-            <details class="start-changes">
-              <summary class="start-changes-summary">Recent changes</summary>
-              <ul class="start-changes-list">
-                <For each={RECENT_CHANGES}>
-                  {(change) => (
-                    <li class="start-changes-item">
-                      {change.summary}
-                      <Show when={change.pullRequest}>
-                        {(pullRequest) => (
-                          <span class="start-changes-pr"> · PR #{pullRequest()}</span>
-                        )}
-                      </Show>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </details>
-
             <Show when={restorable()}>
               {(r) => (
                 <div class="start-reopen">
@@ -208,6 +187,32 @@ export const StartScreen: Component = () => {
               <p class="start-demo-note">
                 Reset recreates only Opal’s browser-storage demo. It never changes a real vault.
               </p>
+            </div>
+            <div class="start-meta">
+              <button
+                type="button"
+                class="start-privacy-link"
+                onClick={() => setShowSecurity(true)}
+              >
+                Privacy / Security
+              </button>
+              <details class="start-changes">
+                <summary class="start-changes-summary">Recent changes</summary>
+                <ul class="start-changes-list">
+                  <For each={RECENT_CHANGES}>
+                    {(change) => (
+                      <li class="start-changes-item">
+                        {change.summary}
+                        <Show when={change.pullRequest}>
+                          {(pullRequest) => (
+                            <span class="start-changes-pr"> · PR #{pullRequest()}</span>
+                          )}
+                        </Show>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </details>
             </div>
 
             <Show when={error()}>

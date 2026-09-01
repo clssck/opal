@@ -58,7 +58,7 @@ export const StatusBar: Component = () => {
       </div>
       <Show when={activeDocument()}>
         <div class="sb-section sb-section-right">
-          <span class="sb-item">{words()} words</span>
+          <span class="sb-item sb-words">{words()} words</span>
           <span class="sb-item sb-save">
             {activeDocument()?.revision !== activeDocument()?.savedRevision ? 'Saving…' : 'Saved'}
           </span>

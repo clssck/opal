@@ -14,7 +14,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .explorer-actions {
@@ -71,8 +71,9 @@
 }
 
 .ex-row.active {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text);
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
 .ex-row.dragging {

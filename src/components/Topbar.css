@@ -45,3 +45,30 @@
 .topbar-dot {
   color: var(--accent);
 }
+@media (max-width: 640px) {
+  .topbar {
+    gap: 6px;
+  }
+
+  .topbar-title {
+    display: none;
+  }
+
+  .topbar-side {
+    flex: 0 1 auto;
+  }
+
+  .topbar-side:first-child {
+    flex: 1 1 auto;
+  }
+
+  .topbar-right {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 360px) {
+  .topbar-vault {
+    display: none;
+  }
+}

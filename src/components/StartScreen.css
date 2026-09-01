@@ -3,6 +3,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
+  overflow: auto;
   background-color: var(--bg);
   background-image: radial-gradient(
     1200px 600px at 50% -10%,
@@ -12,42 +13,58 @@
 }
 
 html[data-flavor="neutral"] .start {
-  background-image: none;
+  background-image: radial-gradient(
+    900px 480px at 50% -8%,
+    color-mix(in srgb, var(--text) 6%, transparent),
+    transparent 72%
+  );
 }
 
 .start-card {
-  width: min(420px, 92vw);
+  width: min(440px, 92vw);
+  margin: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 36px 32px;
+  gap: 14px;
+  padding: 40px 36px;
   text-align: center;
   background: var(--bg-alt);
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--border));
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 .start-logo {
-  font-size: 44px;
+  font-size: 34px;
   line-height: 1;
   color: var(--accent);
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 2px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: 18px;
   filter: drop-shadow(0 2px 12px color-mix(in srgb, var(--accent) 50%, transparent));
 }
 
 html[data-flavor="neutral"] .start-logo {
   filter: none;
+  box-shadow: inset 0 1px color-mix(in srgb, var(--text) 8%, transparent);
 }
 
 .start-card h1 {
-  font-size: 30px;
+  font-size: 32px;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
 
 .start-tag {
   color: var(--text-muted);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .start-reopen {
   display: flex;
@@ -68,6 +85,8 @@ html[data-flavor="neutral"] .start-logo {
 .start-btn {
   justify-content: center;
   width: 100%;
+  min-height: 40px;
+  border-radius: 8px;
 }
 
 .start-reopen .start-btn {
@@ -75,11 +94,18 @@ html[data-flavor="neutral"] .start-logo {
 }
 .start-demo-actions {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
 .start-demo-reset {
   color: var(--text-muted);
+  min-height: 30px;
+  background: transparent;
+  border-color: transparent;
+}
+.start-demo-reset:hover {
+  background: var(--surface);
+  border-color: transparent;
 }
 
 .start-demo-note {
@@ -87,6 +113,15 @@ html[data-flavor="neutral"] .start-logo {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.4;
+  max-width: 340px;
+  margin-inline: auto;
+}
+.start-meta {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
 .start-warn {
@@ -112,6 +147,20 @@ html[data-flavor="neutral"] .start-logo {
 }
 
 @media (max-width: 460px) {
+  .start {
+    padding: 16px;
+  }
+
+  .start-card {
+    width: 100%;
+    padding: 28px 20px;
+  }
+
+  .start-logo {
+    width: 56px;
+    height: 56px;
+  }
+
   .start-reopen {
     flex-direction: column;
   }
@@ -123,7 +172,7 @@ html[data-flavor="neutral"] .start-logo {
 
 .start-privacy-link {
   align-self: center;
-  margin: -2px 0 4px;
+  margin: 0;
   padding: 4px 8px;
   color: var(--accent);
   background: transparent;
@@ -146,7 +195,7 @@ html[data-flavor="neutral"] .start-logo {
 
 .start-changes {
   width: min(100%, 340px);
-  margin: -2px auto 2px;
+  margin: 0 auto;
   text-align: left;
   color: var(--text-muted);
   background: color-mix(in srgb, var(--surface) 56%, transparent);

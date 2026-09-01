@@ -8,7 +8,7 @@
   padding: 0 10px;
   font-size: 11px;
   line-height: 1;
-  color: var(--text-faint);
+  color: var(--text-muted);
   background: var(--bg-deep);
   border-top: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
@@ -22,15 +22,23 @@
   min-width: 0;
 }
 
+.sb-section:first-child {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
 .sb-section-right {
   justify-content: flex-end;
+  flex: 0 0 auto;
 }
 
 .sb-item {
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-  color: var(--text-faint);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sb-indexing {
@@ -76,4 +84,19 @@
 
 .sb-mode.active {
   color: var(--accent);
+}
+@media (max-width: 480px) {
+  .statusbar {
+    gap: 6px;
+    padding-inline: 8px 4px;
+  }
+
+  .sb-section {
+    gap: 8px;
+  }
+
+  .sb-words,
+  .sb-save {
+    display: none;
+  }
 }
