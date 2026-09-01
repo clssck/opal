@@ -1,6 +1,9 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@config "../../tailwind.config.cjs";
+@source "../";
+@source "../../index.html";
 
 /* Preflight is disabled (to keep Opal's hand-written CSS intact), so Tailwind's
    border utilities set only border-width and need border-style. Scope the style

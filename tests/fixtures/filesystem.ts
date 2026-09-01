@@ -59,12 +59,12 @@ export class MemoryFileSystem {
 
   text(path: string): string {
     const node = this.lookup(path)
-    if (!node || node.kind !== 'file') throw new Error(`Missing file: ${path}`)
+    if (node?.kind !== 'file') throw new Error(`Missing file: ${path}`)
     return new TextDecoder().decode(node.data)
   }
   touch(path: string): void {
     const node = this.lookup(path)
-    if (!node || node.kind !== 'file') throw new Error(`Missing file: ${path}`)
+    if (node?.kind !== 'file') throw new Error(`Missing file: ${path}`)
     node.mtime = this.tick()
   }
   putText(path: string, content: string, preserveMtime = false): void {
@@ -72,7 +72,7 @@ export class MemoryFileSystem {
     const parentPath = slash === -1 ? '' : path.slice(0, slash)
     const name = slash === -1 ? path : path.slice(slash + 1)
     const parent = this.lookup(parentPath)
-    if (!parent || parent.kind !== 'directory') throw new Error(`Missing directory: ${parentPath}`)
+    if (parent?.kind !== 'directory') throw new Error(`Missing directory: ${parentPath}`)
     const existing = parent.children.get(name)
     if (existing?.kind === 'directory') throw new Error(`Path is a directory: ${path}`)
     const data = new TextEncoder().encode(content)

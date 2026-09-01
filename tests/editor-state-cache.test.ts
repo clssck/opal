@@ -103,26 +103,29 @@ describe('EditorStateCache', () => {
   it.each([
     ['mocha', 'latte', false],
     ['latte', 'mocha', true],
-  ] as const)('updates mounted split panes and cached/restored editors from %s to %s', (initialFlavor, nextFlavor, expectedDark) => {
-    let leftPane = editedState(initialFlavor)
-    let rightPane = editedState(initialFlavor)
-    const inactive = editedState(initialFlavor)
-    for (const editor of [leftPane, rightPane, inactive])
-      expect(editor.facet(EditorView.darkTheme)).toBe(!expectedDark)
+  ] as const)(
+    'updates mounted split panes and cached/restored editors from %s to %s',
+    (initialFlavor, nextFlavor, expectedDark) => {
+      let leftPane = editedState(initialFlavor)
+      let rightPane = editedState(initialFlavor)
+      const inactive = editedState(initialFlavor)
+      for (const editor of [leftPane, rightPane, inactive])
+        expect(editor.facet(EditorView.darkTheme)).toBe(!expectedDark)
 
-    const cache = new EditorStateCache<EditorState>(2)
-    cache.put('inactive', 'shared.md', inactive, new Set())
+      const cache = new EditorStateCache<EditorState>(2)
+      cache.put('inactive', 'shared.md', inactive, new Set())
 
-    const effects = [editorThemeCompartment.reconfigure(editorThemeForFlavor(nextFlavor))]
-    leftPane = reconfigureCachedEditorState(leftPane, effects)
-    rightPane = reconfigureCachedEditorState(rightPane, effects)
-    cache.updateStates((cached) => reconfigureCachedEditorState(cached, effects))
-    const restored = cache.take('inactive', 'shared.md')
+      const effects = [editorThemeCompartment.reconfigure(editorThemeForFlavor(nextFlavor))]
+      leftPane = reconfigureCachedEditorState(leftPane, effects)
+      rightPane = reconfigureCachedEditorState(rightPane, effects)
+      cache.updateStates((cached) => reconfigureCachedEditorState(cached, effects))
+      const restored = cache.take('inactive', 'shared.md')
 
-    expect(restored).not.toBeNull()
-    for (const editor of [leftPane, rightPane, restored as EditorState]) {
-      expect(editor.facet(EditorView.darkTheme)).toBe(expectedDark)
-      expectContentSelectionAndHistory(editor)
-    }
-  })
+      expect(restored).not.toBeNull()
+      for (const editor of [leftPane, rightPane, restored as EditorState]) {
+        expect(editor.facet(EditorView.darkTheme)).toBe(expectedDark)
+        expectContentSelectionAndHistory(editor)
+      }
+    },
+  )
 })

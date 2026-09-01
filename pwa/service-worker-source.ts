@@ -1,4 +1,4 @@
-import type { PrecacheManifest } from './precache'
+import type { PrecacheManifest } from './precache.ts'
 
 export function createServiceWorkerSource(manifest: PrecacheManifest): string {
   const cacheVersion = JSON.stringify(manifest.version)

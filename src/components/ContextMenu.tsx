@@ -125,7 +125,7 @@ export const ContextMenu: Component<ContextMenuProps> = (props) => {
               <button
                 type="button"
                 class={cn(
-                  'ctx-item rounded-sm px-2 py-1.5 text-sm outline-none',
+                  'ctx-item rounded-sm px-2 py-1.5 text-sm outline-hidden',
                   item.danger
                     ? 'text-destructive hover:bg-accent data-[selected]:bg-accent'
                     : 'hover:bg-accent hover:text-accent-foreground data-[selected]:bg-accent data-[selected]:text-accent-foreground',

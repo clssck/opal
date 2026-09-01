@@ -26,7 +26,7 @@ const TooltipContent = (props: TooltipContentProps) => {
       <TooltipPrimitive.Positioner>
         <TooltipPrimitive.Content
           class={cn(
-            'z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow-sm',
+            'z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow-xs',
             'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
             local.class,
           )}

@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import solid from 'vite-plugin-solid'
-import { opalServiceWorkerPlugin } from './pwa/vite-plugin'
+import { opalServiceWorkerPlugin } from './pwa/vite-plugin.ts'
 
 // Privacy-first Content-Security-Policy. The keystone is `connect-src 'none'`:
 // the production app cannot use connection APIs (fetch/XHR/WebSocket/beacon) to

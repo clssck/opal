@@ -1,13 +1,9 @@
-import type MarkdownIt from 'markdown-it'
+import type { Env, MarkdownIt, ParserCore, ParserInline, RendererRule, Token } from 'markdown-it'
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import { escapeHtml, isImagePath } from './util'
 
-// markdown-it exposes these rule/render types only inside its `export =`
-// namespace, which a default/named import can't reach under this tsconfig
-// (esModuleInterop off). Recover them from the public instance API shape.
-type RuleInline = Parameters<MarkdownIt['inline']['ruler']['at']>[1]
-type RuleCore = Parameters<MarkdownIt['core']['ruler']['at']>[1]
-type RenderRule = NonNullable<MarkdownIt['renderer']['rules']['text']>
+type RuleInline = Parameters<ParserInline['ruler']['at']>[1]
+type RuleCore = Parameters<ParserCore['ruler']['at']>[1]
 
 // markdown-it rules that bring Obsidian-flavored syntax to the reading view:
 // wikilinks, embeds, #tags, callouts, and per-block source-line stamps (for
@@ -15,7 +11,7 @@ type RenderRule = NonNullable<MarkdownIt['renderer']['rules']['text']>
 // view sanitizes with DOMPurify.
 
 /** Render-time context handed to the renderer through markdown-it's `env`. */
-export interface RenderContext {
+export interface RenderContext extends Env {
   /** Index over every vault file path, for wikilink/embed resolution. */
   resolve: ResolveIndex
   /** Source note path, so relative links resolve Obsidian-style. */
@@ -26,16 +22,44 @@ export interface RenderContext {
   lineOffset: number
 }
 
-interface WikilinkMeta {
+interface WikilinkMeta extends Record<string, unknown> {
   target: string
   alias: string
   embed: boolean
 }
 
-interface CalloutMeta {
+interface CalloutMeta extends Record<string, unknown> {
   type: string
   title: string
   collapsible: boolean
+}
+function isRenderContext(env: Env | undefined): env is RenderContext {
+  return (
+    env !== undefined &&
+    typeof env.resolve === 'object' &&
+    env.resolve !== null &&
+    typeof env.fromPath === 'string' &&
+    env.images instanceof Map &&
+    typeof env.lineOffset === 'number'
+  )
+}
+
+function isWikilinkMeta(meta: Record<string, unknown> | null): meta is WikilinkMeta {
+  return (
+    meta !== null &&
+    typeof meta.target === 'string' &&
+    typeof meta.alias === 'string' &&
+    typeof meta.embed === 'boolean'
+  )
+}
+
+function isCalloutMeta(meta: Record<string, unknown> | null): meta is CalloutMeta {
+  return (
+    meta !== null &&
+    typeof meta.type === 'string' &&
+    typeof meta.title === 'string' &&
+    typeof meta.collapsible === 'boolean'
+  )
 }
 
 const OPEN_BRACKET = 0x5b // [
@@ -73,10 +97,10 @@ const wikilinkRule: RuleInline = (state, silent) => {
   return true
 }
 
-const renderWikilink: RenderRule = (tokens, idx, _options, env) => {
-  const meta: WikilinkMeta = tokens[idx].meta
-  const ctx: RenderContext = env
-  return meta.embed ? renderEmbed(meta, ctx) : renderInternalLink(meta, ctx)
+const renderWikilink: RendererRule = (tokens, idx, _options, env) => {
+  const meta = tokens[idx].meta
+  if (!isWikilinkMeta(meta) || !isRenderContext(env)) return ''
+  return meta.embed ? renderEmbed(meta, env) : renderInternalLink(meta, env)
 }
 
 function renderInternalLink(meta: WikilinkMeta, ctx: RenderContext): string {
@@ -144,7 +168,7 @@ const tagRule: RuleInline = (state, silent) => {
   return true
 }
 
-const renderTag: RenderRule = (tokens, idx) => {
+const renderTag: RendererRule = (tokens, idx) => {
   const name = tokens[idx].content
   return `<span class="tag" data-tag="${escapeHtml(name)}">#${escapeHtml(name)}</span>`
 }
@@ -203,8 +227,6 @@ const CALLOUT_ICON: Record<string, string> = {
 }
 
 const CHEVRON_ICON = icon('<path d="m6 9 6 6 6-6"/>')
-
-type Token = Parameters<RuleCore>[0]['tokens'][number]
 
 interface CalloutMarker {
   type: string
@@ -292,9 +314,10 @@ const calloutRule: RuleCore = (state) => {
   }
 }
 
-const renderCalloutOpen: RenderRule = (tokens, idx, _options, _env, self) => {
+const renderCalloutOpen: RendererRule = (tokens, idx, _options, _env, self) => {
   const token = tokens[idx]
-  const meta: CalloutMeta = token.meta
+  const meta = token.meta
+  if (!isCalloutMeta(meta)) return self.renderToken(tokens, idx, _options)
   const glyph = CALLOUT_ICON[meta.type] ?? CALLOUT_ICON.note
   const fold = meta.collapsible ? `<span class="callout-fold">${CHEVRON_ICON}</span>` : ''
   return (
@@ -308,7 +331,7 @@ const renderCalloutOpen: RenderRule = (tokens, idx, _options, _env, self) => {
   )
 }
 
-const renderCalloutClose: RenderRule = () => '</div></div>'
+const renderCalloutClose: RendererRule = () => '</div></div>'
 
 // --- per-block source line stamps --------------------------------------
 

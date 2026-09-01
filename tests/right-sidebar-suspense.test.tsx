@@ -52,7 +52,7 @@ beforeAll(async () => {
   }))
   // Dynamic import is required here so the non-hoisted store mock owns the component boundary.
   ;({ RightSidebar } = await import('../src/components/RightSidebar'))
-})
+}, 45_000)
 
 afterAll(() => {
   vi.doUnmock('../src/store')

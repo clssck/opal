@@ -17,7 +17,7 @@ const Slider = (props: SliderProps) => {
         </SliderPrimitive.Track>
         <SliderPrimitive.Thumb
           index={0}
-          class="-top-1 block h-3.5 w-3.5 rounded-sm border border-[var(--border-strong)] bg-background shadow-sm outline-none ring-ring transition-colors focus-visible:ring-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+          class="-top-1 block h-3.5 w-3.5 rounded-sm border border-[var(--border-strong)] bg-background shadow-xs outline-hidden ring-ring transition-colors focus-visible:ring-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
         >
           <SliderPrimitive.HiddenInput />
         </SliderPrimitive.Thumb>

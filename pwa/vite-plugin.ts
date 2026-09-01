@@ -2,8 +2,8 @@ import * as crypto from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import type { Plugin, ResolvedConfig } from 'vite'
-import { buildPrecacheManifest, type PrecacheAsset } from './precache'
-import { createServiceWorkerSource } from './service-worker-source'
+import { buildPrecacheManifest, type PrecacheAsset } from './precache.ts'
+import { createServiceWorkerSource } from './service-worker-source.ts'
 
 interface PublicAsset {
   fileName: string

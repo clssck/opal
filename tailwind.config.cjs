@@ -1,10 +1,9 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: 'class',
-  content: ['./index.html', './src/**/*.{ts,tsx}'],
   // Preflight OFF: Tailwind utilities coexist with Opal's hand-written CSS
   // (CodeMirror, markdown, explorer) without resetting any of it.
-  corePlugins: { preflight: false },
+  // `src/styles/tailwind.css` deliberately omits the Preflight import.
   theme: {
     extend: {
       // shadcn-style semantic tokens map onto Opal's flavor-aware CSS vars, so

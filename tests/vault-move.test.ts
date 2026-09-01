@@ -402,11 +402,14 @@ describe('crash recovery classification', () => {
     ['verifying-destination', 'changed', 'matches', 'matches', 'needs-recovery'],
     ['committing', 'matches', 'changed', 'matches', 'needs-recovery'],
     ['committing', 'unknown', 'matches', 'matches', 'needs-recovery'],
-  ] as const)('classifies %s with source=%s destination=%s stage=%s as %s', (phase, source, destination, stage, expected) => {
-    expect(classifyMoveRecovery(recoveryJournal(phase), { source, destination, stage })).toBe(
-      expected,
-    )
-  })
+  ] as const)(
+    'classifies %s with source=%s destination=%s stage=%s as %s',
+    (phase, source, destination, stage, expected) => {
+      expect(classifyMoveRecovery(recoveryJournal(phase), { source, destination, stage })).toBe(
+        expected,
+      )
+    },
+  )
   it('clears a native committing journal when the move completed before phase persistence', () => {
     const journal: MoveJournalV1 = {
       ...recoveryJournal('committing'),
