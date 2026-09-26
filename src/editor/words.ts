@@ -1,4 +1,5 @@
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
+import { docText } from './docText'
 
 // Common short function words not worth completing.
 const STOPWORDS = new Set([
@@ -45,7 +46,7 @@ export function wordCompletions(context: CompletionContext): CompletionResult | 
   const typed = token.text.toLowerCase()
   const seen = new Set<string>()
   const options: Completion[] = []
-  for (const m of context.state.doc.toString().matchAll(WORD)) {
+  for (const m of docText(context.state.doc).matchAll(WORD)) {
     const w = m[0]
     const lw = w.toLowerCase()
     if (lw === typed || STOPWORDS.has(lw) || seen.has(lw)) continue

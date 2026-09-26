@@ -122,4 +122,30 @@ describe('live preview', () => {
     editor.dispatch({ changes: { from: 0, insert: 'x' } })
     check()
   })
+
+  it('renders dataview fences by info string, fence length and termination', () => {
+    tree.current = folder(['Home.md'])
+    const editor = mount(
+      [
+        'Prose that mentions dataview and ```dataview inline.',
+        '',
+        '~~~DataView',
+        'TABLE file.name',
+        '~~~~',
+        '',
+        '```dataview',
+        'LIST FROM "a"',
+        '```',
+        '',
+        '```dataview',
+        'LIST FROM "unterminated"',
+      ].join('\n'),
+    )
+    const dom = editor.contentDOM
+    expect(dom.getElementsByClassName('cm-lp-dataview')).toHaveLength(2)
+    expect(dom.textContent).toContain('Prose that mentions dataview')
+    expect(dom.textContent).not.toContain('TABLE file.name')
+    expect(dom.textContent).not.toContain('LIST FROM "a"')
+    expect(dom.textContent).toContain('LIST FROM "unterminated"')
+  })
 })

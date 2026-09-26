@@ -12,6 +12,7 @@ import {
   Show,
   untrack,
 } from 'solid-js'
+import { docText } from '../editor/docText'
 import { baseExtensions, markdownExtension, vaultTreeChanged } from '../editor/setup'
 import { EditorStateCache, reconfigureCachedEditorState } from '../editor/stateCache'
 import { editorFont, editorThemeCompartment, editorThemeForFlavor } from '../editor/theme'
@@ -337,7 +338,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     }),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !applyingExternal && currentPath) {
-        const text = update.state.doc.toString()
+        const text = docText(update.state.doc)
         const document = documentForPath(currentPath)
         const previousContent = lastContent
         // Solid store observers can run synchronously inside setDocContent.

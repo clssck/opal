@@ -1,4 +1,5 @@
 import type { Line, Text } from '@codemirror/state'
+import { docText } from './docText'
 
 export interface TextRange {
   from: number
@@ -116,12 +117,11 @@ function collectSameLineBlockMath(
 function collectMultilineBlockMath(
   doc: Text,
   line: Line,
-  lineNumber: number,
   opener: BlockMathOpener,
 ): MultilineBlockMathMatch | null {
   const parts = [line.text.slice(opener.contentStartOffset)]
   let closeTo: number | null = null
-  let nextLineNumber = lineNumber + 1
+  let nextLineNumber = line.number + 1
   for (; nextLineNumber <= doc.lines; nextLineNumber++) {
     const closeLine = doc.line(nextLineNumber)
     const mathLine =
@@ -152,14 +152,13 @@ export function collectBlockMathRanges(
   options: CollectBlockMathOptions = {},
 ): BlockMathRange[] {
   const ranges: BlockMathRange[] = []
-  let lineNumber = 0
-  let resumeAfter = 0
-  // Sequential line iteration plus a native `$$` substring check: every opener
-  // contains the marker, so almost every line skips the O(log n) line lookup.
-  for (const lines = doc.iterLines(); !lines.next().done; ) {
-    lineNumber++
-    if (lineNumber <= resumeAfter || !lines.value.includes(MATH_MARKER)) continue
-    const line = doc.line(lineNumber)
+  const text = docText(doc)
+  // Every opener contains the marker, so a native substring search over the
+  // flat document visits only candidate lines instead of every line.
+  let hit = text.indexOf(MATH_MARKER)
+  while (hit >= 0) {
+    const line = doc.lineAt(hit)
+    hit = text.indexOf(MATH_MARKER, line.to + 1)
     if (options.isLineSkipped?.(line)) continue
 
     const opener = parseBlockMathOpener(line.text)
@@ -173,10 +172,10 @@ export function collectBlockMathRanges(
       continue
     }
 
-    const multiline = collectMultilineBlockMath(doc, line, lineNumber, opener)
+    const multiline = collectMultilineBlockMath(doc, line, opener)
     if (!multiline) break
     if (multiline.range) ranges.push(multiline.range)
-    resumeAfter = multiline.nextLineNumber
+    hit = text.indexOf(MATH_MARKER, doc.line(multiline.nextLineNumber).to + 1)
   }
   return ranges
 }

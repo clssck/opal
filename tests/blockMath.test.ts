@@ -33,4 +33,15 @@ describe('collectBlockMathRanges', () => {
 
     expect(collect(source)).toEqual([{ from: 0, to: source.length, tex: '> x' }])
   })
+
+  it('resumes after a multiline block and ignores $$ inside prose', () => {
+    const source = ['Costs $$5 or $$6 today', '$$', 'a', '$$', '$$b$$', 'tail $$'].join('\n')
+    const multiline = source.indexOf('$$\na')
+    const sameLine = source.indexOf('$$b$$')
+
+    expect(collect(source)).toEqual([
+      { from: multiline, to: multiline + '$$\na\n$$'.length, tex: 'a' },
+      { from: sameLine, to: sameLine + '$$b$$'.length, tex: 'b' },
+    ])
+  })
 })

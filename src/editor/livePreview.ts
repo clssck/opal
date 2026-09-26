@@ -35,6 +35,7 @@ import {
   collectBlockMathRanges as collectBlockMathRangesFromDoc,
   type TextRange,
 } from './blockMath'
+import { docText } from './docText'
 import { type CommentLine, revealedCommentLines } from './livePreviewComments'
 import { vaultTreeChanged } from './setup'
 
@@ -1108,19 +1109,20 @@ function collectCommentLines(state: EditorState): CommentLine[] {
   }
 
   const fmEnd = frontmatterRange(state)?.to ?? 0
+  const text = docText(doc)
   let protectedRanges: TextRange[] | null = null
   const comments: CommentLine[] = []
-  // Sequential iteration with a native `%%` check; the syntax-tree walk for code
-  // ranges runs only when a note actually has comment lines.
-  let from = 0
-  for (const lines = doc.iterLines(); !lines.next().done; from += lines.value.length + 1) {
-    const text = lines.value
-    if (from < fmEnd || !text.includes('%%') || !COMMENT_LINE_RE.test(text)) continue
-    const to = from + text.length
+  // A native `%%` search over the flat note visits only candidate lines; the
+  // syntax-tree walk for code ranges runs only when a comment line exists.
+  let hit = text.indexOf('%%', fmEnd)
+  while (hit >= 0) {
+    const { from, to, text: line } = doc.lineAt(hit)
+    hit = text.indexOf('%%', to + 1)
+    if (from < fmEnd || !COMMENT_LINE_RE.test(line)) continue
     protectedRanges ??= collectProtectedRanges(state)
     if (rangesOverlap(from, to, protectedRanges)) continue
-    const b = COMMENT_BEGIN_RE.exec(text)
-    const e = COMMENT_END_RE.exec(text)
+    const b = COMMENT_BEGIN_RE.exec(line)
+    const e = COMMENT_END_RE.exec(line)
     comments.push({ from, to, begin: b?.[1].toLowerCase(), end: e?.[1].toLowerCase() })
   }
   commentLinesCache = { doc, tree, value: comments }
@@ -1184,31 +1186,39 @@ interface DataviewBlock {
 }
 
 // Find dataview fenced blocks (``` or ~~~ fences, up to 3-space indent, case-
-// insensitive info string) and capture their query text.
+// insensitive info string) and capture their query text. A case-insensitive
+// search over the flat note finds the candidate opener lines.
 const DATAVIEW_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*dataview[ \t]*$/i
+const DATAVIEW_WORD = /dataview/gi
 
 function collectDataviewBlocks(state: EditorState): DataviewBlock[] {
   const doc = state.doc
   if (dataviewBlocksCache?.doc === doc) return dataviewBlocksCache.value
 
   const blocks: DataviewBlock[] = []
-  let open: { from: number; close: RegExp; parts: string[] } | null = null
-  let from = 0
-  for (const lines = doc.iterLines(); !lines.next().done; from += lines.value.length + 1) {
-    const text = lines.value
-    if (open) {
-      if (open.close.test(text)) {
-        blocks.push({ from: open.from, to: from + text.length, query: open.parts.join('\n') })
-        open = null
-      } else {
-        open.parts.push(text)
+  const text = docText(doc)
+  DATAVIEW_WORD.lastIndex = 0
+  for (let m = DATAVIEW_WORD.exec(text); m; m = DATAVIEW_WORD.exec(text)) {
+    const open = doc.lineAt(m.index)
+    DATAVIEW_WORD.lastIndex = open.to + 1
+    const fence = DATAVIEW_OPEN.exec(open.text)?.[1]
+    if (!fence) continue
+    const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`)
+    const parts: string[] = []
+    let lineTo = open.to
+    let closed = false
+    for (const lines = doc.iterLines(open.number + 1); !lines.next().done; ) {
+      lineTo += 1 + lines.value.length
+      if (close.test(lines.value)) {
+        closed = true
+        break
       }
-      continue
+      parts.push(lines.value)
     }
-    const fence = DATAVIEW_OPEN.exec(text)?.[1]
-    if (fence) {
-      open = { from, close: new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`), parts: [] }
-    }
+    // An unterminated block swallows the rest of the note, as in the parser.
+    if (!closed) break
+    blocks.push({ from: open.from, to: lineTo, query: parts.join('\n') })
+    DATAVIEW_WORD.lastIndex = lineTo + 1
   }
   dataviewBlocksCache = { doc, value: blocks }
   return blocks
