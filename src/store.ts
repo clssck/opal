@@ -1,5 +1,5 @@
 import { batch, createSignal, untrack } from 'solid-js'
-import { createStore, reconcile } from 'solid-js/store'
+import { createStore, reconcile, unwrap } from 'solid-js/store'
 import { isImagePath } from './markdown/util'
 import { MetadataClient, MetadataClientError } from './metadata'
 import type { IndexProgress, TaskStatus } from './metadata/types'
@@ -1975,7 +1975,9 @@ export function setDocContent(path: string, content: string, expectedRevision?: 
     return false
   }
   if (document.content === content) return true
-  const next = cloneSession(session)
+  // The hottest transition (every keystroke): copy from the raw envelope rather
+  // than through store proxies, which cost several times more per property.
+  const next = cloneSession(unwrap(session))
   const target = next.workspace.documents[path]
   target.content = content
   target.revision += 1
