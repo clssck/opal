@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
-    summary: 'Refine workspace hierarchy and responsive chrome',
+    summary: 'Write each note\'s links, tags and tasks in one statement',
     pullRequest: null,
   },
   {
-    summary: 'Preserve scroll on task status updates',
+    summary: 'Clone the raw session envelope on each keystroke',
     pullRequest: null,
   },
   {
-    summary: 'Adopt Ark and neutral design system',
+    summary: 'Serialize the note once per edit and search it natively',
     pullRequest: null,
   },
 ]
