@@ -40,7 +40,8 @@ const { markdownTree } = vi.hoisted(() => {
 })
 
 vi.mock('../src/store', () => ({
-  state: { tree: markdownTree },
+  state: {},
+  vaultTree: () => markdownTree,
 }))
 
 import { autoClosingBrackets } from '../src/editor/setup'

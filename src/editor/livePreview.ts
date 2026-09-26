@@ -16,9 +16,17 @@ import { runQuery } from '../dataview'
 import { renderDocument } from '../markdown'
 import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from '../markdown/util'
 import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
-import { resolveLink } from '../metadata/resolve'
+import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import type { TaskStatus } from '../metadata/types'
-import { getAdapter, getMetadata, openFile, openFileAtHeading, setOverlay, state } from '../store'
+import {
+  getAdapter,
+  getMetadata,
+  openFile,
+  openFileAtHeading,
+  setOverlay,
+  state,
+  vaultTree,
+} from '../store'
 import { attachTaskStatusMenu, taskStatusMenuTarget } from '../taskStatusMenu'
 import { statusFromChar } from '../tasks'
 import { resolveIndexForTree } from '../tree'
@@ -28,6 +36,7 @@ import {
   type TextRange,
 } from './blockMath'
 import { type CommentLine, revealedCommentLines } from './livePreviewComments'
+import { vaultTreeChanged } from './setup'
 
 type SyntaxNodeRef = Parameters<Parameters<ReturnType<typeof syntaxTree>['iterate']>[0]['enter']>[0]
 
@@ -53,6 +62,7 @@ class WikilinkWidget extends WidgetType {
     readonly label: string,
     readonly target: string,
     readonly owner: LivePreviewOwner,
+    readonly resolved: string | null,
   ) {
     super()
   }
@@ -60,13 +70,14 @@ class WikilinkWidget extends WidgetType {
     return (
       other.label === this.label &&
       other.target === this.target &&
+      other.resolved === this.resolved &&
       other.owner.path === this.owner.path &&
       other.owner.groupId === this.owner.groupId
     )
   }
   toDOM(): HTMLElement {
     const span = document.createElement('span')
-    const resolved = resolveWikilinkTarget(this.target, this.owner.path)
+    const resolved = this.resolved
     span.className = resolved ? 'cm-lp-wikilink' : 'cm-lp-wikilink is-unresolved'
     span.textContent = this.label
     if (resolved) {
@@ -90,7 +101,7 @@ const imageBlobs = new Map<string, Promise<string | null>>()
 // Resolve an embed target to a vault path exactly like the reading view
 // (relative + shortest-path), so live images and reading-mode images match.
 function resolveImageTarget(target: string, fromPath: string): string | null {
-  const tree = state.tree
+  const tree = vaultTree()
   if (!tree) return null
   const clean = target.split('|')[0].split('#')[0].trim()
   if (!isImagePath(clean)) return null
@@ -100,7 +111,7 @@ function resolveImageTarget(target: string, fromPath: string): string | null {
 // Resolve a wikilink target to a vault path exactly like the reading view, so a
 // clicked live-preview link navigates to the same note a reading-mode link would.
 function resolveWikilinkTarget(target: string, fromPath: string): string | null {
-  const tree = state.tree
+  const tree = vaultTree()
   if (!tree) return null
   return resolveLink(target, resolveIndexForTree(tree), fromPath)
 }
@@ -116,7 +127,7 @@ function loadImageBlob(path: string, ext: string): Promise<string | null> {
   }
   if (!adapter) return Promise.resolve(null)
   const cached = imageBlobs.get(path)
-  if (cached) return cached
+  if (cached !== undefined) return cached
   const p = adapter
     .readBinary(path)
     .then(({ data }) =>
@@ -145,20 +156,22 @@ class ImageWidget extends WidgetType {
   constructor(
     readonly target: string,
     readonly fromPath: string,
+    readonly path: string | null,
   ) {
     super()
   }
   eq(other: ImageWidget): boolean {
-    return other.target === this.target && other.fromPath === this.fromPath
+    return (
+      other.target === this.target && other.fromPath === this.fromPath && other.path === this.path
+    )
   }
   toDOM(): HTMLElement {
     const img = document.createElement('img')
     img.className = 'cm-lp-image'
     const clean = this.target.split('|')[0].split('#')[0].trim()
     img.alt = clean
-    const path = resolveImageTarget(this.target, this.fromPath)
-    if (path)
-      void loadImageBlob(path, extensionOf(clean)).then((url) => {
+    if (this.path)
+      void loadImageBlob(this.path, extensionOf(clean)).then((url) => {
         if (url) img.src = url
       })
     return img
@@ -229,15 +242,21 @@ class MathWidget extends WidgetType {
   constructor(
     readonly tex: string,
     readonly displayMode: boolean,
+    readonly calloutType: string | null = null,
   ) {
     super()
   }
   eq(other: MathWidget): boolean {
-    return other.tex === this.tex && other.displayMode === this.displayMode
+    return (
+      other.tex === this.tex &&
+      other.displayMode === this.displayMode &&
+      other.calloutType === this.calloutType
+    )
   }
   toDOM(): HTMLElement {
     const el = document.createElement(this.displayMode ? 'div' : 'span')
     el.className = this.displayMode ? 'cm-lp-math cm-lp-math-block' : 'cm-lp-math cm-lp-math-inline'
+    if (this.calloutType) el.classList.add('cm-lp-callout', `cm-lp-callout-${this.calloutType}`)
     el.innerHTML = katex.renderToString(this.tex, {
       throwOnError: false,
       displayMode: this.displayMode,
@@ -251,15 +270,16 @@ class MathWidget extends WidgetType {
 
 // A rendered GFM table. renderDocument() returns sanitized HTML identical to the
 // reading view; the caret entering the table reveals the raw source (tableRender
-// skips it). fromPath + indexVersion are part of the widget identity so CM never
-// reuses another note's DOM for the same table text, and so the next recompute
-// after an index change re-renders with fresh wikilink resolution.
+// skips it). fromPath, indexVersion, and the resolve index are part of the widget
+// identity so CM never reuses another note's DOM for the same table text, and so
+// a recompute after an index or vault-tree change re-renders fresh link resolution.
 class TableWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly fromPath: string,
     readonly groupId: string,
     readonly indexVersion: number,
+    readonly resolve: ResolveIndex,
   ) {
     super()
   }
@@ -268,13 +288,14 @@ class TableWidget extends WidgetType {
       other.src === this.src &&
       other.fromPath === this.fromPath &&
       other.groupId === this.groupId &&
-      other.indexVersion === this.indexVersion
+      other.indexVersion === this.indexVersion &&
+      other.resolve === this.resolve
     )
   }
   toDOM(): HTMLElement {
     const div = document.createElement('div')
     div.className = 'cm-lp-table'
-    const resolve = resolveIndexForTree(state.tree)
+    const resolve = this.resolve
     div.innerHTML = renderDocument(this.src, {
       resolve,
       fromPath: this.fromPath,
@@ -622,11 +643,17 @@ function scanInline(
     linkRanges.push({ from: start, to: end })
     if (!overlapsCode(start, end) && !isActive(start) && owner) {
       const inner = link[1] ?? ''
-      const clean = inner.split('|')[0].split('#')[0].trim()
+      const target = inner.split('|')[0]
+      const clean = target.split('#')[0].trim()
       const widget =
         link[0].startsWith('!') && isImagePath(clean)
-          ? new ImageWidget(inner, owner.path)
-          : new WikilinkWidget(wikilinkLabel(inner), inner.split('|')[0], owner)
+          ? new ImageWidget(inner, owner.path, resolveImageTarget(inner, owner.path))
+          : new WikilinkWidget(
+              wikilinkLabel(inner),
+              target,
+              owner,
+              resolveWikilinkTarget(target, owner.path),
+            )
       replaces.push({ from: start, to: end, deco: Decoration.replace({ widget }) })
     }
     link = WIKILINK.exec(text)
@@ -999,7 +1026,11 @@ function livePreviewPlugin(resolveOwner: LivePreviewOwnerResolver): Extension {
         this.decorations = buildDecorations(view, resolveOwner, this.active)
       }
       update(update: ViewUpdate): void {
-        if (update.docChanged || update.viewportChanged) {
+        if (
+          update.docChanged ||
+          update.viewportChanged ||
+          update.startState.field(vaultTreeRevision) !== update.state.field(vaultTreeRevision)
+        ) {
           this.active = activeLines(update.view)
           this.tree = syntaxTree(update.state)
           this.decorations = buildDecorations(update.view, resolveOwner, this.active)
@@ -1122,18 +1153,26 @@ const commentHide = EditorView.decorations.compute(['doc', 'selection'], (state)
   return decorations.length > 0 ? Decoration.set(decorations, true) : Decoration.none
 })
 
+// Block math replaces whole lines, which drops a callout's line decoration, so a
+// widget inside a callout carries the callout type and paints the box itself.
+function enclosingCalloutType(doc: Text, from: number): string | null {
+  for (let n = doc.lineAt(from).number; n >= 1; n--) {
+    const text = doc.line(n).text
+    if (!/^\s*>/.test(text)) return null
+    const callout = CALLOUT_RE.exec(text)
+    if (callout) return (callout[2] ?? '').toLowerCase()
+  }
+  return null
+}
+
 const blockMathRender = EditorView.decorations.compute(['doc', 'selection'], (state) => {
   const ranges = collectBlockMathRanges(state)
   if (ranges.length === 0) return Decoration.none
   const decorations: Range<Decoration>[] = []
   for (const range of ranges) {
     if (selectionIntersectsRange(state, range.from, range.to)) continue
-    decorations.push(
-      Decoration.replace({ widget: new MathWidget(range.tex, true), block: true }).range(
-        range.from,
-        range.to,
-      ),
-    )
+    const widget = new MathWidget(range.tex, true, enclosingCalloutType(state.doc, range.from))
+    decorations.push(Decoration.replace({ widget, block: true }).range(range.from, range.to))
   }
   return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
 })
@@ -1303,12 +1342,13 @@ function dataviewRender(resolveOwner: LivePreviewOwnerResolver): Extension {
 // Replace each GFM table with a rendered widget; the caret inside reveals raw
 // source.
 function tableRender(resolveOwner: LivePreviewOwnerResolver): Extension {
-  return EditorView.decorations.compute(['doc', 'selection'], (edState) => {
+  return EditorView.decorations.compute(['doc', 'selection', vaultTreeRevision], (edState) => {
     const owner = resolveOwner()
     if (!owner) return Decoration.none
     const ranges = collectTableRanges(edState)
     if (ranges.length === 0) return Decoration.none
     const { indexVersion } = state
+    const resolve = resolveIndexForTree(vaultTree())
     const decorations: Range<Decoration>[] = []
     for (const r of ranges) {
       if (selectionIntersectsRange(edState, r.from, r.to)) continue
@@ -1319,6 +1359,7 @@ function tableRender(resolveOwner: LivePreviewOwnerResolver): Extension {
             owner.path,
             owner.groupId,
             indexVersion,
+            resolve,
           ),
           block: true,
         }).range(r.from, r.to),
@@ -1391,9 +1432,21 @@ const codeFenceHide = EditorView.decorations.compute(['doc', 'selection'], (stat
   return decorations.length > 0 ? Decoration.set(decorations, true) : Decoration.none
 })
 
+// Bumped by EditorPane when a new vault tree snapshot is published, so decorations
+// that resolve links recompute even when the document and selection are unchanged
+// (a note restored before discovery finished must not keep its links unresolved).
+const vaultTreeRevision = StateField.define<number>({
+  create: () => 0,
+  update: (revision, tr) =>
+    tr.effects.some((effect) => effect.is(vaultTreeChanged)) ? revision + 1 : revision,
+})
+
 // The Live Preview extension. Add it (via a Compartment) only in 'live' mode.
+// The root class switches markdown token colors to prose styling (livePreview.css).
 export function livePreview(resolveOwner: LivePreviewOwnerResolver): Extension {
   return [
+    EditorView.editorAttributes.of({ class: 'cm-live-preview' }),
+    vaultTreeRevision,
     livePreviewPlugin(resolveOwner),
     editorFocused,
     trackFocus,

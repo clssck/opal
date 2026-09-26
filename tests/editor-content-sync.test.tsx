@@ -33,6 +33,7 @@ const documentSession: DocumentSession = {
 const [mockDocument, setMockDocument] = createSignal(documentSession)
 const [mockState, setMockState] = createStore({
   activePaneId: 'main',
+  discovery: { phase: 'complete' as const },
   editorMutationFrozen: false,
   flavor: 'mocha' as const,
   mode: 'source' as const,
@@ -110,6 +111,7 @@ beforeAll(async () => {
     state: mockState,
     updateTabView: vi.fn(),
     useRecoveredDraft: vi.fn(),
+    vaultTree: () => null,
   }))
   vi.doMock('../src/components/EditorToolbar', () => ({ EditorToolbar: () => null }))
   // Dynamic import is required so the non-hoisted store mock owns the component boundary.

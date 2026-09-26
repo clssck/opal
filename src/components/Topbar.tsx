@@ -1,6 +1,6 @@
 import { Command, PanelLeft, PanelRight, Search, Settings } from 'lucide-solid'
 import { type Component, Show } from 'solid-js'
-import { buttonVariants } from '~/components/ui/button'
+import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import {
   activeDocument,

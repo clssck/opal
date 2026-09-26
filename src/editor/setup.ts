@@ -8,7 +8,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import type { LanguageDescription } from '@codemirror/language'
 import { searchKeymap } from '@codemirror/search'
-import { EditorState, type Extension, Prec } from '@codemirror/state'
+import { EditorState, type Extension, Prec, StateEffect } from '@codemirror/state'
 import {
   drawSelection,
   EditorView,
@@ -40,6 +40,10 @@ const formatBinding = (key: string, action: FormatAction): KeyBinding => ({
 export function markdownExtension(codeLanguages: readonly LanguageDescription[] = []): Extension {
   return markdown({ codeLanguages, extensions: [Table] })
 }
+
+// Dispatched by EditorPane whenever a new vault tree snapshot is published, so
+// live preview can re-resolve links without a document or selection change.
+export const vaultTreeChanged = StateEffect.define<null>()
 
 export const autoClosingBrackets: Extension = [
   Prec.highest(

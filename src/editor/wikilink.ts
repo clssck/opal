@@ -7,7 +7,7 @@ import {
   startCompletion,
 } from '@codemirror/autocomplete'
 import { EditorView } from '@codemirror/view'
-import { state } from '../store'
+import { vaultTree } from '../store'
 import { collectFiles } from '../tree'
 
 // Matches an open, unclosed "[[…" ending at the cursor.
@@ -37,7 +37,7 @@ function applyWikilinkCompletion(
 export function wikilinkCompletions(context: CompletionContext): CompletionResult | null {
   const open = context.matchBefore(WIKILINK_OPEN)
   if (!open) return null
-  const files = collectFiles(state.tree, 'md')
+  const files = collectFiles(vaultTree(), 'md')
   if (files.length === 0) return null
   const options: Completion[] = files.map((file) => ({
     label: file.basename,

@@ -1,5 +1,8 @@
+import { createComputed, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolveLink } from '../src/metadata/resolve'
 import { taskStatusMenuTarget } from '../src/taskStatusMenu'
+import { resolveIndexForTree } from '../src/tree'
 import type { FileStat } from '../src/types'
 import type {
   BinaryWriteData,
@@ -31,7 +34,7 @@ const persistence = vi.hoisted(() => ({
   }),
   journalClearGate: null as {
     promise: Promise<void>
-    resolve(value: void): void
+    resolve(): void
   } | null,
   clearPersistedVault: vi.fn(async () => undefined),
 }))
@@ -54,7 +57,7 @@ interface MetadataClientDouble {
 const ownershipTest = vi.hoisted(() => ({
   gate: null as {
     promise: Promise<void>
-    resolve(value: void): void
+    resolve(): void
   } | null,
   current: null as {
     acquire(): Promise<void>
@@ -245,6 +248,7 @@ import {
   createNote,
   cycleWorkspaceTab,
   deleteEntry,
+  documentForPath,
   flushPendingDrafts,
   flushSessionPersistence,
   forgetVaultOnThisDevice,
@@ -254,6 +258,7 @@ import {
   moveWorkspaceTab,
   openFile,
   openVault,
+  paneTabs,
   rebuildWaypointMembership,
   refreshWaypointsFor,
   renameEntry,
@@ -273,6 +278,7 @@ import {
   toggleLeft,
   toggleRight,
   unfreezeEditorMutations,
+  vaultTree,
 } from '../src/store'
 
 interface Deferred<T> {
@@ -892,6 +898,37 @@ describe('persisted workspace continuity store', () => {
     expect(state.session?.workspace.groups.every((group) => group.tabs[0].pinned)).toBe(true)
   })
 
+  it('notifies only readers of the edited document while typing', async () => {
+    const adapter = await emptyVault('fine-grained-typing')
+    adapter.files.set('left.md', { content: 'left', stat: statFor('left', 1) })
+    adapter.files.set('right.md', { content: 'right', stat: statFor('right', 1) })
+    await openFile('right.md', { groupId: 'main', preview: false })
+    await openFile('left.md', { groupId: 'main', preview: false })
+    const runs = { tabs: 0, other: 0, edited: 0 }
+    const dispose = createRoot((dispose) => {
+      createComputed(() => {
+        for (const tab of paneTabs('main')) void tab.path
+        runs.tabs += 1
+      })
+      createComputed(() => {
+        void documentForPath('right.md')?.content
+        runs.other += 1
+      })
+      createComputed(() => {
+        void documentForPath('left.md')?.content
+        runs.edited += 1
+      })
+      return dispose
+    })
+
+    for (const text of ['l', 'le', 'lef']) {
+      expect(setDocContent('left.md', text, activeDocument()?.revision)).toBe(true)
+    }
+    dispose()
+
+    expect(runs).toEqual({ tabs: 1, other: 1, edited: 4 })
+  })
+
   it('updates the owning inactive pane task without activating or mutating the other pane', async () => {
     const adapter = await emptyVault('inactive-pane-task')
     const left = '- [ ] left first\n- [ ] left target'
@@ -1472,14 +1509,14 @@ describe('persisted workspace continuity store', () => {
     expect(activePath()).toBe('new.md')
     expect(adapter.files.has('old.md')).toBe(false)
     expect(adapter.files.has('new.md')).toBe(true)
-    expect(state.tree?.children.some((entry) => entry.path === 'new.md')).toBe(true)
+    expect(vaultTree()?.children.some((entry) => entry.path === 'new.md')).toBe(true)
     expect(state.move.phase).toBe('idle')
     expect(state.notice).toContain('Move completed')
 
     await deleteEntry('new.md')
     expect(adapter.files.has('new.md')).toBe(false)
     expect(activePath()).toBeNull()
-    expect(state.tree?.children.some((entry) => entry.path === 'new.md')).toBe(false)
+    expect(vaultTree()?.children.some((entry) => entry.path === 'new.md')).toBe(false)
     expect(state.notice).toContain('Delete completed')
     persistence.saveError = null
   })
@@ -1585,11 +1622,25 @@ describe('persisted workspace continuity store', () => {
     await vi.waitFor(() => expect(state.discovery.phase).toBe('scanning'))
 
     expect(state.status).toBe('ready')
-    expect(state.tree).toMatchObject({ path: '', children: [] })
+    expect(vaultTree()).toMatchObject({ path: '', children: [] })
     adapter.discoveryGates[0]?.resolve(undefined)
     await opening
     expect(state.discovery.phase).toBe('complete')
-    expect(state.tree?.children.map((entry) => entry.path)).toEqual(['note.md'])
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['note.md'])
+  })
+
+  it('resolves links against notes discovered after a partial tree was used', async () => {
+    const adapter = new TestVault('late-link-target')
+    adapter.files.set('note.md', { content: 'note', stat: statFor('note', 1) })
+    adapter.deferDiscoveryAfterRoot = true
+
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(state.discovery.phase).toBe('scanning'))
+    expect(resolveLink('note', resolveIndexForTree(vaultTree()))).toBeNull()
+
+    adapter.discoveryGates[0]?.resolve(undefined)
+    await opening
+    expect(resolveLink('note', resolveIndexForTree(vaultTree()))).toBe('note.md')
   })
 
   it('aborts a stale generation and suppresses its later batches', async () => {
@@ -1606,7 +1657,7 @@ describe('persisted workspace continuity store', () => {
 
     stale.discoveryGates[0]?.resolve(undefined)
     await staleOpening
-    expect(state.tree?.children.map((entry) => entry.path)).toEqual(['current.md'])
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['current.md'])
   })
 
   it('cancels stale discovery and patches an ordinary committed mutation incrementally', async () => {
@@ -1621,13 +1672,13 @@ describe('persisted workspace continuity store', () => {
     adapter.discoveryGates[0]?.resolve(undefined)
     adapter.discoveryGates[1]?.resolve(undefined)
     await Promise.all([staleScan, currentScan])
-    expect(state.tree?.children.map((entry) => entry.path)).toEqual(['external.md'])
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['external.md'])
 
     adapter.deferDiscoveryAfterRoot = false
     const scansBeforeCreate = adapter.discoverySignals.length
     expect(await createNote('', 'created')).toBe(true)
     expect(adapter.discoverySignals.length).toBe(scansBeforeCreate)
-    expect(state.tree?.children.some((entry) => entry.path === 'created.md')).toBe(true)
+    expect(vaultTree()?.children.some((entry) => entry.path === 'created.md')).toBe(true)
   })
 
   it('prunes a clean restored tab only after matching discovery completes', async () => {
@@ -1719,7 +1770,7 @@ describe('persisted workspace continuity store', () => {
     await vi.waitFor(() => expect(adapter.pendingReads.get(configPath)).toHaveLength(1))
     expect(state.status).toBe('ready')
     expect(state.discovery.phase).toBe('scanning')
-    expect(state.tree?.children).toEqual([])
+    expect(vaultTree()?.children).toEqual([])
     adapter.resolveRead(configPath)
     await opening
     expect(state.waypoints.complete).toBe(true)
@@ -1761,13 +1812,13 @@ describe('persisted workspace continuity store', () => {
     adapter.files.set('z10.md', { content: '', stat: statFor('', 1) })
     adapter.files.set('z2.md', { content: '', stat: statFor('', 1) })
     commitCreatedFiles(['z10.md', 'z2.md'])
-    expect(state.tree?.children.map((entry) => entry.path)).toEqual(['Area', 'z2.md', 'z10.md'])
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['Area', 'z2.md', 'z10.md'])
 
     const extensionAdapter = new TestVault('incremental-extension-identity')
     extensionAdapter.files.set('asset.png', { content: 'bytes', stat: statFor('bytes', 1) })
     await openVault(extensionAdapter)
     await renameEntry('asset.png', 'asset.md')
-    expect(state.tree?.children.find((entry) => entry.path === 'asset.md')).toMatchObject({
+    expect(vaultTree()?.children.find((entry) => entry.path === 'asset.md')).toMatchObject({
       kind: 'file',
       ext: 'md',
       basename: 'asset',
@@ -1863,7 +1914,7 @@ describe('persisted workspace continuity store', () => {
 
     expect(newVault.files.get('same.md')?.content).toBe('new')
     expect(activePath()).toBe('same.md')
-    expect(state.tree?.children.some((entry) => entry.path === 'same.md')).toBe(true)
+    expect(vaultTree()?.children.some((entry) => entry.path === 'same.md')).toBe(true)
   })
   it('safely switches from a real vault and resets only the demo workspace', async () => {
     const opfs = new MemoryFileSystem(

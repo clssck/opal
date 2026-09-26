@@ -5,6 +5,7 @@ import {
   createResource,
   onCleanup,
   onMount,
+  untrack,
 } from 'solid-js'
 import {
   DATAVIEW_FENCE_RE,
@@ -23,6 +24,7 @@ import {
   openFileAtHeading,
   setOverlay,
   state,
+  vaultTree,
 } from '../store'
 import { attachTaskStatusMenu, hideTaskStatusMenu } from '../taskStatusMenu'
 import './ReadingView.css'
@@ -115,10 +117,17 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
     DATAVIEW_FENCE_RE.test(activeDocument(group())?.content ?? ''),
   )
 
+  // Re-render for tree changes only once discovery settles (and after later file
+  // operations). Mid-scan snapshots would re-run markdown, KaTeX, and highlighting
+  // for every discovery batch; links resolve against the settled tree instead.
+  const settledTree = createMemo(() =>
+    state.discovery.phase === 'scanning' ? untrack(vaultTree) : vaultTree(),
+  )
+
   const source = (): RenderSource => ({
     content: activeDocument(group())?.content ?? '',
     path: activePath(group()) ?? '',
-    tree: state.tree,
+    tree: settledTree(),
     version: hasDataview() ? state.indexVersion : 0,
   })
 

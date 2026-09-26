@@ -1,4 +1,4 @@
-import { batch } from 'solid-js'
+import { batch, createSignal, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { isImagePath } from './markdown/util'
 import { MetadataClient, MetadataClientError } from './metadata'
@@ -29,10 +29,12 @@ import type { FileStat, TAbstractFile, TFolder } from './types'
 import {
   ConflictError,
   classifyMoveRecovery,
+  type DiscoveryEvent,
   type MoveJournalV1,
   type MoveProgress,
   type MoveRecoveryAction,
   type MoveRecoveryEvidence,
+  type ReadResult,
   type VaultAdapter,
   type VaultKind,
 } from './vault/adapter'
@@ -80,6 +82,7 @@ import {
   upsertDraft,
 } from './workspace/transitions'
 import {
+  type CrashDraft,
   createEmptyVaultSession,
   type DocumentSession,
   MAIN_PANE_GROUP_ID,
@@ -159,7 +162,6 @@ export interface OpalState {
   vaultKind: VaultKind | null
   active: boolean
   editorMutationFrozen: boolean
-  tree: TFolder | null
   discovery: DiscoveryStatus
   move: MoveStatus
   waypoints: WaypointStatus
@@ -202,7 +204,6 @@ const [state, setState] = createStore<OpalState>({
   vaultName: null,
   vaultKind: null,
   active: true,
-  tree: null,
   discovery: { generation: 0, phase: 'idle', scanned: 0, error: null },
   move: { phase: 'idle', progress: null, error: null, recoveries: [] },
   waypoints: { generation: 0, folders: [], complete: false, error: null },
@@ -233,6 +234,14 @@ const [state, setState] = createStore<OpalState>({
   settings: loadSettings(),
   snippets: [],
 })
+
+// The discovered vault tree lives outside the store as immutable snapshots.
+// `reduceDiscoveryTree` path-copies each changed branch, so publishing snapshots
+// directly keeps identity meaningful (the resolve index caches by it) and avoids
+// store wrapping/reconciling the whole tree on every discovery batch.
+const [vaultTree, setVaultTree] = createSignal<TFolder | null>(null)
+
+export { vaultTree }
 
 export function freezeEditorMutations(): void {
   setState('editorMutationFrozen', true)
@@ -657,13 +666,57 @@ function persistableSession(envelope: VaultSessionEnvelope): VaultSessionEnvelop
   return copy
 }
 
+// Transitions stay pure and return a fresh envelope; applying one writes only
+// the leaves that changed. Swapping the envelope wholesale would invalidate every
+// reader of every pane, tab, and document on each keystroke, save, and scroll.
 function replaceSession(next: VaultSessionEnvelope, persist = true): void {
-  batch(() => {
-    setState('session', next)
-    setState('activePaneId', next.workspace.activeGroupId)
-  })
+  batch(() =>
+    untrack(() => {
+      const current = state.session
+      if (current?.vaultId === next.vaultId) applySessionChanges(current, next)
+      else setState('session', next)
+      setState('activePaneId', next.workspace.activeGroupId)
+    }),
+  )
   if (persist) scheduleSessionPersistence()
 }
+
+function applySessionChanges(current: VaultSessionEnvelope, next: VaultSessionEnvelope): void {
+  setState('session', 'version', next.version)
+  setState('session', 'preferences', reconcile(next.preferences))
+  setState('session', 'workspace', 'groups', reconcile(next.workspace.groups))
+  setState('session', 'workspace', 'activeGroupId', next.workspace.activeGroupId)
+  setState('session', 'workspace', 'layout', reconcile(next.workspace.layout))
+  if (sameWritableKeys(current.workspace.documents, next.workspace.documents)) {
+    for (const [path, document] of Object.entries(next.workspace.documents)) {
+      setState('session', 'workspace', 'documents', path, reconcile(document))
+    }
+  } else {
+    setState('session', 'workspace', { documents: next.workspace.documents })
+  }
+  if (sameWritableKeys(current.drafts, next.drafts)) {
+    for (const [path, draft] of Object.entries(next.drafts)) {
+      setState('session', 'drafts', path, reconcile(draft))
+    }
+  } else {
+    setState('session', { drafts: next.drafts })
+  }
+}
+
+// Solid ignores path writes to prototype-shaped keys, so a path-keyed record
+// holding one (a note literally named `__proto__`) is swapped as a whole object.
+function sameWritableKeys(current: object, next: object): boolean {
+  const currentKeys = new Set(Object.keys(current))
+  const nextKeys = Object.keys(next)
+  return (
+    nextKeys.length === currentKeys.size &&
+    nextKeys.every(
+      (key) =>
+        currentKeys.has(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype',
+    )
+  )
+}
+
 function updateSessionPreferences(
   update: (preferences: VaultSessionPreferences) => VaultSessionPreferences,
 ): void {
@@ -820,7 +873,7 @@ function resetVaultSession(): void {
     setState('vaultName', null)
     setState('vaultKind', null)
     setState('active', true)
-    setState('tree', null)
+    setVaultTree(null)
     setState('discovery', {
       generation: discoveryGeneration,
       phase: 'idle',
@@ -915,7 +968,7 @@ function removeTreeEntry(
 }
 
 function patchCreatedEntry(path: string, kind: 'file' | 'folder'): boolean {
-  const root = state.tree
+  const root = vaultTree()
   if (!root || state.discovery.phase !== 'complete') return false
   const name = nameOf(path)
   const entry: TAbstractFile =
@@ -931,7 +984,7 @@ function patchCreatedEntry(path: string, kind: 'file' | 'folder'): boolean {
         }
   const tree = insertTreeEntry(root, parentPath(path), entry)
   if (!tree) return false
-  setState('tree', tree)
+  setVaultTree(tree)
   applyWaypointTransition(
     {
       type: 'candidate-upsert',
@@ -946,11 +999,11 @@ function patchCreatedEntry(path: string, kind: 'file' | 'folder'): boolean {
 }
 
 function patchDeletedEntry(path: string): boolean {
-  const root = state.tree
+  const root = vaultTree()
   if (!root || state.discovery.phase !== 'complete') return false
   const removed = removeTreeEntry(root, path)
   if (!removed) return false
-  setState('tree', removed.tree)
+  setVaultTree(removed.tree)
   applyWaypointTransition(
     { type: 'delete', path, generation: waypointMembership.generation },
     false,
@@ -963,13 +1016,13 @@ function patchDeletedEntry(path: string): boolean {
 }
 
 function patchMovedEntry(from: string, to: string, actualKind: TAbstractFile['kind']): boolean {
-  const root = state.tree
+  const root = vaultTree()
   if (!root || state.discovery.phase !== 'complete') return false
   const removed = removeTreeEntry(root, from)
   if (!removed || removed.entry.kind !== actualKind) return false
   const tree = insertTreeEntry(removed.tree, parentPath(to), entryAtPath(removed.entry, from, to))
   if (!tree) return false
-  setState('tree', tree)
+  setVaultTree(tree)
   applyWaypointTransition(
     {
       type: 'rename',
@@ -1300,92 +1353,39 @@ async function discoverVault(
   const controller = new AbortController()
   discoveryController = controller
   const generation = ++discoveryGeneration
+  const isStale = (): boolean =>
+    controller.signal.aborted || adapter !== currentAdapter || generation !== discoveryGeneration
   discoveryTreeState = EMPTY_DISCOVERY_TREE
   waypointMembership = createWaypointMembershipState(generation)
   waypointReadErrors.clear()
   const selectionGuard = selectionRequestSeq
   let firstNoteClaimed = !allowFirstNote
   batch(() => {
-    setState('tree', null)
+    setVaultTree(null)
     setState('discovery', { generation, phase: 'scanning', scanned: 0, error: null })
     setState('waypoints', { generation, folders: [], complete: false, error: null })
   })
   try {
     for await (const event of currentAdapter.discover({ signal: controller.signal })) {
-      if (
-        controller.signal.aborted ||
-        adapter !== currentAdapter ||
-        generation !== discoveryGeneration
-      ) {
-        return
-      }
-      if (event.type !== 'root') {
-        await waypointReady
-        if (
-          controller.signal.aborted ||
-          adapter !== currentAdapter ||
-          generation !== discoveryGeneration
-        ) {
-          return
-        }
-      }
+      if (isStale()) return
+      if (event.type !== 'root') await waypointReady
+      if (isStale()) return
       discoveryTreeState = reduceDiscoveryTree(discoveryTreeState, event)
       if (event.type === 'root') {
         batch(() => {
-          setState('tree', discoveryTreeState.tree)
+          setVaultTree(discoveryTreeState.tree)
           setState('status', 'ready')
         })
-        continue
+      } else if (event.type === 'entries') {
+        firstNoteClaimed =
+          firstNoteClaimed || openFirstDiscoveredNote(event.entries, selectionGuard)
+        publishDiscoveredEntries(event.entries, event.scanned, generation, currentAdapter)
+      } else {
+        await completeDiscovery(event.scanned, generation, currentAdapter)
       }
-      if (event.type === 'entries') {
-        for (const entry of event.entries) {
-          if (entry.kind !== 'file') continue
-          applyWaypointTransition({ type: 'candidate-upsert', path: entry.path, generation }, false)
-          if (
-            !firstNoteClaimed &&
-            extOf(entry.name) === 'md' &&
-            selectionRequestSeq === selectionGuard &&
-            state.session?.workspace.groups.every((group) => group.tabs.length === 0)
-          ) {
-            firstNoteClaimed = true
-            void openFile(entry.path)
-          }
-        }
-        publishWaypointMembership(false)
-        inspectPendingWaypointCandidates(currentAdapter)
-        batch(() => {
-          setState('tree', reconcile(discoveryTreeState.tree))
-          setState('discovery', 'scanned', event.scanned)
-        })
-        continue
-      }
-      await settleWaypointCandidates(generation, currentAdapter)
-      if (generation !== discoveryGeneration || adapter !== currentAdapter) return
-      if (state.session && discoveryTreeState.tree) {
-        const stablePrune = await prepareStablePrune(discoveryTreeState.tree)
-        if (generation !== discoveryGeneration || adapter !== currentAdapter) return
-        if (stablePrune) replaceSession(stablePrune)
-      }
-      batch(() => {
-        setState('tree', reconcile(discoveryTreeState.tree))
-        setState('discovery', {
-          generation,
-          phase: 'complete',
-          scanned: event.scanned,
-          error: null,
-        })
-      })
-      publishWaypointMembership(true)
-      await refreshAllWaypoints()
     }
   } catch (error) {
-    if (
-      controller.signal.aborted ||
-      adapter !== currentAdapter ||
-      generation !== discoveryGeneration
-    ) {
-      return
-    }
+    if (isStale()) return
     setState('discovery', {
       generation,
       phase: 'failed',
@@ -1394,6 +1394,58 @@ async function discoverVault(
     })
     if (!discoveryTreeState.tree) setState('status', 'ready')
   }
+}
+
+type DiscoveredEntries = Extract<DiscoveryEvent, { type: 'entries' }>['entries']
+
+// Opens the first discovered note when the workspace is empty and the user has
+// not navigated since discovery began. Returns whether a note was claimed.
+function openFirstDiscoveredNote(entries: DiscoveredEntries, selectionGuard: number): boolean {
+  if (selectionRequestSeq !== selectionGuard) return false
+  if (!state.session?.workspace.groups.every((group) => group.tabs.length === 0)) return false
+  const note = entries.find((entry) => entry.kind === 'file' && extOf(entry.name) === 'md')
+  if (!note) return false
+  void openFile(note.path)
+  return true
+}
+
+function publishDiscoveredEntries(
+  entries: DiscoveredEntries,
+  scanned: number,
+  generation: number,
+  currentAdapter: VaultAdapter,
+): void {
+  for (const entry of entries) {
+    if (entry.kind !== 'file') continue
+    applyWaypointTransition({ type: 'candidate-upsert', path: entry.path, generation }, false)
+  }
+  publishWaypointMembership(false)
+  inspectPendingWaypointCandidates(currentAdapter)
+  batch(() => {
+    setVaultTree(discoveryTreeState.tree)
+    setState('discovery', 'scanned', scanned)
+  })
+}
+
+async function completeDiscovery(
+  scanned: number,
+  generation: number,
+  currentAdapter: VaultAdapter,
+): Promise<void> {
+  const isStale = (): boolean => generation !== discoveryGeneration || adapter !== currentAdapter
+  await settleWaypointCandidates(generation, currentAdapter)
+  if (isStale()) return
+  if (state.session && discoveryTreeState.tree) {
+    const stablePrune = await prepareStablePrune(discoveryTreeState.tree)
+    if (isStale()) return
+    if (stablePrune) replaceSession(stablePrune)
+  }
+  batch(() => {
+    setVaultTree(discoveryTreeState.tree)
+    setState('discovery', { generation, phase: 'complete', scanned, error: null })
+  })
+  publishWaypointMembership(true)
+  await refreshAllWaypoints()
 }
 
 export function restartVaultDiscovery(): Promise<void> {
@@ -1468,7 +1520,7 @@ export async function openVault(next: VaultAdapter): Promise<void> {
     setState('vaultName', next.name)
     setState('vaultKind', next.kind)
     setState('active', false)
-    setState('tree', null)
+    setVaultTree(null)
     setState('session', null)
     setState('activePaneId', MAIN_PANE_GROUP_ID)
     setState('expanded', reconcile({}))
@@ -1632,53 +1684,65 @@ async function hydrateDocument(path: string): Promise<void> {
   if (!currentAdapter || !session || !current) return
   const generation = sessionGeneration
   const revision = current.revision
-  const stat = await currentAdapter.stat(path)
-  if (
+  const isStale = (): boolean =>
     generation !== sessionGeneration ||
     adapter !== currentAdapter ||
     documentForPath(path)?.revision !== revision
-  ) {
-    return
-  }
+  const stat = await currentAdapter.stat(path)
+  if (isStale()) return
   if (isImagePath(path)) {
     hydrateImageDocument(path, current, stat)
     return
   }
   if (stat === null) {
-    const latestSession = state.session
-    const draft =
-      latestSession && Object.hasOwn(latestSession.drafts, path)
-        ? latestSession.drafts[path]
-        : undefined
-    if (!draft || !latestSession || !documentForPath(path)) {
-      throw new DOMException(`Missing: ${path}`, 'NotFoundError')
-    }
-    const next = cloneSession(latestSession)
-    const target = next.workspace.documents[path]
-    target.content = draft.content
-    target.revision = Math.max(1, target.revision, draft.revision)
-    target.savedRevision = Math.min(target.savedRevision, target.revision - 1)
-    target.baseStat = null
-    target.conflict = null
-    hydratedPaths.add(path)
-    replaceSession(next)
-    notify(`Recovered local draft for missing "${path}". Saving will recreate the file.`)
+    recoverMissingDocumentFromDraft(path)
     return
   }
   if (hydratedPaths.has(path) && sameStat(current.baseStat, stat)) return
   const disk = await currentAdapter.read(path)
-  if (
-    generation !== sessionGeneration ||
-    adapter !== currentAdapter ||
-    documentForPath(path)?.revision !== revision
-  ) {
-    return
-  }
+  if (isStale()) return
   const latest = documentForPath(path)
   if (!latest || !state.session) return
   const draft = Object.hasOwn(state.session.drafts, path) ? state.session.drafts[path] : undefined
   const next = cloneSession(state.session)
   const target = next.workspace.documents[path]
+  mergeDiskRead(path, target, latest, draft, disk)
+  hydratedPaths.add(path)
+  replaceSession(next)
+  markMarkdownOpenedForMetadata(path, target.content)
+}
+
+// The file is gone from disk; a crash draft is the only surviving copy.
+function recoverMissingDocumentFromDraft(path: string): void {
+  const latestSession = state.session
+  const draft =
+    latestSession && Object.hasOwn(latestSession.drafts, path)
+      ? latestSession.drafts[path]
+      : undefined
+  if (!draft || !latestSession || !documentForPath(path)) {
+    throw new DOMException(`Missing: ${path}`, 'NotFoundError')
+  }
+  const next = cloneSession(latestSession)
+  const target = next.workspace.documents[path]
+  target.content = draft.content
+  target.revision = Math.max(1, target.revision, draft.revision)
+  target.savedRevision = Math.min(target.savedRevision, target.revision - 1)
+  target.baseStat = null
+  target.conflict = null
+  hydratedPaths.add(path)
+  replaceSession(next)
+  notify(`Recovered local draft for missing "${path}". Saving will recreate the file.`)
+}
+
+// Reconcile a fresh disk read into `target`: unsaved edits over a changed file
+// become a conflict; a crash draft wins only when the disk still matches its base.
+function mergeDiskRead(
+  path: string,
+  target: DocumentSession,
+  latest: DocumentSession,
+  draft: CrashDraft | undefined,
+  disk: ReadResult,
+): void {
   if (latest.revision !== latest.savedRevision && !sameStat(latest.baseStat, disk.stat)) {
     target.conflict = {
       kind: 'external-change',
@@ -1710,9 +1774,6 @@ async function hydrateDocument(path: string): Promise<void> {
     target.baseStat = disk.stat
     target.conflict = null
   }
-  hydratedPaths.add(path)
-  replaceSession(next)
-  markMarkdownOpenedForMetadata(path, target.content)
 }
 
 export function setActivePane(groupId: string): void {
@@ -2050,7 +2111,7 @@ async function revalidateActiveDocuments(): Promise<void> {
 export async function save(path: string | null = activePath()): Promise<boolean> {
   if (!path || !adapter) return true
   const pending = inFlightSaves.get(path)
-  if (pending) {
+  if (pending !== undefined) {
     const result = await pending
     const document = documentForPath(path)
     return document && document.revision !== document.savedRevision ? save(path) : result
@@ -2083,47 +2144,62 @@ async function performSave(path: string): Promise<boolean> {
     updateMetadata(path, content)
     recordWaypointContent(path, content)
     if (path === state.settings.snippetsPath.trim()) void loadSnippets()
-    if (generation === sessionGeneration && adapter === currentAdapter && state.session) {
-      const latest = documentForPath(path)
-      if (latest) {
-        let next = removeDraft(state.session, path, revision)
-        next = cloneSession(next)
-        const target = next.workspace.documents[path]
-        target.baseStat = stat
-        target.savedRevision = Math.max(target.savedRevision, revision)
-        target.conflict = null
-        replaceSession(next, false)
-        await flushSessionPersistence()
-        if (latest.revision === revision && latest.content === content && hasToc(content)) {
-          const list = generateTocList(parseHeadings(content), path.replace(/\.md$/i, ''))
-          const expanded = updateTocInContent(content, list)
-          if (expanded !== null && expanded !== content) setDocContent(path, expanded, revision)
-        }
-      }
+    if (generation === sessionGeneration && adapter === currentAdapter) {
+      await commitSavedRevision(path, revision, content, stat)
     }
-    if (folderNotePath(state.tree, parentPath(path)) === path)
+    if (folderNotePath(vaultTree(), parentPath(path)) === path)
       void refreshWaypointsFor(parentPath(path))
     return true
   } catch (error) {
     if (error instanceof ConflictError) {
-      try {
-        const disk = await currentAdapter.read(path)
-        if (generation === sessionGeneration && state.session && documentForPath(path)) {
-          const next = cloneSession(state.session)
-          next.workspace.documents[path].conflict = {
-            kind: 'external-change',
-            diskContent: disk.content,
-            diskStat: disk.stat,
-          }
-          replaceSession(next)
-        }
-      } catch {
-        // Keep the local document and draft when the conflicting disk file cannot be read.
-      }
+      await recordSaveConflict(currentAdapter, path, generation)
       return false
     }
     notify(`Save failed: ${errMsg(error)}`)
     return false
+  }
+}
+
+// Mark `revision` durable, drop its crash draft, then expand a TOC marker if
+// the note is still exactly what was written.
+async function commitSavedRevision(
+  path: string,
+  revision: number,
+  content: string,
+  stat: FileStat,
+): Promise<void> {
+  const latest = documentForPath(path)
+  if (!state.session || !latest) return
+  const next = cloneSession(removeDraft(state.session, path, revision))
+  const target = next.workspace.documents[path]
+  target.baseStat = stat
+  target.savedRevision = Math.max(target.savedRevision, revision)
+  target.conflict = null
+  replaceSession(next, false)
+  await flushSessionPersistence()
+  if (latest.revision !== revision || latest.content !== content || !hasToc(content)) return
+  const list = generateTocList(parseHeadings(content), path.replace(/\.md$/i, ''))
+  const expanded = updateTocInContent(content, list)
+  if (expanded !== null && expanded !== content) setDocContent(path, expanded, revision)
+}
+
+async function recordSaveConflict(
+  currentAdapter: VaultAdapter,
+  path: string,
+  generation: number,
+): Promise<void> {
+  try {
+    const disk = await currentAdapter.read(path)
+    if (generation !== sessionGeneration || !state.session || !documentForPath(path)) return
+    const next = cloneSession(state.session)
+    next.workspace.documents[path].conflict = {
+      kind: 'external-change',
+      diskContent: disk.content,
+      diskStat: disk.stat,
+    }
+    replaceSession(next)
+  } catch {
+    // Keep the local document and draft when the conflicting disk file cannot be read.
   }
 }
 
@@ -2221,7 +2297,7 @@ export async function createNote(folderPath: string, name: string): Promise<bool
   const currentAdapter = adapter
   const generation = sessionGeneration
   const trimmed = name.trim()
-  if (entryNameError(findFolder(state.tree, folderPath), 'note', trimmed) != null) return false
+  if (entryNameError(findFolder(vaultTree(), folderPath), 'note', trimmed) != null) return false
   await ownership?.whenActive()
   if (adapter !== currentAdapter || generation !== sessionGeneration) return false
   if (folderPath !== '' && !(await currentAdapter.exists(folderPath))) {
@@ -2253,7 +2329,7 @@ export async function createFolder(parent: string, name: string): Promise<boolea
   const currentAdapter = adapter
   const generation = sessionGeneration
   const trimmed = name.trim()
-  if (entryNameError(findFolder(state.tree, parent), 'folder', trimmed) != null) return false
+  if (entryNameError(findFolder(vaultTree(), parent), 'folder', trimmed) != null) return false
   await ownership?.whenActive()
   if (adapter !== currentAdapter || generation !== sessionGeneration) return false
   if (parent !== '' && !(await currentAdapter.exists(parent))) {
@@ -2329,75 +2405,25 @@ export async function renameEntry(from: string, to: string): Promise<void> {
   const generation = sessionGeneration
   await ownership?.whenActive()
   if (adapter !== currentAdapter || generation !== sessionGeneration) return
-  if (await currentAdapter.exists(to)) {
-    notify(`Couldn't move: "${to}" already exists.`)
-    return
-  }
-  try {
-    renameSessionPath(state.session, from, to)
-  } catch (error) {
-    notify(`Couldn't move: ${errMsg(error)}`)
-    return
-  }
-  const affectedDocuments = Object.values(state.session.workspace.documents).filter((document) =>
-    pathWithin(document.path, from),
-  )
-  const saves = await Promise.all(
-    affectedDocuments
-      .filter((document) => document.revision !== document.savedRevision)
-      .map((document) => save(document.path)),
-  )
-  if (saves.some((saved) => !saved)) {
-    notify('Resolve the edit conflict before moving this entry.')
-    return
-  }
+  if (!(await saveBeforeRename(currentAdapter, from, to))) return
   if (state.editorMutationFrozen) return
   const sourceIsFolder =
     (await currentAdapter.stat(from)) === null && (await currentAdapter.exists(from))
   const renameFolderNote =
     sourceIsFolder && (await currentAdapter.exists(`${from}/${nameOf(from)}.md`))
-  if (state.editorMutationFrozen) return
-  if (adapter !== currentAdapter || generation !== sessionGeneration) return
+  if (
+    state.editorMutationFrozen ||
+    adapter !== currentAdapter ||
+    generation !== sessionGeneration
+  ) {
+    return
+  }
   pendingRenameSources.add(from)
   moveController?.abort(new DOMException('Move superseded', 'AbortError'))
   const controller = new AbortController()
   moveController = controller
   setState('move', { phase: 'moving', progress: null, error: null, recoveries: [] })
-  let committed = false
-  try {
-    await currentAdapter.move(from, to, {
-      signal: controller.signal,
-      onProgress: (progress) => {
-        if (moveController === controller) setState('move', 'progress', progress)
-      },
-    })
-    committed = true
-  } catch (error) {
-    try {
-      committed = await inspectFailedMove(currentAdapter, from, to)
-    } catch (inspectionError) {
-      setState('move', {
-        phase: 'failed',
-        progress: null,
-        error: `Move failed and its recovery journal could not be inspected: ${errMsg(inspectionError)}`,
-        recoveries: [],
-      })
-    }
-    if (!committed) {
-      pendingRenameSources.delete(from)
-      rescheduleDirtyDocumentsWithin(from)
-      if (state.move.phase !== 'needs-recovery' && moveController === controller) {
-        setState('move', {
-          phase: controller.signal.aborted ? 'idle' : 'failed',
-          progress: null,
-          error: controller.signal.aborted ? null : errMsg(error),
-          recoveries: state.move.recoveries,
-        })
-      }
-      if (!controller.signal.aborted) notify(`Couldn't move: ${errMsg(error)}`)
-      return
-    }
-  }
+  if (!(await moveOnDisk(currentAdapter, from, to, controller))) return
   if (adapter !== currentAdapter || !state.session) {
     if (moveController === controller) {
       pendingRenameSources.delete(from)
@@ -2406,6 +2432,97 @@ export async function renameEntry(from: string, to: string): Promise<void> {
     return
   }
 
+  applyCommittedRename(from, to)
+  await persistCommittedMutation('Move')
+  if (!patchMovedEntry(from, to, sourceIsFolder ? 'folder' : 'file')) {
+    await restartVaultDiscovery()
+  }
+  await revalidateActiveDocuments()
+  if (renameFolderNote) await renameMovedFolderNote(currentAdapter, from, to, controller)
+  await refreshWaypointsFor(to)
+  await refreshWaypointsFor(parentPath(from))
+  if (moveController === controller) {
+    moveController = null
+    setState('move', { phase: 'idle', progress: null, error: null, recoveries: [] })
+  }
+}
+
+// Validates the rename against the workspace and saves dirty notes under `from`
+// so a move never strands unsaved edits. Returns whether the move may proceed.
+async function saveBeforeRename(
+  currentAdapter: VaultAdapter,
+  from: string,
+  to: string,
+): Promise<boolean> {
+  if (await currentAdapter.exists(to)) {
+    notify(`Couldn't move: "${to}" already exists.`)
+    return false
+  }
+  const session = state.session
+  if (!session) return false
+  try {
+    renameSessionPath(session, from, to)
+  } catch (error) {
+    notify(`Couldn't move: ${errMsg(error)}`)
+    return false
+  }
+  const saves = await Promise.all(
+    Object.values(session.workspace.documents)
+      .filter(
+        (document) =>
+          pathWithin(document.path, from) && document.revision !== document.savedRevision,
+      )
+      .map((document) => save(document.path)),
+  )
+  if (saves.every(Boolean)) return true
+  notify('Resolve the edit conflict before moving this entry.')
+  return false
+}
+
+// A failed move may still have committed (recoverable from its journal).
+// Returns whether the entry now lives at `to`.
+async function moveOnDisk(
+  currentAdapter: VaultAdapter,
+  from: string,
+  to: string,
+  controller: AbortController,
+): Promise<boolean> {
+  try {
+    await currentAdapter.move(from, to, {
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (moveController === controller) setState('move', 'progress', progress)
+      },
+    })
+    return true
+  } catch (error) {
+    try {
+      if (await inspectFailedMove(currentAdapter, from, to)) return true
+    } catch (inspectionError) {
+      setState('move', {
+        phase: 'failed',
+        progress: null,
+        error: `Move failed and its recovery journal could not be inspected: ${errMsg(inspectionError)}`,
+        recoveries: [],
+      })
+    }
+    pendingRenameSources.delete(from)
+    rescheduleDirtyDocumentsWithin(from)
+    if (state.move.phase !== 'needs-recovery' && moveController === controller) {
+      setState('move', {
+        phase: controller.signal.aborted ? 'idle' : 'failed',
+        progress: null,
+        error: controller.signal.aborted ? null : errMsg(error),
+        recoveries: state.move.recoveries,
+      })
+    }
+    if (!controller.signal.aborted) notify(`Couldn't move: ${errMsg(error)}`)
+    return false
+  }
+}
+
+function applyCommittedRename(from: string, to: string): void {
+  if (!state.session) return
   replaceSession(renameSessionPath(state.session, from, to), false)
   pendingRenameSources.delete(from)
   for (const document of Object.values(state.session.workspace.documents)) {
@@ -2419,44 +2536,42 @@ export async function renameEntry(from: string, to: string): Promise<void> {
     hydratedPaths.add(path === from ? to : `${to}${path.slice(from.length)}`)
   }
   renameMetadata(from, to)
-  await persistCommittedMutation('Move')
-  if (!patchMovedEntry(from, to, sourceIsFolder ? 'folder' : 'file')) {
-    await restartVaultDiscovery()
-  }
-  await revalidateActiveDocuments()
+}
 
+// A folder note is named after its folder (Folder/Folder.md); after a folder
+// rename it follows the new name unless that name is already taken.
+async function renameMovedFolderNote(
+  currentAdapter: VaultAdapter,
+  from: string,
+  to: string,
+  controller: AbortController,
+): Promise<void> {
   const renamedNote = `${to}/${nameOf(to)}.md`
   const candidate = `${to}/${nameOf(from)}.md`
   if (
-    renameFolderNote &&
-    candidate !== renamedNote &&
-    (await currentAdapter.exists(candidate)) &&
-    !(await currentAdapter.exists(renamedNote))
+    candidate === renamedNote ||
+    !(await currentAdapter.exists(candidate)) ||
+    (await currentAdapter.exists(renamedNote))
   ) {
-    try {
-      await currentAdapter.move(candidate, renamedNote, {
-        signal: controller.signal,
-        onProgress: (progress) => {
-          if (moveController === controller) setState('move', 'progress', progress)
-        },
-      })
-      if (state.session) {
-        replaceSession(renameSessionPath(state.session, candidate, renamedNote), false)
-        renameMetadata(candidate, renamedNote)
-        await persistCommittedMutation('Folder-note move')
-      }
-      if (!patchMovedEntry(candidate, renamedNote, 'file')) await restartVaultDiscovery()
-    } catch (error) {
-      notify(
-        `Folder moved, but its folder note kept the old name. You can retry moving "${candidate}" to "${renamedNote}": ${errMsg(error)}`,
-      )
-    }
+    return
   }
-  await refreshWaypointsFor(to)
-  await refreshWaypointsFor(parentPath(from))
-  if (moveController === controller) {
-    moveController = null
-    setState('move', { phase: 'idle', progress: null, error: null, recoveries: [] })
+  try {
+    await currentAdapter.move(candidate, renamedNote, {
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (moveController === controller) setState('move', 'progress', progress)
+      },
+    })
+    if (state.session) {
+      replaceSession(renameSessionPath(state.session, candidate, renamedNote), false)
+      renameMetadata(candidate, renamedNote)
+      await persistCommittedMutation('Folder-note move')
+    }
+    if (!patchMovedEntry(candidate, renamedNote, 'file')) await restartVaultDiscovery()
+  } catch (error) {
+    notify(
+      `Folder moved, but its folder note kept the old name. You can retry moving "${candidate}" to "${renamedNote}": ${errMsg(error)}`,
+    )
   }
 }
 
@@ -2483,10 +2598,21 @@ async function reconcileRecoveredMove(journal: MoveJournalV1): Promise<void> {
   await restartVaultDiscovery()
 }
 
-export async function resolveMoveRecovery(
-  id: string,
-  choice: 'keep-source' | 'keep-destination' | 'resume' | 'preserve-both' | 'discard-destination',
-): Promise<void> {
+type MoveRecoveryChoice =
+  | 'keep-source'
+  | 'keep-destination'
+  | 'resume'
+  | 'preserve-both'
+  | 'discard-destination'
+
+type MoveRecoveryHandler = (
+  currentAdapter: VaultAdapter,
+  journal: MoveJournalV1,
+  evidence: MoveRecoveryEvidence,
+  controller: AbortController,
+) => Promise<void>
+
+export async function resolveMoveRecovery(id: string, choice: MoveRecoveryChoice): Promise<void> {
   const currentAdapter = adapter
   const item = state.move.recoveries.find((candidate) => candidate.journal.id === id)
   if (!currentAdapter || !item) return
@@ -2497,80 +2623,7 @@ export async function resolveMoveRecovery(
   setState('move', 'error', null)
   try {
     const evidence = await currentAdapter.inspectMoveRecovery(journal, controller.signal)
-    if (choice === 'preserve-both') {
-      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
-        throw new Error(
-          'The staging copy could not be verified; all copies and the journal were preserved.',
-        )
-      }
-      if (journal.stagePath && evidence.stage === 'matches') {
-        await currentAdapter.remove(parentPath(journal.stagePath))
-      }
-      await clearMoveJournal(currentAdapter.vaultId, journal.id)
-      await restartVaultDiscovery()
-    } else if (choice === 'discard-destination') {
-      if (evidence.source !== 'matches') {
-        throw new Error('The source no longer matches the move journal; nothing was deleted.')
-      }
-      if (evidence.destination !== 'changed') {
-        throw new Error(
-          'The partial destination could not be verified as changed; nothing was deleted.',
-        )
-      }
-      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
-        throw new Error('The staging copy could not be verified; nothing was deleted.')
-      }
-      await currentAdapter.remove(journal.to)
-      if (journal.stagePath && evidence.stage === 'matches') {
-        await currentAdapter.remove(parentPath(journal.stagePath))
-      }
-      await clearMoveJournal(currentAdapter.vaultId, journal.id)
-      await restartVaultDiscovery()
-    } else if (choice === 'keep-source') {
-      if (evidence.source !== 'matches') {
-        throw new Error('The source no longer matches the move journal; nothing was deleted.')
-      }
-      if (evidence.destination !== 'matches' && evidence.destination !== 'missing') {
-        throw new Error('The destination has changed; nothing was deleted.')
-      }
-      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
-        throw new Error('The staging copy has changed; nothing was deleted.')
-      }
-      if (evidence.destination === 'matches') await currentAdapter.remove(journal.to)
-      if (journal.stagePath && evidence.stage === 'matches') {
-        await currentAdapter.remove(parentPath(journal.stagePath))
-      }
-      await clearMoveJournal(currentAdapter.vaultId, journal.id)
-      await restartVaultDiscovery()
-    } else if (choice === 'keep-destination') {
-      if (evidence.destination !== 'matches') {
-        throw new Error('The destination does not match the move journal; nothing was deleted.')
-      }
-      if (evidence.source !== 'matches' && evidence.source !== 'missing') {
-        throw new Error('The source has changed; nothing was deleted.')
-      }
-      if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
-        throw new Error('The staging copy has changed; nothing was deleted.')
-      }
-      if (evidence.source === 'matches') await currentAdapter.remove(journal.from)
-      if (journal.stagePath && evidence.stage === 'matches') {
-        await currentAdapter.remove(parentPath(journal.stagePath))
-      }
-      await clearMoveJournal(currentAdapter.vaultId, journal.id)
-      await reconcileRecoveredMove(journal)
-    } else {
-      const recommended = classifyMoveRecovery(journal, evidence)
-      if (recommended === 'needs-recovery') {
-        throw new Error('The current evidence is not safe to resume; both copies were preserved.')
-      }
-      await currentAdapter.recoverMove(journal, {
-        signal: controller.signal,
-        onProgress: (progress) => {
-          if (moveController === controller) setState('move', 'progress', progress)
-        },
-      })
-      await reconcileRecoveredMove(journal)
-    }
+    await MOVE_RECOVERY_HANDLERS[choice](currentAdapter, journal, evidence, controller)
     if (adapter === currentAdapter) await inspectPersistedMoves(currentAdapter)
   } catch (error) {
     if (adapter === currentAdapter) {
@@ -2582,6 +2635,88 @@ export async function resolveMoveRecovery(
   }
 }
 
+// Each handler re-verifies the on-disk evidence it depends on and throws before
+// deleting anything that no longer matches the journal.
+const MOVE_RECOVERY_HANDLERS: Record<MoveRecoveryChoice, MoveRecoveryHandler> = {
+  'preserve-both': async (currentAdapter, journal, evidence) => {
+    if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+      throw new Error(
+        'The staging copy could not be verified; all copies and the journal were preserved.',
+      )
+    }
+    await discardStageAndJournal(currentAdapter, journal, evidence)
+    await restartVaultDiscovery()
+  },
+  'discard-destination': async (currentAdapter, journal, evidence) => {
+    if (evidence.source !== 'matches') {
+      throw new Error('The source no longer matches the move journal; nothing was deleted.')
+    }
+    if (evidence.destination !== 'changed') {
+      throw new Error(
+        'The partial destination could not be verified as changed; nothing was deleted.',
+      )
+    }
+    if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+      throw new Error('The staging copy could not be verified; nothing was deleted.')
+    }
+    await currentAdapter.remove(journal.to)
+    await discardStageAndJournal(currentAdapter, journal, evidence)
+    await restartVaultDiscovery()
+  },
+  'keep-source': async (currentAdapter, journal, evidence) => {
+    if (evidence.source !== 'matches') {
+      throw new Error('The source no longer matches the move journal; nothing was deleted.')
+    }
+    if (evidence.destination !== 'matches' && evidence.destination !== 'missing') {
+      throw new Error('The destination has changed; nothing was deleted.')
+    }
+    if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+      throw new Error('The staging copy has changed; nothing was deleted.')
+    }
+    if (evidence.destination === 'matches') await currentAdapter.remove(journal.to)
+    await discardStageAndJournal(currentAdapter, journal, evidence)
+    await restartVaultDiscovery()
+  },
+  'keep-destination': async (currentAdapter, journal, evidence) => {
+    if (evidence.destination !== 'matches') {
+      throw new Error('The destination does not match the move journal; nothing was deleted.')
+    }
+    if (evidence.source !== 'matches' && evidence.source !== 'missing') {
+      throw new Error('The source has changed; nothing was deleted.')
+    }
+    if (evidence.stage !== 'matches' && evidence.stage !== 'missing') {
+      throw new Error('The staging copy has changed; nothing was deleted.')
+    }
+    if (evidence.source === 'matches') await currentAdapter.remove(journal.from)
+    await discardStageAndJournal(currentAdapter, journal, evidence)
+    await reconcileRecoveredMove(journal)
+  },
+  resume: async (currentAdapter, journal, evidence, controller) => {
+    if (classifyMoveRecovery(journal, evidence) === 'needs-recovery') {
+      throw new Error('The current evidence is not safe to resume; both copies were preserved.')
+    }
+    await currentAdapter.recoverMove(journal, {
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (moveController === controller) setState('move', 'progress', progress)
+      },
+    })
+    await reconcileRecoveredMove(journal)
+  },
+}
+
+// Removes a verified staging copy (never an unverified one) and the journal.
+async function discardStageAndJournal(
+  currentAdapter: VaultAdapter,
+  journal: MoveJournalV1,
+  evidence: MoveRecoveryEvidence,
+): Promise<void> {
+  if (journal.stagePath && evidence.stage === 'matches') {
+    await currentAdapter.remove(parentPath(journal.stagePath))
+  }
+  await clearMoveJournal(currentAdapter.vaultId, journal.id)
+}
+
 export async function deleteEntry(path: string): Promise<void> {
   if (!adapter || state.editorMutationFrozen) return
   invalidateNavigation()
@@ -2589,48 +2724,15 @@ export async function deleteEntry(path: string): Promise<void> {
   await ownership?.whenActive()
   const currentAdapter = adapter
   const generation = sessionGeneration
-  const entry = findEntry(state.tree, path)
+  const entry = findEntry(vaultTree(), path)
   const isFolder =
     entry?.kind === 'folder' ||
     (entry == null &&
       (await currentAdapter.stat(path)) === null &&
       (await currentAdapter.exists(path)))
-  if (state.session) {
-    const preview = deleteSessionPath(state.session, path, state.settings.tabCloseBehavior)
-    const successorPaths = new Set<string>()
-    for (const group of state.session.workspace.groups) {
-      const active = group.tabs.find((tab) => tab.id === group.activeTabId)
-      if (!active || !pathWithin(active.path, path)) continue
-      const previewGroup = preview.workspace.groups.find((candidate) => candidate.id === group.id)
-      const successor = previewGroup?.tabs.find((tab) => tab.id === previewGroup.activeTabId)
-      if (successor) successorPaths.add(successor.path)
-    }
-    try {
-      await Promise.all([...successorPaths].map((successor) => hydrateDocument(successor)))
-    } catch (error) {
-      if (request === navigationEpoch) {
-        notify(`Couldn't prepare the next note: ${errMsg(error)}`)
-      }
-      return
-    }
-    if (request !== navigationEpoch) return
-  }
+  if (!(await hydrateDeleteSuccessors(path, request))) return
   pendingDeletePaths.add(path)
-  for (const [documentPath, timer] of [...saveTimers]) {
-    if (!pathWithin(documentPath, path)) continue
-    window.clearTimeout(timer)
-    saveTimers.delete(documentPath)
-  }
-  for (const [documentPath, timer] of [...draftTimers]) {
-    if (!pathWithin(documentPath, path)) continue
-    window.clearTimeout(timer)
-    draftTimers.delete(documentPath)
-  }
-  await Promise.all(
-    [...inFlightSaves]
-      .filter(([documentPath]) => pathWithin(documentPath, path))
-      .map(([, operation]) => operation),
-  )
+  await settlePendingWritesWithin(path)
   try {
     if (state.editorMutationFrozen) {
       pendingDeletePaths.delete(path)
@@ -2640,26 +2742,70 @@ export async function deleteEntry(path: string): Promise<void> {
     if (adapter !== currentAdapter || generation !== sessionGeneration) return
     await currentAdapter.remove(path)
     if (adapter !== currentAdapter || generation !== sessionGeneration) return
-    if (state.session) {
-      replaceSession(deleteSessionPath(state.session, path, state.settings.tabCloseBehavior), false)
-    }
-    for (const hydrated of [...hydratedPaths]) {
-      if (pathWithin(hydrated, path)) hydratedPaths.delete(hydrated)
-    }
-    pendingDeletePaths.delete(path)
-    await persistCommittedMutation('Delete')
-    if (!patchDeletedEntry(path)) await restartVaultDiscovery()
-    void refreshWaypointsFor(parentPath(path))
-    if (isFolder) {
-      forgetPendingMetadataPath(path)
-      reindexMetadata()
-    } else {
-      removeMetadata(path)
-    }
+    await commitDelete(path, isFolder)
   } catch (err) {
     pendingDeletePaths.delete(path)
     rescheduleDirtyDocumentsWithin(path)
     notify(`Couldn't delete: ${errMsg(err)}`)
+  }
+}
+
+// Tabs showing the deleted path fall back to a successor; load those notes first
+// so the workspace never lands on an unhydrated document. Returns whether the
+// delete may proceed (false after a failed load or a newer navigation).
+async function hydrateDeleteSuccessors(path: string, request: number): Promise<boolean> {
+  const session = state.session
+  if (!session) return true
+  const preview = deleteSessionPath(session, path, state.settings.tabCloseBehavior)
+  const successorPaths = new Set<string>()
+  for (const group of session.workspace.groups) {
+    const active = group.tabs.find((tab) => tab.id === group.activeTabId)
+    if (!active || !pathWithin(active.path, path)) continue
+    const previewGroup = preview.workspace.groups.find((candidate) => candidate.id === group.id)
+    const successor = previewGroup?.tabs.find((tab) => tab.id === previewGroup.activeTabId)
+    if (successor) successorPaths.add(successor.path)
+  }
+  try {
+    await Promise.all([...successorPaths].map((successor) => hydrateDocument(successor)))
+  } catch (error) {
+    if (request === navigationEpoch) notify(`Couldn't prepare the next note: ${errMsg(error)}`)
+    return false
+  }
+  return request === navigationEpoch
+}
+
+// Cancel scheduled saves/drafts under `path` and wait out saves already running.
+async function settlePendingWritesWithin(path: string): Promise<void> {
+  for (const timers of [saveTimers, draftTimers]) {
+    for (const [documentPath, timer] of [...timers]) {
+      if (!pathWithin(documentPath, path)) continue
+      window.clearTimeout(timer)
+      timers.delete(documentPath)
+    }
+  }
+  await Promise.all(
+    [...inFlightSaves]
+      .filter(([documentPath]) => pathWithin(documentPath, path))
+      .map(([, operation]) => operation),
+  )
+}
+
+async function commitDelete(path: string, isFolder: boolean): Promise<void> {
+  if (state.session) {
+    replaceSession(deleteSessionPath(state.session, path, state.settings.tabCloseBehavior), false)
+  }
+  for (const hydrated of [...hydratedPaths]) {
+    if (pathWithin(hydrated, path)) hydratedPaths.delete(hydrated)
+  }
+  pendingDeletePaths.delete(path)
+  await persistCommittedMutation('Delete')
+  if (!patchDeletedEntry(path)) await restartVaultDiscovery()
+  void refreshWaypointsFor(parentPath(path))
+  if (isFolder) {
+    forgetPendingMetadataPath(path)
+    reindexMetadata()
+  } else {
+    removeMetadata(path)
   }
 }
 
@@ -3041,7 +3187,7 @@ async function updateWaypointFor(
   await currentOwnership?.whenActive()
   if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
     return false
-  const folder = findFolder(state.tree, parentPath(path))
+  const folder = findFolder(vaultTree(), parentPath(path))
   if (!folder) return false
   const list = generateWaypointList(folder, waypointMembership.folders)
   const document = documentForPath(path)
@@ -3088,7 +3234,7 @@ export function refreshWaypointsFor(folderPath: string): Promise<void> {
   const pending = waypointRefreshPending
   let dir: string | null = folderPath
   while (dir !== null) {
-    const note = folderNotePath(state.tree, dir)
+    const note = folderNotePath(vaultTree(), dir)
     if (note) pending.add(note)
     dir = dir === '' ? null : parentPath(dir)
   }
@@ -3128,7 +3274,7 @@ export async function refreshAllWaypoints(): Promise<void> {
   const generation = sessionGeneration
   const paths = new Set<string>()
   for (const folderPath of waypointMembership.folders) {
-    const note = folderNotePath(state.tree, folderPath)
+    const note = folderNotePath(vaultTree(), folderPath)
     if (note) paths.add(note)
   }
   for (const path of paths) {
@@ -3150,7 +3296,7 @@ export async function createFolderNote(folderPath: string): Promise<void> {
   const currentOwnership = ownership
   await currentOwnership?.whenActive()
   if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
-  const existing = folderNotePath(state.tree, folderPath)
+  const existing = folderNotePath(vaultTree(), folderPath)
   if (existing) {
     if (waypointContextIsCurrent(currentAdapter, generation)) await openFile(existing)
     return

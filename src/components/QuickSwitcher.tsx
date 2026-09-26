@@ -1,7 +1,7 @@
 import fuzzysort from 'fuzzysort'
 import { type Component, createMemo, createSignal, createUniqueId, For } from 'solid-js'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
-import { closeOverlays, openFile, state } from '../store'
+import { closeOverlays, openFile, vaultTree } from '../store'
 import { collectFiles } from '../tree'
 import type { TFile } from '../types'
 import { Highlight, indicesToRanges } from './highlight'
@@ -16,7 +16,7 @@ export const QuickSwitcher: Component = () => {
   const listId = createUniqueId()
   const optionId = (i: number): string => `${listId}-opt-${i}`
 
-  const files = createMemo(() => collectFiles(state.tree, 'md'))
+  const files = createMemo(() => collectFiles(vaultTree(), 'md'))
   // Prepare fuzzysort targets once per tree change (not per keystroke), with a
   // path -> file map to recover the file from each result. At tens of thousands
   // of notes this keeps every keystroke to the scoring pass, off the prepare cost.
@@ -102,7 +102,7 @@ export const QuickSwitcher: Component = () => {
               ref={(el) => {
                 itemRefs[i()] = el
               }}
-              onMouseEnter={() => setSel(i())}
+              onMouseMove={() => setSel(i())}
               onClick={() => open(item.file.path)}
             >
               <span class="ov-item-title">{item.file.basename}</span>

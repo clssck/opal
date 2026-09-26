@@ -18,9 +18,8 @@ import {
   onCleanup,
   Show,
 } from 'solid-js'
-import { buttonVariants } from '~/components/ui/button'
+import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
-import { cn } from '~/lib/utils'
 import { FileIcon } from '../icons/FileIcon'
 import { getIconTheme, loadIconTheme, resolveIconThemeId } from '../icons/registry'
 import { type PdfExportMode, printNotePdf } from '../pdfExport'
@@ -37,6 +36,7 @@ import {
   renameEntry,
   state,
   toggleFolder,
+  vaultTree,
 } from '../store'
 import { flattenTree } from '../tree'
 import type { TAbstractFile, TFolder } from '../types'
@@ -73,12 +73,10 @@ function collectFolderNote(folder: TFolder, map: Map<string, string | null>): vo
 export const Explorer: Component = () => {
   let scrollEl: HTMLDivElement | undefined
   const rows = createMemo(() => {
-    void state.discovery.scanned
-    return flattenTree(state.tree, state.expanded)
+    return flattenTree(vaultTree(), state.expanded)
   })
   const folderNotes = createMemo(() => {
-    void state.discovery.scanned
-    return collectFolderNotes(state.tree)
+    return collectFolderNotes(vaultTree())
   })
 
   const [iconTheme, setIconTheme] = createSignal(getIconTheme(state.settings.iconTheme))
@@ -180,7 +178,7 @@ export const Explorer: Component = () => {
     setMenu(null)
     try {
       const { content } = await readNoteForExport(path)
-      await printNotePdf({ path, content, tree: state.tree, mode })
+      await printNotePdf({ path, content, tree: vaultTree(), mode })
     } catch (err) {
       notify(`Couldn't export ${path}: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -375,7 +373,7 @@ export const Explorer: Component = () => {
         <span class="explorer-actions">
           <Tooltip>
             <TooltipTrigger
-              class={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-7 w-7')}
+              class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
               aria-label="New note"
               onClick={() => openCreator('note', '')}
             >
@@ -385,7 +383,7 @@ export const Explorer: Component = () => {
           </Tooltip>
           <Tooltip>
             <TooltipTrigger
-              class={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-7 w-7')}
+              class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
               aria-label="New folder"
               onClick={() => openCreator('folder', '')}
             >
@@ -410,7 +408,7 @@ export const Explorer: Component = () => {
         <Show
           when={rows().length > 0}
           fallback={
-            <div class="ex-empty">{state.tree ? 'This folder is empty' : 'No vault open'}</div>
+            <div class="ex-empty">{vaultTree() ? 'This folder is empty' : 'No vault open'}</div>
           }
         >
           <div class="ex-viewport" style={{ height: `${virtualizer.getTotalSize()}px` }}>
@@ -437,8 +435,10 @@ export const Explorer: Component = () => {
                           tabIndex={0}
                           aria-expanded={isFolder() ? expanded() : undefined}
                           classList={{
+                            // A folder is active only when its folder note is the open
+                            // note; folders without one must not match "nothing open".
                             active: isFolder()
-                              ? folderNoteFor(path()) === activePath()
+                              ? activePath() !== null && folderNoteFor(path()) === activePath()
                               : activePath() === path(),
                             'drop-target': dropPath() === path(),
                             dragging: dragPath() === path(),

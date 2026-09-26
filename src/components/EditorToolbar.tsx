@@ -14,7 +14,7 @@ import {
   Strikethrough,
 } from 'lucide-solid'
 import type { Component, JSX } from 'solid-js'
-import { buttonVariants } from '~/components/ui/button'
+import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import { applyFormat, type FormatAction } from '../editor/format'
 import { setSetting, state } from '../store'

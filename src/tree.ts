@@ -179,6 +179,11 @@ export async function treeFromDiscovery(events: AsyncIterable<DiscoveryEvent>): 
   return state.tree
 }
 
+// Tree snapshots share unchanged entries, so reusing one row object per entry
+// (and depth) lets the explorer's keyed rows skip re-rendering unchanged rows
+// each time discovery or a file operation publishes a new snapshot.
+const flatNodes = new WeakMap<TAbstractFile, FlatNode>()
+
 // Depth-first list of currently-visible rows for the virtualizer: a folder's
 // children are included only when it is expanded.
 export function flattenTree(root: TFolder | null, expanded: Record<string, boolean>): FlatNode[] {
@@ -200,7 +205,12 @@ function pushChildren(
     : []
   for (const entry of folder.children) {
     if (entry.kind === 'file' && own.includes(entry.path)) continue
-    out.push({ entry, depth })
+    let node = flatNodes.get(entry)
+    if (node?.depth !== depth) {
+      node = { entry, depth }
+      flatNodes.set(entry, node)
+    }
+    out.push(node)
     if (entry.kind === 'folder' && expanded[entry.path]) {
       pushChildren(entry, depth + 1, expanded, out)
     }

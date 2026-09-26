@@ -2,8 +2,17 @@ import type { LanguageDescription } from '@codemirror/language'
 import type { Extension } from '@codemirror/state'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { type Component, createEffect, createRoot, on, onCleanup, onMount, Show } from 'solid-js'
-import { baseExtensions, markdownExtension } from '../editor/setup'
+import {
+  type Component,
+  createEffect,
+  createRoot,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+} from 'solid-js'
+import { baseExtensions, markdownExtension, vaultTreeChanged } from '../editor/setup'
 import { EditorStateCache, reconfigureCachedEditorState } from '../editor/stateCache'
 import { editorFont, editorThemeCompartment, editorThemeForFlavor } from '../editor/theme'
 import { type ScrollToLineDetail, scrollTargetsPane } from '../paneGeometry'
@@ -21,9 +30,11 @@ import {
   state,
   updateTabView,
   useRecoveredDraft,
+  vaultTree,
 } from '../store'
 import { ExistsError, type VaultAdapter } from '../vault/adapter'
 import { EditorToolbar } from './EditorToolbar'
+import { buttonVariants } from './ui/buttonVariants'
 import './EditorPane.css'
 
 interface LivePreviewOwner {
@@ -394,7 +405,8 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     if (!editorView) return
     if (path !== currentPath || tabId !== currentTabId || groupId !== currentGroupId) {
       window.clearTimeout(viewCaptureTimer)
-      captureView()
+      // Capturing writes the outgoing tab's view; it must not subscribe this effect.
+      untrack(captureView)
       livePreviewLoadVersion += 1
       currentPath = path
       currentTabId = tabId
@@ -483,6 +495,25 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     ),
   )
 
+  // Re-resolve live-preview links once the vault tree settles: when discovery
+  // completes and after later file operations. Mid-discovery snapshots are
+  // skipped; rebuilds caused by editing or scrolling already use the latest tree.
+  let treeRefreshFrame = 0
+  createEffect(
+    on(
+      () => (state.discovery.phase === 'scanning' ? null : vaultTree()),
+      (tree) => {
+        if (!tree || treeRefreshFrame !== 0) return
+        treeRefreshFrame = requestAnimationFrame(() => {
+          treeRefreshFrame = 0
+          view?.dispatch({ effects: vaultTreeChanged.of(null) })
+        })
+      },
+      { defer: true },
+    ),
+  )
+  onCleanup(() => cancelAnimationFrame(treeRefreshFrame))
+
   return (
     <div class="editor">
       <EditorToolbar getView={() => view} />
@@ -521,7 +552,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
                   </label>
                   <button
                     type="button"
-                    class="btn"
+                    class={buttonVariants({ variant: 'secondary', size: 'sm' })}
                     disabled={state.editorMutationFrozen}
                     onClick={() => {
                       if (mergeInput) applyManualMerge(path(), mergeInput.value)
@@ -534,7 +565,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
               <div class="conflict-actions">
                 <button
                   type="button"
-                  class="btn"
+                  class={buttonVariants({ variant: 'secondary', size: 'sm' })}
                   disabled={state.editorMutationFrozen}
                   onClick={() => void reloadFromDisk(path())}
                 >
@@ -545,7 +576,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
                   fallback={
                     <button
                       type="button"
-                      class="btn btn-primary"
+                      class={buttonVariants({ size: 'sm' })}
                       disabled={state.editorMutationFrozen}
                       onClick={() => void overwriteConflict(path())}
                     >
@@ -555,7 +586,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
                 >
                   <button
                     type="button"
-                    class="btn btn-primary"
+                    class={buttonVariants({ size: 'sm' })}
                     disabled={state.editorMutationFrozen}
                     onClick={() => useRecoveredDraft(path())}
                   >

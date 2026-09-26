@@ -1,7 +1,7 @@
 import { type Component, createMemo, createSignal, createUniqueId, For } from 'solid-js'
 import { Button } from '~/components/ui/button'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
-import { closeCreator, createFolder, createNote, state } from '../store'
+import { closeCreator, createFolder, createNote, vaultTree } from '../store'
 import { collectFolders, entryNameError, findFolder, uniqueChildName } from '../tree'
 import { ensureMdExt } from '../vault/walk'
 import { OverlayDialog } from './ui/dialog'
@@ -13,15 +13,15 @@ import './Overlay.css'
 export const CreateDialog: Component<{ kind: 'note' | 'folder'; folder: string }> = (props) => {
   const isNote = props.kind === 'note'
   const suggested = isNote
-    ? uniqueChildName(findFolder(state.tree, props.folder), 'Untitled', 'md').replace(/\.md$/i, '')
-    : uniqueChildName(findFolder(state.tree, props.folder), 'New folder', '')
+    ? uniqueChildName(findFolder(vaultTree(), props.folder), 'Untitled', 'md').replace(/\.md$/i, '')
+    : uniqueChildName(findFolder(vaultTree(), props.folder), 'New folder', '')
   const [name, setName] = createSignal(suggested)
   const [folder, setFolder] = createSignal(props.folder)
   let input: HTMLInputElement | undefined
   const previewId = createUniqueId()
 
-  const folders = createMemo(() => collectFolders(state.tree))
-  const destFolder = createMemo(() => findFolder(state.tree, folder()))
+  const folders = createMemo(() => collectFolders(vaultTree()))
+  const destFolder = createMemo(() => findFolder(vaultTree(), folder()))
   const finalName = createMemo(() => {
     const n = name().trim()
     return isNote ? ensureMdExt(n) : n
