@@ -134,26 +134,44 @@ export function reduceWaypointMembership(
       : createWaypointMembershipState(transition.generation)
   }
   if (transition.generation !== state.generation) return state
-  if (transition.type === 'candidate-upsert') return upsertCandidate(state, transition.path)
-  if (transition.type === 'delete') {
-    let next = state
-    for (const candidate of candidatesWithin(state, transition.path)) {
-      next = deleteCandidate(next, candidate.path)
-    }
-    return next
+  switch (transition.type) {
+    case 'candidate-upsert':
+      return upsertCandidate(state, transition.path)
+    case 'delete':
+      return candidatesWithin(state, transition.path).reduce(
+        (next, candidate) => deleteCandidate(next, candidate.path),
+        state,
+      )
+    case 'rename':
+      return renameCandidates(state, transition.from, transition.to)
+    default:
+      return recordCandidateRead(state, transition)
   }
-  if (transition.type === 'rename') {
-    const moved = candidatesWithin(state, transition.from)
-    let next = state
-    for (const candidate of moved) next = deleteCandidate(next, candidate.path)
-    for (const candidate of moved) {
-      const suffix = candidate.path.slice(transition.from.length)
-      next = upsertCandidate(next, `${transition.to}${suffix}`, candidate.status)
-    }
-    if (moved.length === 0) next = upsertCandidate(next, transition.to)
-    return next
-  }
+}
 
+function renameCandidates(
+  state: WaypointMembershipState,
+  from: string,
+  to: string,
+): WaypointMembershipState {
+  const moved = candidatesWithin(state, from)
+  let next = state
+  for (const candidate of moved) next = deleteCandidate(next, candidate.path)
+  for (const candidate of moved) {
+    next = upsertCandidate(next, `${to}${candidate.path.slice(from.length)}`, candidate.status)
+  }
+  return moved.length === 0 ? upsertCandidate(next, to) : next
+}
+
+// A read result applies only to the exact candidate revision that was read, so
+// a stale read can never overwrite a newer upsert of the same slot.
+function recordCandidateRead(
+  state: WaypointMembershipState,
+  transition: Extract<
+    WaypointMembershipTransition,
+    { type: 'candidate-result' | 'candidate-error' }
+  >,
+): WaypointMembershipState {
   const identity = waypointCandidateForPath(transition.path)
   if (!identity) return state
   const current = state.candidates.get(identity.folderPath)

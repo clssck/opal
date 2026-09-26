@@ -487,47 +487,76 @@ export function assertVaultSessionInvariants(
       )
     }
   }
-  if (envelope.workspace.groups.length === 0) {
+  const groupIds = assertPaneGroupInvariants(envelope.workspace)
+  if (!groupIds.has(envelope.workspace.activeGroupId)) {
+    throw new VaultSessionValidationError('Workspace has an invalid active pane group.')
+  }
+  assertLayoutInvariants(envelope.workspace.layout, groupIds)
+  for (const [path, document] of Object.entries(envelope.workspace.documents)) {
+    if (path !== document.path) {
+      throw new VaultSessionValidationError(`Document session key does not match its path: ${path}`)
+    }
+    if (document.savedRevision > document.revision) {
+      throw new VaultSessionValidationError(
+        `Document session has an impossible saved revision: ${path}`,
+      )
+    }
+  }
+  for (const [path, draft] of Object.entries(envelope.drafts)) {
+    if (path !== draft.path)
+      throw new VaultSessionValidationError(`Draft key does not match its path: ${path}`)
+  }
+}
+
+/** Validates every pane group and its tabs; returns the set of group IDs. */
+function assertPaneGroupInvariants(workspace: WorkspaceState): Set<string> {
+  if (workspace.groups.length === 0) {
     throw new VaultSessionValidationError('A vault session must have at least one pane group.')
   }
-
   const groupIds = new Set<string>()
   const tabIds = new Set<string>()
-  for (const group of envelope.workspace.groups) {
+  for (const group of workspace.groups) {
     if (groupIds.has(group.id))
       throw new VaultSessionValidationError(`Duplicate pane group ID: ${group.id}`)
     groupIds.add(group.id)
-
-    const groupTabIds = new Set<string>()
-    const groupPaths = new Set<string>()
-    for (const tab of group.tabs) {
-      if (tabIds.has(tab.id)) throw new VaultSessionValidationError(`Duplicate tab ID: ${tab.id}`)
-      tabIds.add(tab.id)
-      groupTabIds.add(tab.id)
-      if (groupPaths.has(tab.path)) {
-        throw new VaultSessionValidationError(
-          `Pane group ${group.id} has duplicate path: ${tab.path}`,
-        )
-      }
-      groupPaths.add(tab.path)
-      if (tab.pinned && tab.preview) {
-        throw new VaultSessionValidationError(`Pinned tab cannot be a preview: ${tab.id}`)
-      }
-      if (!Object.hasOwn(envelope.workspace.documents, tab.path)) {
-        throw new VaultSessionValidationError(`Tab has no document session: ${tab.path}`)
-      }
-    }
-    if (group.activeTabId !== null && !groupTabIds.has(group.activeTabId)) {
+    assertGroupTabInvariants(group, tabIds, workspace.documents)
+    if (group.activeTabId !== null && !group.tabs.some((tab) => tab.id === group.activeTabId)) {
       throw new VaultSessionValidationError(`Pane group ${group.id} has an invalid active tab.`)
     }
     if (group.tabs.length > 0 && group.activeTabId === null) {
       throw new VaultSessionValidationError(`Pane group ${group.id} has tabs but no active tab.`)
     }
   }
+  return groupIds
+}
 
-  if (!groupIds.has(envelope.workspace.activeGroupId)) {
-    throw new VaultSessionValidationError('Workspace has an invalid active pane group.')
+/** Tab IDs are unique across the workspace (`tabIds` accumulates); paths within a group. */
+function assertGroupTabInvariants(
+  group: PaneGroup,
+  tabIds: Set<string>,
+  documents: WorkspaceState['documents'],
+): void {
+  const groupPaths = new Set<string>()
+  for (const tab of group.tabs) {
+    if (tabIds.has(tab.id)) throw new VaultSessionValidationError(`Duplicate tab ID: ${tab.id}`)
+    tabIds.add(tab.id)
+    if (groupPaths.has(tab.path)) {
+      throw new VaultSessionValidationError(
+        `Pane group ${group.id} has duplicate path: ${tab.path}`,
+      )
+    }
+    groupPaths.add(tab.path)
+    if (tab.pinned && tab.preview) {
+      throw new VaultSessionValidationError(`Pinned tab cannot be a preview: ${tab.id}`)
+    }
+    if (!Object.hasOwn(documents, tab.path)) {
+      throw new VaultSessionValidationError(`Tab has no document session: ${tab.path}`)
+    }
   }
+}
+
+/** Every pane group appears exactly once; split IDs are unique and ratios in range. */
+function assertLayoutInvariants(layout: PaneLayoutNode, groupIds: ReadonlySet<string>): void {
   const layoutGroupCounts = new Map<string, number>()
   const splitIds = new Set<string>()
   const visitLayout = (node: PaneLayoutNode): void => {
@@ -554,28 +583,13 @@ export function assertVaultSessionInvariants(
     visitLayout(node.first)
     visitLayout(node.second)
   }
-  visitLayout(envelope.workspace.layout)
+  visitLayout(layout)
   for (const groupId of groupIds) {
     if (layoutGroupCounts.get(groupId) !== 1) {
       throw new VaultSessionValidationError(
         `Pane group must appear exactly once in layout: ${groupId}`,
       )
     }
-  }
-
-  for (const [path, document] of Object.entries(envelope.workspace.documents)) {
-    if (path !== document.path) {
-      throw new VaultSessionValidationError(`Document session key does not match its path: ${path}`)
-    }
-    if (document.savedRevision > document.revision) {
-      throw new VaultSessionValidationError(
-        `Document session has an impossible saved revision: ${path}`,
-      )
-    }
-  }
-  for (const [path, draft] of Object.entries(envelope.drafts)) {
-    if (path !== draft.path)
-      throw new VaultSessionValidationError(`Draft key does not match its path: ${path}`)
   }
 }
 

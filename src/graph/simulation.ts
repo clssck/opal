@@ -151,124 +151,181 @@ export function reheatSimulation(simulation: GraphSimulation, alpha = 0.6): void
   simulation.alpha = Math.max(simulation.alpha, alpha)
 }
 
+/** Mutable budget for one `advanceSimulation` call, shared by the phase runners. */
+interface Slice {
+  readonly maxWorkUnits: number
+  readonly deadline: (() => boolean) | undefined
+  workUnits: number
+  expired: boolean
+}
+
 export function advanceSimulation(
   simulation: GraphSimulation,
   options: AdvanceOptions,
 ): AdvanceResult {
-  const maxWorkUnits = Math.max(0, Math.floor(options.maxWorkUnits))
-  let workUnits = 0
+  const slice: Slice = {
+    maxWorkUnits: Math.max(0, Math.floor(options.maxWorkUnits)),
+    deadline: options.deadline,
+    workUnits: 0,
+    expired: false,
+  }
   let ticksCompleted = 0
-
-  while (workUnits < maxWorkUnits && !isSimulationSettled(simulation)) {
-    if (options.deadline?.()) break
-
-    switch (simulation.phase) {
-      case 'buckets': {
-        if (simulation.bucketIndex >= simulation.nodes.length) {
-          simulation.phase = 'repulsion'
-          continue
-        }
-        const index = simulation.bucketIndex++
-        const node = simulation.nodes[index]
-        const key = spatialBucketKey(Math.floor(node.x / CELL_SIZE), Math.floor(node.y / CELL_SIZE))
-        const bucket = simulation.buckets.get(key)
-        if (bucket) bucket.push(index)
-        else simulation.buckets.set(key, [index])
-        workUnits++
-        break
-      }
-      case 'repulsion': {
-        if (simulation.repulsionNode >= simulation.nodes.length) {
-          simulation.phase = 'springs'
-          continue
-        }
-        if (simulation.repulsionOffset >= NEIGHBOR_OFFSETS.length) {
-          simulation.repulsionNode++
-          simulation.repulsionOffset = 0
-          simulation.repulsionNeighbor = 0
-          continue
-        }
-
-        const nodeIndex = simulation.repulsionNode
-        const node = simulation.nodes[nodeIndex]
-        const [offsetX, offsetY] = NEIGHBOR_OFFSETS[simulation.repulsionOffset]
-        const bucket =
-          simulation.buckets.get(
-            spatialBucketKey(
-              Math.floor(node.x / CELL_SIZE) + offsetX,
-              Math.floor(node.y / CELL_SIZE) + offsetY,
-            ),
-          ) ?? EMPTY_BUCKET
-
-        if (simulation.repulsionNeighbor >= bucket.length) {
-          simulation.repulsionOffset++
-          simulation.repulsionNeighbor = 0
-          workUnits++
-          break
-        }
-
-        const neighborIndex = bucket[simulation.repulsionNeighbor++]
-        if (neighborIndex > nodeIndex) {
-          applyRepulsion(
-            node,
-            simulation.nodes[neighborIndex],
-            nodeIndex,
-            neighborIndex,
-            1400 * simulation.alpha,
-          )
-        }
-        workUnits++
-        break
-      }
-      case 'springs': {
-        if (simulation.springIndex >= simulation.edges.length) {
-          simulation.phase = 'gravity'
-          continue
-        }
-        const [source, target] = simulation.edges[simulation.springIndex++]
-        applySpring(simulation.nodes[source], simulation.nodes[target], 0.04 * simulation.alpha)
-        workUnits++
-        break
-      }
-      case 'gravity': {
-        if (simulation.gravityIndex >= simulation.nodes.length) {
-          simulation.phase = 'integration'
-          continue
-        }
-        const node = simulation.nodes[simulation.gravityIndex++]
-        if (node === simulation.pinnedNode) {
-          node.vx = 0
-          node.vy = 0
-        } else {
-          const gravity = 0.02 * simulation.alpha
-          node.vx = (node.vx - node.x * gravity) * DAMPING
-          node.vy = (node.vy - node.y * gravity) * DAMPING
-        }
-        workUnits++
-        break
-      }
-      case 'integration': {
-        if (simulation.integrationIndex >= simulation.nodes.length) {
-          finishTick(simulation)
-          ticksCompleted++
-          continue
-        }
-        const node = simulation.nodes[simulation.integrationIndex++]
-        if (node !== simulation.pinnedNode) {
-          node.x += node.vx
-          node.y += node.vy
-        }
-        workUnits++
-        break
-      }
-    }
+  while (
+    slice.workUnits < slice.maxWorkUnits &&
+    !slice.expired &&
+    !isSimulationSettled(simulation)
+  ) {
+    if (runPhase(simulation, slice)) ticksCompleted++
   }
 
   return {
-    workUnits,
+    workUnits: slice.workUnits,
     ticksCompleted,
     settled: isSimulationSettled(simulation),
   }
+}
+
+// Runs the current phase until it ends, the unit budget is spent, or the
+// deadline expires; returns true only when the phase end completed a tick. Each
+// runner iteration checks the deadline exactly once before either a unit of work
+// or a cursor/phase transition, so results match a one-unit-per-iteration loop
+// while the hot per-unit path stays inside one tight loop per phase. Settledness
+// can only change at a tick boundary, which always returns to the caller.
+function runPhase(simulation: GraphSimulation, slice: Slice): boolean {
+  switch (simulation.phase) {
+    case 'buckets':
+      runBuckets(simulation, slice)
+      return false
+    case 'repulsion':
+      runRepulsion(simulation, slice)
+      return false
+    case 'springs':
+      runSprings(simulation, slice)
+      return false
+    case 'gravity':
+      runGravity(simulation, slice)
+      return false
+    case 'integration':
+      return runIntegration(simulation, slice)
+  }
+}
+
+// Whether another runner iteration may start; marks the slice expired when the
+// caller's deadline has passed.
+function sliceOpen(slice: Slice): boolean {
+  if (slice.workUnits >= slice.maxWorkUnits) return false
+  if (slice.deadline?.()) {
+    slice.expired = true
+    return false
+  }
+  return true
+}
+
+function runBuckets(simulation: GraphSimulation, slice: Slice): void {
+  const { nodes, buckets } = simulation
+  while (sliceOpen(slice)) {
+    if (simulation.bucketIndex >= nodes.length) {
+      simulation.phase = 'repulsion'
+      return
+    }
+    const index = simulation.bucketIndex++
+    const node = nodes[index]
+    const key = spatialBucketKey(Math.floor(node.x / CELL_SIZE), Math.floor(node.y / CELL_SIZE))
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(index)
+    else buckets.set(key, [index])
+    slice.workUnits++
+  }
+}
+
+function runRepulsion(simulation: GraphSimulation, slice: Slice): void {
+  const { nodes, buckets } = simulation
+  const strength = 1400 * simulation.alpha
+  while (sliceOpen(slice)) {
+    if (simulation.repulsionNode >= nodes.length) {
+      simulation.phase = 'springs'
+      return
+    }
+    if (simulation.repulsionOffset >= NEIGHBOR_OFFSETS.length) {
+      simulation.repulsionNode++
+      simulation.repulsionOffset = 0
+      simulation.repulsionNeighbor = 0
+      continue
+    }
+
+    const nodeIndex = simulation.repulsionNode
+    const node = nodes[nodeIndex]
+    const [offsetX, offsetY] = NEIGHBOR_OFFSETS[simulation.repulsionOffset]
+    const bucket =
+      buckets.get(
+        spatialBucketKey(
+          Math.floor(node.x / CELL_SIZE) + offsetX,
+          Math.floor(node.y / CELL_SIZE) + offsetY,
+        ),
+      ) ?? EMPTY_BUCKET
+
+    if (simulation.repulsionNeighbor >= bucket.length) {
+      simulation.repulsionOffset++
+      simulation.repulsionNeighbor = 0
+    } else {
+      const neighborIndex = bucket[simulation.repulsionNeighbor++]
+      if (neighborIndex > nodeIndex) {
+        applyRepulsion(node, nodes[neighborIndex], nodeIndex, neighborIndex, strength)
+      }
+    }
+    slice.workUnits++
+  }
+}
+
+function runSprings(simulation: GraphSimulation, slice: Slice): void {
+  const { nodes, edges } = simulation
+  const strength = 0.04 * simulation.alpha
+  while (sliceOpen(slice)) {
+    if (simulation.springIndex >= edges.length) {
+      simulation.phase = 'gravity'
+      return
+    }
+    const [source, target] = edges[simulation.springIndex++]
+    applySpring(nodes[source], nodes[target], strength)
+    slice.workUnits++
+  }
+}
+
+function runGravity(simulation: GraphSimulation, slice: Slice): void {
+  const { nodes, pinnedNode } = simulation
+  const gravity = 0.02 * simulation.alpha
+  while (sliceOpen(slice)) {
+    if (simulation.gravityIndex >= nodes.length) {
+      simulation.phase = 'integration'
+      return
+    }
+    const node = nodes[simulation.gravityIndex++]
+    if (node === pinnedNode) {
+      node.vx = 0
+      node.vy = 0
+    } else {
+      node.vx = (node.vx - node.x * gravity) * DAMPING
+      node.vy = (node.vy - node.y * gravity) * DAMPING
+    }
+    slice.workUnits++
+  }
+}
+
+function runIntegration(simulation: GraphSimulation, slice: Slice): boolean {
+  const { nodes, pinnedNode } = simulation
+  while (sliceOpen(slice)) {
+    if (simulation.integrationIndex >= nodes.length) {
+      finishTick(simulation)
+      return true
+    }
+    const node = nodes[simulation.integrationIndex++]
+    if (node !== pinnedNode) {
+      node.x += node.vx
+      node.y += node.vy
+    }
+    slice.workUnits++
+  }
+  return false
 }
 
 function applyRepulsion(

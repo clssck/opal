@@ -59,26 +59,25 @@ class Sha256 {
     const view = new DataView(this.block.buffer)
     for (let index = 0; index < 16; index++) this.words[index] = view.getUint32(index * 4)
     for (let index = 16; index < 64; index++) {
-      const left = this.words[index - 15] ?? 0
-      const right = this.words[index - 2] ?? 0
+      const left = this.words[index - 15]
+      const right = this.words[index - 2]
       const sigma0 = rotateRight(left, 7) ^ rotateRight(left, 18) ^ (left >>> 3)
       const sigma1 = rotateRight(right, 17) ^ rotateRight(right, 19) ^ (right >>> 10)
-      this.words[index] =
-        ((this.words[index - 16] ?? 0) + sigma0 + (this.words[index - 7] ?? 0) + sigma1) >>> 0
+      this.words[index] = (this.words[index - 16] + sigma0 + this.words[index - 7] + sigma1) >>> 0
     }
 
-    let a = this.state[0] ?? 0
-    let b = this.state[1] ?? 0
-    let c = this.state[2] ?? 0
-    let d = this.state[3] ?? 0
-    let e = this.state[4] ?? 0
-    let f = this.state[5] ?? 0
-    let g = this.state[6] ?? 0
-    let h = this.state[7] ?? 0
+    let a = this.state[0]
+    let b = this.state[1]
+    let c = this.state[2]
+    let d = this.state[3]
+    let e = this.state[4]
+    let f = this.state[5]
+    let g = this.state[6]
+    let h = this.state[7]
     for (let index = 0; index < 64; index++) {
       const sum1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25)
       const choice = (e & f) ^ (~e & g)
-      const temporary1 = (h + sum1 + choice + (K[index] ?? 0) + (this.words[index] ?? 0)) >>> 0
+      const temporary1 = (h + sum1 + choice + K[index] + this.words[index]) >>> 0
       const sum0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22)
       const majority = (a & b) ^ (a & c) ^ (b & c)
       const temporary2 = (sum0 + majority) >>> 0
@@ -91,14 +90,14 @@ class Sha256 {
       b = a
       a = (temporary1 + temporary2) >>> 0
     }
-    this.state[0] = ((this.state[0] ?? 0) + a) >>> 0
-    this.state[1] = ((this.state[1] ?? 0) + b) >>> 0
-    this.state[2] = ((this.state[2] ?? 0) + c) >>> 0
-    this.state[3] = ((this.state[3] ?? 0) + d) >>> 0
-    this.state[4] = ((this.state[4] ?? 0) + e) >>> 0
-    this.state[5] = ((this.state[5] ?? 0) + f) >>> 0
-    this.state[6] = ((this.state[6] ?? 0) + g) >>> 0
-    this.state[7] = ((this.state[7] ?? 0) + h) >>> 0
+    this.state[0] = (this.state[0] + a) >>> 0
+    this.state[1] = (this.state[1] + b) >>> 0
+    this.state[2] = (this.state[2] + c) >>> 0
+    this.state[3] = (this.state[3] + d) >>> 0
+    this.state[4] = (this.state[4] + e) >>> 0
+    this.state[5] = (this.state[5] + f) >>> 0
+    this.state[6] = (this.state[6] + g) >>> 0
+    this.state[7] = (this.state[7] + h) >>> 0
   }
 }
 

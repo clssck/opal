@@ -377,9 +377,13 @@ describe('vault session boundary', () => {
     const parsed = parseVaultSession(session, 'vault-a')
     expect(Object.hasOwn(parsed.workspace.documents, 'toString')).toBe(true)
     expect(Object.hasOwn(parsed.workspace.documents, '__proto__')).toBe(true)
-    expect(parsed.workspace.documents.__proto__.content).toBe('two')
+    expect(
+      Object.getOwnPropertyDescriptor(parsed.workspace.documents, '__proto__')?.value,
+    ).toMatchObject({ content: 'two' })
     expect(Object.hasOwn(parsed.drafts, '__proto__')).toBe(true)
-    expect(parsed.drafts.__proto__.content).toBe('draft')
+    expect(Object.getOwnPropertyDescriptor(parsed.drafts, '__proto__')?.value).toMatchObject({
+      content: 'draft',
+    })
     expect(Object.getPrototypeOf(parsed.workspace.documents)).toBe(Object.prototype)
     expect(Object.getPrototypeOf(parsed.drafts)).toBe(Object.prototype)
   })

@@ -110,6 +110,16 @@ function manifestMatches(
   return true
 }
 
+// One journaled recovery attempt; `enter` persists each phase before its effects.
+interface MoveRecoveryRun {
+  readonly journal: MoveJournalV1
+  readonly stagePath: string
+  readonly options: MoveOptions
+  progress(phase: MovePhase, filesCopied?: number, bytesCopied?: number): MoveProgress
+  enter(phase: MovePhase): Promise<void>
+  cleanupStage(): Promise<void>
+}
+
 // One VaultAdapter implementation over a FileSystemDirectoryHandle. Both the
 // File System Access API and OPFS expose that handle type.
 export class HandleAdapter implements VaultAdapter {
@@ -338,133 +348,143 @@ export class HandleAdapter implements VaultAdapter {
     const action = classifyMoveRecovery(persisted, evidence)
     if (action === 'needs-recovery') return action
 
-    let journal = persisted
-    const progress = (phase: MovePhase, filesCopied = 0, bytesCopied = 0): MoveProgress => ({
-      id: journal.id,
-      phase,
-      filesCopied,
-      totalFiles: journal.manifest.files.length,
-      bytesCopied,
-      totalBytes: journal.manifest.bytes,
-    })
-    const enter = async (phase: MovePhase): Promise<void> => {
-      journal = { ...journal, phase }
-      await saveMoveJournal(journal)
-      options.onProgress?.(progress(phase))
-      abortIfRequested(options.signal)
-    }
-    const expectedStage = `.opal-moves/${journal.id}/payload`
-    if (journal.mode === 'staged' && action !== 'clear' && journal.stagePath !== expectedStage) {
+    const expectedStage = `.opal-moves/${persisted.id}/payload`
+    if (
+      persisted.mode === 'staged' &&
+      action !== 'clear' &&
+      persisted.stagePath !== expectedStage
+    ) {
       throw new Error('Move journal has an invalid staging path.')
     }
-    const cleanupStage = async (): Promise<void> => {
-      await this.remove(parentPath(expectedStage))
-    }
+    const run = this.moveRecoveryRun(persisted, expectedStage, options)
+    if (action === 'cleanup-stage') await run.cleanupStage()
+    else if (action === 'finish-source-removal') await this.finishRecoveredSourceRemoval(run)
+    else if (action === 'retry-native') await this.retryNativeMove(run)
+    else if (action !== 'clear') await this.recommitStagedMove(run, action, evidence)
+    if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, persisted.id)
+    return action
+  }
 
-    if (action === 'clear') {
-      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
-      return action
+  private moveRecoveryRun(
+    persisted: MoveJournalV1,
+    stagePath: string,
+    options: MoveOptions,
+  ): MoveRecoveryRun {
+    let journal = persisted
+    const progress = (phase: MovePhase, filesCopied = 0, bytesCopied = 0): MoveProgress => ({
+      id: persisted.id,
+      phase,
+      filesCopied,
+      totalFiles: persisted.manifest.files.length,
+      bytesCopied,
+      totalBytes: persisted.manifest.bytes,
+    })
+    return {
+      journal: persisted,
+      stagePath,
+      options,
+      progress,
+      enter: async (phase: MovePhase): Promise<void> => {
+        journal = { ...journal, phase }
+        await saveMoveJournal(journal)
+        options.onProgress?.(progress(phase))
+        abortIfRequested(options.signal)
+      },
+      cleanupStage: (): Promise<void> => this.remove(parentPath(stagePath)),
     }
-    if (action === 'cleanup-stage') {
-      await cleanupStage()
-      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
-      return action
-    }
-    if (action === 'finish-source-removal') {
-      await enter('removing-source')
-      const destination = await this.captureManifest(journal.to, options.signal)
-      const source = await this.captureManifest(journal.from, options.signal)
-      if (
-        !manifestMatches(journal.manifest, source, true) ||
-        !manifestMatches(journal.manifest, destination, false)
-      ) {
-        await enter('needs-recovery')
-        throw new Error('Move recovery evidence changed; both copies were preserved.')
-      }
-      await this.remove(journal.from)
-      await enter('cleanup')
-      await cleanupStage()
-      await enter('completed')
-      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
-      return action
-    }
-    if (action === 'retry-native') {
-      const source = await this.resolveFileIfPresent(journal.from)
-      if (!source || !supportsNativeFileMove(this.kind, source)) {
-        throw new Error('Native move capability is no longer available.')
-      }
-      await enter('committing')
-      await withDestinationLock(this.vaultId, journal.to, options.signal, async () => {
-        if (await this.exists(journal.to)) throw new ExistsError(journal.to)
-        const destination = await resolveDir(this.root, parentPath(journal.to))
-        await source.move(destination, nameOf(journal.to))
-        await enter('verifying-destination')
-        const actual = await this.captureManifest(journal.to, options.signal)
-        if (
-          !manifestMatches(journal.manifest, actual, false) ||
-          (await this.exists(journal.from))
-        ) {
-          throw new Error('Native move retry verification failed.')
-        }
-      })
-      await enter('completed')
-      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
-      return action
-    }
+  }
 
-    if (journal.stagePath !== expectedStage) {
+  private async finishRecoveredSourceRemoval(run: MoveRecoveryRun): Promise<void> {
+    const { journal, options } = run
+    await run.enter('removing-source')
+    const destination = await this.captureManifest(journal.to, options.signal)
+    const source = await this.captureManifest(journal.from, options.signal)
+    if (
+      !manifestMatches(journal.manifest, source, true) ||
+      !manifestMatches(journal.manifest, destination, false)
+    ) {
+      await run.enter('needs-recovery')
+      throw new Error('Move recovery evidence changed; both copies were preserved.')
+    }
+    await this.remove(journal.from)
+    await run.enter('cleanup')
+    await run.cleanupStage()
+    await run.enter('completed')
+  }
+
+  private async retryNativeMove(run: MoveRecoveryRun): Promise<void> {
+    const { journal, options } = run
+    const source = await this.resolveFileIfPresent(journal.from)
+    if (!source || !supportsNativeFileMove(this.kind, source)) {
+      throw new Error('Native move capability is no longer available.')
+    }
+    await run.enter('committing')
+    await withDestinationLock(this.vaultId, journal.to, options.signal, async () => {
+      if (await this.exists(journal.to)) throw new ExistsError(journal.to)
+      const destination = await resolveDir(this.root, parentPath(journal.to))
+      await source.move(destination, nameOf(journal.to))
+      await run.enter('verifying-destination')
+      const actual = await this.captureManifest(journal.to, options.signal)
+      if (!manifestMatches(journal.manifest, actual, false) || (await this.exists(journal.from))) {
+        throw new Error('Native move retry verification failed.')
+      }
+    })
+    await run.enter('completed')
+  }
+
+  private async recommitStagedMove(
+    run: MoveRecoveryRun,
+    action: 'resume-commit' | 'restart-staging',
+    evidence: MoveRecoveryEvidence,
+  ): Promise<void> {
+    const { journal, options, stagePath } = run
+    if (journal.stagePath !== stagePath) {
       throw new Error('Move journal has an invalid staging path.')
     }
     if (action === 'restart-staging') {
-      if (evidence.stage === 'changed') await cleanupStage()
-      await enter('staging')
-      await this.copyManifest(
-        journal.from,
-        expectedStage,
-        journal.manifest,
-        options,
-        (files, bytes) => options.onProgress?.(progress('staging', files, bytes)),
+      if (evidence.stage === 'changed') await run.cleanupStage()
+      await run.enter('staging')
+      await this.copyManifest(journal.from, stagePath, journal.manifest, options, (files, bytes) =>
+        options.onProgress?.(run.progress('staging', files, bytes)),
       )
-      await enter('verifying-stage')
-      const staged = await this.captureManifest(expectedStage, options.signal)
+      await run.enter('verifying-stage')
+      const staged = await this.captureManifest(stagePath, options.signal)
       if (!manifestMatches(journal.manifest, staged, false)) {
         throw new Error('Recovered move staging verification failed.')
       }
     }
 
-    await enter('committing')
+    await run.enter('committing')
     await withDestinationLock(this.vaultId, journal.to, options.signal, async () => {
       if (await this.exists(journal.to)) throw new ExistsError(journal.to)
       await this.copyManifest(
-        expectedStage,
+        stagePath,
         journal.to,
         journal.manifest,
         options,
-        (files, bytes) => options.onProgress?.(progress('committing', files, bytes)),
+        (files, bytes) => options.onProgress?.(run.progress('committing', files, bytes)),
         true,
       )
-      await enter('verifying-destination')
+      await run.enter('verifying-destination')
       const destination = await this.captureManifest(journal.to, options.signal)
       if (!manifestMatches(journal.manifest, destination, false)) {
         throw new Error('Recovered move destination verification failed.')
       }
-      await enter('removing-source')
+      await run.enter('removing-source')
       const finalDestination = await this.captureManifest(journal.to, options.signal)
       const source = await this.captureManifest(journal.from, options.signal)
       if (
         !manifestMatches(journal.manifest, finalDestination, false) ||
         !manifestMatches(journal.manifest, source, true)
       ) {
-        await enter('needs-recovery')
+        await run.enter('needs-recovery')
         throw new Error('Recovered move evidence changed; both copies were preserved.')
       }
       await this.remove(journal.from)
     })
-    await enter('cleanup')
-    await cleanupStage()
-    await enter('completed')
-    if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, journal.id)
-    return action
+    await run.enter('cleanup')
+    await run.cleanupStage()
+    await run.enter('completed')
   }
 
   private async resolveFileIfPresent(path: string): Promise<FileSystemFileHandle | null> {
@@ -560,15 +580,7 @@ export class HandleAdapter implements VaultAdapter {
     exclusiveTarget = false,
   ): Promise<void> {
     if (manifest.sourceKind === 'folder') {
-      if (exclusiveTarget) {
-        if (await this.exists(targetBase)) throw new ExistsError(targetBase)
-        const root = await resolveDir(this.root, targetBase, true)
-        if (!(await root.keys().next()).done) throw new ExistsError(targetBase)
-      }
-      for (const relative of manifest.directories) {
-        abortIfRequested(options.signal)
-        await resolveDir(this.root, joinPath(targetBase, relative), true)
-      }
+      await this.createManifestDirectories(targetBase, manifest, options.signal, exclusiveTarget)
     }
     let filesCopied = 0
     let bytesCopied = 0
@@ -579,19 +591,42 @@ export class HandleAdapter implements VaultAdapter {
       const targetPath =
         manifest.sourceKind === 'file' ? targetBase : joinPath(targetBase, item.path)
       const source = await resolveFile(this.root, sourcePath)
-      if (exclusiveTarget && (await this.exists(targetPath))) {
-        throw new ExistsError(targetPath)
-      }
-      const target = await resolveFile(this.root, targetPath, true)
-      if (exclusiveTarget && (await target.getFile()).size !== 0) {
-        throw new ExistsError(targetPath)
-      }
+      const target = await this.createCopyTarget(targetPath, exclusiveTarget)
       bytesCopied += await this.streamCopy(source, target, options.signal, (chunkBytes) => {
         onChunk(filesCopied, bytesCopied + chunkBytes)
       })
       filesCopied++
       onChunk(filesCopied, bytesCopied)
     }
+  }
+
+  private async createManifestDirectories(
+    targetBase: string,
+    manifest: MoveManifest,
+    signal: AbortSignal | undefined,
+    exclusiveTarget: boolean,
+  ): Promise<void> {
+    if (exclusiveTarget) {
+      if (await this.exists(targetBase)) throw new ExistsError(targetBase)
+      const root = await resolveDir(this.root, targetBase, true)
+      if (!(await root.keys().next()).done) throw new ExistsError(targetBase)
+    }
+    for (const relative of manifest.directories) {
+      abortIfRequested(signal)
+      await resolveDir(this.root, joinPath(targetBase, relative), true)
+    }
+  }
+
+  // An exclusive copy refuses to write into any file that already exists or has
+  // content, so recovery can never overwrite a concurrent user file.
+  private async createCopyTarget(
+    targetPath: string,
+    exclusiveTarget: boolean,
+  ): Promise<FileSystemFileHandle> {
+    if (exclusiveTarget && (await this.exists(targetPath))) throw new ExistsError(targetPath)
+    const target = await resolveFile(this.root, targetPath, true)
+    if (exclusiveTarget && (await target.getFile()).size !== 0) throw new ExistsError(targetPath)
+    return target
   }
 
   private async streamCopy(

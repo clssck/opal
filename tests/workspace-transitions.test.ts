@@ -87,24 +87,23 @@ describe('workspace tab transitions', () => {
   })
 
   it('deeply isolates document and draft metadata across pure transitions', () => {
+    const documentStat = { size: 10, mtimeMs: 20 }
+    const diskStat = { size: 30, mtimeMs: 40 }
+    const draftStat = { size: 10, mtimeMs: 20 }
     const document: DocumentSession = {
       path: 'note.md',
       content: 'content',
       revision: 2,
       savedRevision: 1,
-      baseStat: { size: 10, mtimeMs: 20 },
-      conflict: {
-        kind: 'external-change',
-        diskContent: 'disk',
-        diskStat: { size: 30, mtimeMs: 40 },
-      },
+      baseStat: documentStat,
+      conflict: { kind: 'external-change', diskContent: 'disk', diskStat },
     }
     const draft: CrashDraft = {
       path: 'note.md',
       content: 'draft',
       revision: 2,
       updatedAt: 50,
-      baseStat: { size: 10, mtimeMs: 20 },
+      baseStat: draftStat,
     }
     let original = openTab(createEmptyVaultSession('vault-a'), 'main', {
       id: 'note',
@@ -116,17 +115,22 @@ describe('workspace tab transitions', () => {
     original.preferences.expandedFolders = ['Area']
     original.preferences.sidebar.leftWidth = 240
 
-    document.baseStat!.size = 999
-    document.conflict!.diskStat!.mtimeMs = 999
-    draft.baseStat!.size = 999
+    documentStat.size = 999
+    diskStat.mtimeMs = 999
+    draftStat.size = 999
     expect(original.workspace.documents['note.md'].baseStat?.size).toBe(10)
     expect(original.workspace.documents['note.md'].conflict?.diskStat?.mtimeMs).toBe(40)
     expect(original.drafts['note.md'].baseStat?.size).toBe(10)
 
     const next = activateTab(original, 'main', 'note', 2)
-    next.workspace.documents['note.md'].baseStat!.size = 777
-    next.workspace.documents['note.md'].conflict!.diskStat!.mtimeMs = 777
-    next.drafts['note.md'].baseStat!.size = 777
+    const nextDocument = next.workspace.documents['note.md']
+    const nextDraft = next.drafts['note.md']
+    if (!nextDocument.baseStat || !nextDocument.conflict?.diskStat || !nextDraft.baseStat) {
+      throw new Error('cloned fixture lost its stats')
+    }
+    nextDocument.baseStat.size = 777
+    nextDocument.conflict.diskStat.mtimeMs = 777
+    nextDraft.baseStat.size = 777
     next.preferences.expandedFolders.push('Area/Child')
     next.preferences.sidebar.leftWidth = 400
     expect(original.workspace.documents['note.md'].baseStat?.size).toBe(10)
@@ -267,11 +271,17 @@ describe('workspace tab transitions', () => {
     session = renamePath(session, 'plain.md', '__proto__')
 
     expect(Object.hasOwn(session.workspace.documents, 'toString')).toBe(true)
-    expect(session.workspace.documents['toString'].path).toBe('toString')
+    expect(
+      Object.getOwnPropertyDescriptor(session.workspace.documents, 'toString')?.value,
+    ).toMatchObject({ path: 'toString' })
     expect(Object.hasOwn(session.workspace.documents, '__proto__')).toBe(true)
-    expect(session.workspace.documents.__proto__.path).toBe('__proto__')
+    expect(
+      Object.getOwnPropertyDescriptor(session.workspace.documents, '__proto__')?.value,
+    ).toMatchObject({ path: '__proto__' })
     expect(Object.hasOwn(session.drafts, '__proto__')).toBe(true)
-    expect(session.drafts.__proto__.content).toBe('draft')
+    expect(Object.getOwnPropertyDescriptor(session.drafts, '__proto__')?.value).toMatchObject({
+      content: 'draft',
+    })
     expect(Object.getPrototypeOf(session.workspace.documents)).toBe(Object.prototype)
     expect(Object.getPrototypeOf(session.drafts)).toBe(Object.prototype)
   })

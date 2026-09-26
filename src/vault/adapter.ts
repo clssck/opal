@@ -111,81 +111,96 @@ export type MoveRecoveryAction =
   | 'retry-native'
   | 'needs-recovery'
 
+interface MoveRecoveryRule {
+  mode: MoveJournalV1['mode']
+  source: MoveEvidence
+  destination: MoveEvidence
+  /** Omitted when the staging area is irrelevant to the decision. */
+  stage?: MoveEvidence
+  phases: readonly MovePhase[]
+  action: Exclude<MoveRecoveryAction, 'needs-recovery'>
+}
+
+// First matching rule wins; any other evidence/phase combination needs a human.
+const MOVE_RECOVERY_RULES: readonly MoveRecoveryRule[] = [
+  {
+    mode: 'native',
+    source: 'missing',
+    destination: 'matches',
+    phases: ['committing', 'verifying-destination', 'completed'],
+    action: 'clear',
+  },
+  {
+    mode: 'native',
+    source: 'matches',
+    destination: 'missing',
+    stage: 'missing',
+    phases: ['preparing', 'committing'],
+    action: 'retry-native',
+  },
+  {
+    mode: 'staged',
+    source: 'missing',
+    destination: 'matches',
+    stage: 'matches',
+    phases: ['removing-source', 'cleanup', 'completed'],
+    action: 'cleanup-stage',
+  },
+  {
+    mode: 'staged',
+    source: 'missing',
+    destination: 'matches',
+    stage: 'missing',
+    phases: ['cleanup', 'completed'],
+    action: 'clear',
+  },
+  {
+    mode: 'staged',
+    source: 'matches',
+    destination: 'matches',
+    stage: 'matches',
+    phases: ['committing', 'verifying-destination', 'removing-source'],
+    action: 'finish-source-removal',
+  },
+  {
+    mode: 'staged',
+    source: 'matches',
+    destination: 'missing',
+    stage: 'matches',
+    phases: ['staging', 'verifying-stage', 'committing', 'verifying-destination'],
+    action: 'resume-commit',
+  },
+  {
+    mode: 'staged',
+    source: 'matches',
+    destination: 'missing',
+    stage: 'changed',
+    phases: ['staging'],
+    action: 'restart-staging',
+  },
+  {
+    mode: 'staged',
+    source: 'matches',
+    destination: 'missing',
+    stage: 'missing',
+    phases: ['preparing', 'staging'],
+    action: 'restart-staging',
+  },
+]
+
 export function classifyMoveRecovery(
   journal: MoveJournalV1,
   evidence: MoveRecoveryEvidence,
 ): MoveRecoveryAction {
-  if (journal.mode === 'native') {
-    if (
-      evidence.destination === 'matches' &&
-      evidence.source === 'missing' &&
-      (journal.phase === 'committing' ||
-        journal.phase === 'verifying-destination' ||
-        journal.phase === 'completed')
-    ) {
-      return 'clear'
-    }
-    if (
-      evidence.destination === 'missing' &&
-      evidence.source === 'matches' &&
-      evidence.stage === 'missing' &&
-      (journal.phase === 'preparing' || journal.phase === 'committing')
-    ) {
-      return 'retry-native'
-    }
-    return 'needs-recovery'
-  }
-
-  if (evidence.destination === 'matches') {
-    if (
-      evidence.source === 'missing' &&
-      evidence.stage === 'matches' &&
-      (journal.phase === 'removing-source' ||
-        journal.phase === 'cleanup' ||
-        journal.phase === 'completed')
-    ) {
-      return 'cleanup-stage'
-    }
-    if (
-      evidence.source === 'missing' &&
-      evidence.stage === 'missing' &&
-      (journal.phase === 'cleanup' || journal.phase === 'completed')
-    ) {
-      return 'clear'
-    }
-    if (
-      evidence.source === 'matches' &&
-      evidence.stage === 'matches' &&
-      (journal.phase === 'committing' ||
-        journal.phase === 'verifying-destination' ||
-        journal.phase === 'removing-source')
-    ) {
-      return 'finish-source-removal'
-    }
-    return 'needs-recovery'
-  }
-  if (evidence.destination !== 'missing' || evidence.source !== 'matches') {
-    return 'needs-recovery'
-  }
-  if (
-    evidence.stage === 'matches' &&
-    (journal.phase === 'staging' ||
-      journal.phase === 'verifying-stage' ||
-      journal.phase === 'committing' ||
-      journal.phase === 'verifying-destination')
-  ) {
-    return 'resume-commit'
-  }
-  if (evidence.stage === 'changed' && journal.phase === 'staging') {
-    return 'restart-staging'
-  }
-  if (
-    evidence.stage === 'missing' &&
-    (journal.phase === 'preparing' || journal.phase === 'staging')
-  ) {
-    return 'restart-staging'
-  }
-  return 'needs-recovery'
+  const rule = MOVE_RECOVERY_RULES.find(
+    (candidate) =>
+      candidate.mode === journal.mode &&
+      candidate.source === evidence.source &&
+      candidate.destination === evidence.destination &&
+      (candidate.stage === undefined || candidate.stage === evidence.stage) &&
+      candidate.phases.includes(journal.phase),
+  )
+  return rule?.action ?? 'needs-recovery'
 }
 
 export interface ReadResult {

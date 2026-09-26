@@ -37,6 +37,28 @@ export function nameOf(path: string): string {
   return slash === -1 ? path : path.slice(slash + 1)
 }
 
+const DIGIT_RUN = /^\d+$/
+
+// Digit runs order by numeric value (leading zeros ignored), then by padding.
+function compareDigitRuns(left: string, right: string): number {
+  const normalizedLeft = left.replace(/^0+(?=\d)/, '')
+  const normalizedRight = right.replace(/^0+(?=\d)/, '')
+  if (normalizedLeft.length !== normalizedRight.length) {
+    return normalizedLeft.length - normalizedRight.length
+  }
+  if (normalizedLeft !== normalizedRight) return normalizedLeft < normalizedRight ? -1 : 1
+  return left.length - right.length
+}
+
+// Text runs order case-insensitively, with a case-sensitive tiebreak for stability.
+function compareTextRuns(left: string, right: string): number {
+  const foldedLeft = left.toLowerCase()
+  const foldedRight = right.toLowerCase()
+  if (foldedLeft !== foldedRight) return foldedLeft < foldedRight ? -1 : 1
+  if (left !== right) return left < right ? -1 : 1
+  return 0
+}
+
 export function compareNaturalNames(a: string, b: string): number {
   const left = a.match(/\d+|\D+/g) ?? [a]
   const right = b.match(/\d+|\D+/g) ?? [b]
@@ -44,22 +66,11 @@ export function compareNaturalNames(a: string, b: string): number {
   for (let index = 0; index < length; index++) {
     const leftPart = left[index] ?? ''
     const rightPart = right[index] ?? ''
-    const leftNumber = /^\d+$/.test(leftPart)
-    const rightNumber = /^\d+$/.test(rightPart)
-    if (leftNumber && rightNumber) {
-      const normalizedLeft = leftPart.replace(/^0+(?=\d)/, '')
-      const normalizedRight = rightPart.replace(/^0+(?=\d)/, '')
-      if (normalizedLeft.length !== normalizedRight.length) {
-        return normalizedLeft.length - normalizedRight.length
-      }
-      if (normalizedLeft !== normalizedRight) return normalizedLeft < normalizedRight ? -1 : 1
-      if (leftPart.length !== rightPart.length) return leftPart.length - rightPart.length
-      continue
-    }
-    const foldedLeft = leftPart.toLowerCase()
-    const foldedRight = rightPart.toLowerCase()
-    if (foldedLeft !== foldedRight) return foldedLeft < foldedRight ? -1 : 1
-    if (leftPart !== rightPart) return leftPart < rightPart ? -1 : 1
+    const order =
+      DIGIT_RUN.test(leftPart) && DIGIT_RUN.test(rightPart)
+        ? compareDigitRuns(leftPart, rightPart)
+        : compareTextRuns(leftPart, rightPart)
+    if (order !== 0) return order
   }
   return left.length - right.length
 }
