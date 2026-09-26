@@ -1,4 +1,4 @@
-import { bench, describe } from 'vitest'
+import { describe, test } from 'vitest'
 import { advanceSimulation, createGraphSimulation } from '../src/graph/simulation'
 import { selectGraph } from '../src/metadata/graph'
 import { syntheticGraphFixture } from '../tests/fixtures/graph'
@@ -15,17 +15,21 @@ const simulationGraph = selectGraph(fixture.notes, fixture.links, 'sampled', {
 })
 
 describe('graph stage', () => {
-  bench('selects from 12,000 notes / 60,000 links', () => {
-    selectGraph(fixture.notes, fixture.links)
+  test('selection', async ({ bench }) => {
+    await bench('selects from 12,000 notes / 60,000 links', () => {
+      selectGraph(fixture.notes, fixture.links)
+    }).run()
   })
 
-  bench(
-    `simulates ${simulationGraph.nodes.length} selected nodes / ${simulationGraph.edges.length} selected edges`,
-    () => {
-      const simulation = createGraphSimulation(simulationGraph)
-      while (simulation.alpha > simulation.alphaMin) {
-        advanceSimulation(simulation, { maxWorkUnits: 65_536 })
-      }
-    },
-  )
+  test('simulation', async ({ bench }) => {
+    await bench(
+      `simulates ${simulationGraph.nodes.length} selected nodes / ${simulationGraph.edges.length} selected edges`,
+      () => {
+        const simulation = createGraphSimulation(simulationGraph)
+        while (simulation.alpha > simulation.alphaMin) {
+          advanceSimulation(simulation, { maxWorkUnits: 65_536 })
+        }
+      },
+    ).run()
+  })
 })
