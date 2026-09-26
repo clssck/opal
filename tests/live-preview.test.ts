@@ -1,0 +1,125 @@
+// @vitest-environment happy-dom
+
+import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { livePreview } from '../src/editor/livePreview'
+import { markdownExtension, vaultTreeChanged } from '../src/editor/setup'
+import type { TFolder } from '../src/types'
+
+const tree = vi.hoisted(() => ({
+  current: null as TFolder | null,
+}))
+
+vi.mock('../src/store', () => ({
+  getAdapter: () => null,
+  getMetadata: () => null,
+  openFile: vi.fn(),
+  openFileAtHeading: vi.fn(),
+  setOverlay: vi.fn(),
+  state: { indexVersion: 0, snippets: [] },
+  vaultTree: () => tree.current,
+}))
+
+function folder(paths: string[]): TFolder {
+  return {
+    kind: 'folder',
+    path: '',
+    name: 'vault',
+    children: paths.map((path) => ({
+      kind: 'file',
+      path,
+      name: path,
+      basename: path.replace(/\.md$/, ''),
+      ext: 'md',
+      stat: { size: 0, mtimeMs: 0 },
+    })),
+  }
+}
+
+let view: EditorView | null = null
+afterEach(() => {
+  view?.destroy()
+  view = null
+})
+
+function mount(doc: string): EditorView {
+  const parent = document.createElement('div')
+  document.body.append(parent)
+  view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      selection: { anchor: 0 },
+      extensions: [markdownExtension(), livePreview(() => ({ groupId: 'main', path: 'Home.md' }))],
+    }),
+  })
+  return view
+}
+
+describe('live preview', () => {
+  it('re-resolves links when a later vault tree snapshot is published', () => {
+    tree.current = folder(['Home.md'])
+    const editor = mount('# Home\n\nSee [[Late]] and [[Home]].')
+    const links = editor.contentDOM.getElementsByClassName('cm-lp-wikilink')
+    expect([...links].map((link) => link.classList.contains('is-unresolved'))).toEqual([
+      true,
+      false,
+    ])
+
+    // A note discovered after the editor opened: the tree changes, the document doesn't.
+    tree.current = folder(['Home.md', 'Late.md'])
+    editor.dispatch({ effects: vaultTreeChanged.of(null) })
+    expect([...links].map((link) => link.classList.contains('is-unresolved'))).toEqual([
+      false,
+      false,
+    ])
+  })
+
+  it('renders block constructs only where they are real, and keeps them while typing', () => {
+    tree.current = folder(['Home.md'])
+    const editor = mount(
+      [
+        '# Home',
+        '',
+        '| a | b |',
+        '| - | - |',
+        '| 1 | 2 |',
+        '',
+        '> | quoted | table |',
+        '> | - | - |',
+        '',
+        '%% hidden comment %%',
+        '',
+        '```js',
+        'const inside = "$$not math$$"',
+        '%% not a comment %%',
+        '```',
+        '',
+        '$$x^2$$',
+        '',
+        '```dataview',
+        'LIST',
+        '```',
+        '',
+        'tail',
+      ].join('\n'),
+    )
+    const check = () => {
+      const dom = editor.contentDOM
+      expect(dom.getElementsByClassName('cm-lp-table')).toHaveLength(1)
+      expect(dom.getElementsByClassName('cm-lp-math-block')).toHaveLength(1)
+      expect(dom.getElementsByClassName('cm-lp-dataview')).toHaveLength(1)
+      expect(dom.textContent).not.toContain('hidden comment')
+      expect(dom.textContent).toContain('not a comment')
+      expect(dom.textContent).toContain('const inside')
+      expect(dom.textContent).not.toContain('```js')
+    }
+    check()
+
+    // Edits elsewhere must not drop or duplicate the document-wide constructs.
+    editor.dispatch({ changes: { from: editor.state.doc.length, insert: ' more text' } })
+    editor.dispatch({ changes: { from: 0, insert: 'x' } })
+    check()
+  })
+})

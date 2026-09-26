@@ -570,6 +570,7 @@ function collectProtectedRanges(state: EditorState): TextRange[] {
     enter: (node) => {
       if (node.name === 'FencedCode' || node.name === 'CodeBlock' || node.name === 'InlineCode') {
         ranges.push({ from: node.from, to: node.to })
+        return false
       }
     },
   })
@@ -585,10 +586,9 @@ function collectBlockMathRanges(state: EditorState): BlockMathRange[] {
   }
 
   const fm = frontmatterRange(state)
-  const protectedRanges = collectProtectedRanges(state)
   const ranges = collectBlockMathRangesFromDoc(doc, {
     isLineSkipped: (line) => fm !== null && line.from < fm.to,
-    protectedRanges,
+    protectedRanges: () => collectProtectedRanges(state),
   })
   blockMathRangesCache = { doc, tree, value: ranges }
   return ranges
@@ -1108,20 +1108,20 @@ function collectCommentLines(state: EditorState): CommentLine[] {
   }
 
   const fmEnd = frontmatterRange(state)?.to ?? 0
-  const protectedRanges = collectProtectedRanges(state)
+  let protectedRanges: TextRange[] | null = null
   const comments: CommentLine[] = []
-  for (let n = 1; n <= doc.lines; n++) {
-    const line = doc.line(n)
-    if (line.from < fmEnd || !COMMENT_LINE_RE.test(line.text)) continue
-    if (rangesOverlap(line.from, line.to, protectedRanges)) continue
-    const b = COMMENT_BEGIN_RE.exec(line.text)
-    const e = COMMENT_END_RE.exec(line.text)
-    comments.push({
-      from: line.from,
-      to: line.to,
-      begin: b?.[1].toLowerCase(),
-      end: e?.[1].toLowerCase(),
-    })
+  // Sequential iteration with a native `%%` check; the syntax-tree walk for code
+  // ranges runs only when a note actually has comment lines.
+  let from = 0
+  for (const lines = doc.iterLines(); !lines.next().done; from += lines.value.length + 1) {
+    const text = lines.value
+    if (from < fmEnd || !text.includes('%%') || !COMMENT_LINE_RE.test(text)) continue
+    const to = from + text.length
+    protectedRanges ??= collectProtectedRanges(state)
+    if (rangesOverlap(from, to, protectedRanges)) continue
+    const b = COMMENT_BEGIN_RE.exec(text)
+    const e = COMMENT_END_RE.exec(text)
+    comments.push({ from, to, begin: b?.[1].toLowerCase(), end: e?.[1].toLowerCase() })
   }
   commentLinesCache = { doc, tree, value: comments }
   return comments
@@ -1185,36 +1185,30 @@ interface DataviewBlock {
 
 // Find dataview fenced blocks (``` or ~~~ fences, up to 3-space indent, case-
 // insensitive info string) and capture their query text.
+const DATAVIEW_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*dataview[ \t]*$/i
+
 function collectDataviewBlocks(state: EditorState): DataviewBlock[] {
   const doc = state.doc
   if (dataviewBlocksCache?.doc === doc) return dataviewBlocksCache.value
 
   const blocks: DataviewBlock[] = []
-  let n = 1
-  while (n <= doc.lines) {
-    const open = doc.line(n)
-    const m = /^ {0,3}(`{3,}|~{3,})[ \t]*dataview[ \t]*$/i.exec(open.text)
-    if (m) {
-      const fence = m[1]
-      const closeRe = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`)
-      const parts: string[] = []
-      let closeLine = -1
-      let closeTo = 0
-      for (let k = n + 1; k <= doc.lines; k++) {
-        const l = doc.line(k)
-        if (closeRe.test(l.text)) {
-          closeLine = k
-          closeTo = l.to
-          break
-        }
-        parts.push(l.text)
+  let open: { from: number; close: RegExp; parts: string[] } | null = null
+  let from = 0
+  for (const lines = doc.iterLines(); !lines.next().done; from += lines.value.length + 1) {
+    const text = lines.value
+    if (open) {
+      if (open.close.test(text)) {
+        blocks.push({ from: open.from, to: from + text.length, query: open.parts.join('\n') })
+        open = null
+      } else {
+        open.parts.push(text)
       }
-      if (closeLine === -1) break
-      blocks.push({ from: open.from, to: closeTo, query: parts.join('\n') })
-      n = closeLine + 1
       continue
     }
-    n++
+    const fence = DATAVIEW_OPEN.exec(text)?.[1]
+    if (fence) {
+      open = { from, close: new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`), parts: [] }
+    }
   }
   dataviewBlocksCache = { doc, value: blocks }
   return blocks
@@ -1225,23 +1219,21 @@ function collectDataviewBlocks(state: EditorState): DataviewBlock[] {
 // valid even for 0-3 space indented tables. Skipped: frontmatter pseudo-tables
 // (could overlap frontmatterHide) and tables nested in a blockquote/list (their
 // source rendered standalone would lose context) — both need special handling.
+// Only a table outside any blockquote/list qualifies, and those are direct
+// children of the document, so only top-level blocks are visited.
 function collectTableRanges(state: EditorState): TextRange[] {
   if (tableRangesCache?.doc === state.doc) return tableRangesCache.value
   const ranges: TextRange[] = []
   const fm = frontmatterRange(state)
-  syntaxTree(state).iterate({
-    enter: (node) => {
-      if (node.name !== 'Table') return
-      if (fm && node.from < fm.to) return false
-      for (let p = node.node.parent; p; p = p.parent) {
-        if (p.name === 'Blockquote' || p.name === 'ListItem') return false
-      }
-      const line = state.doc.lineAt(node.from)
-      const lastLine = state.doc.line(lineNumberAtEnd(state, node.from, node.to))
+  const cursor = syntaxTree(state).cursor()
+  if (cursor.firstChild()) {
+    do {
+      if (cursor.name !== 'Table' || (fm && cursor.from < fm.to)) continue
+      const line = state.doc.lineAt(cursor.from)
+      const lastLine = state.doc.line(lineNumberAtEnd(state, cursor.from, cursor.to))
       ranges.push({ from: line.from, to: lastLine.to })
-      return false
-    },
-  })
+    } while (cursor.nextSibling())
+  }
   tableRangesCache = { doc: state.doc, value: ranges }
   return ranges
 }
@@ -1373,6 +1365,16 @@ function tableRender(resolveOwner: LivePreviewOwnerResolver): Extension {
 // in a padded box (Obsidian-style), revealed while the cursor is anywhere in the
 // block (so the markers are editable). inclusiveEnd/inclusiveStart:false stop the
 // fence's block replace from swallowing the adjacent code line's background. FACET.
+// Fenced code only occurs directly inside these containers. Pruning every other
+// subtree keeps the per-keystroke walk proportional to blocks, not inline nodes.
+const FENCE_CONTAINERS: Record<string, true> = {
+  Document: true,
+  Blockquote: true,
+  BulletList: true,
+  OrderedList: true,
+  ListItem: true,
+}
+
 function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
   const { doc } = state
   const tree = syntaxTree(state)
@@ -1383,7 +1385,7 @@ function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
   const ranges: CodeFenceRange[] = []
   tree.iterate({
     enter: (node) => {
-      if (node.name !== 'FencedCode') return
+      if (node.name !== 'FencedCode') return Object.hasOwn(FENCE_CONTAINERS, node.name)
       const startLine = doc.lineAt(node.from).number
       const open = doc.line(startLine)
       if (/^\s*(`{3,}|~{3,})\s*dataview\b/i.test(open.text)) return false

@@ -11,7 +11,8 @@ export interface BlockMathRange extends TextRange {
 
 export interface CollectBlockMathOptions {
   isLineSkipped?: (line: Line) => boolean
-  protectedRanges?: readonly TextRange[]
+  /** Called only once a `$$` opener is found, so callers can compute it lazily. */
+  protectedRanges?: () => readonly TextRange[]
 }
 
 interface BlockMathOpener {
@@ -150,37 +151,32 @@ export function collectBlockMathRanges(
   doc: Text,
   options: CollectBlockMathOptions = {},
 ): BlockMathRange[] {
-  const protectedRanges = options.protectedRanges ?? EMPTY_RANGES
   const ranges: BlockMathRange[] = []
-  let lineNumber = 1
-  while (lineNumber <= doc.lines) {
+  let lineNumber = 0
+  let resumeAfter = 0
+  // Sequential line iteration plus a native `$$` substring check: every opener
+  // contains the marker, so almost every line skips the O(log n) line lookup.
+  for (const lines = doc.iterLines(); !lines.next().done; ) {
+    lineNumber++
+    if (lineNumber <= resumeAfter || !lines.value.includes(MATH_MARKER)) continue
     const line = doc.line(lineNumber)
-    if (options.isLineSkipped?.(line)) {
-      lineNumber++
-      continue
-    }
+    if (options.isLineSkipped?.(line)) continue
 
     const opener = parseBlockMathOpener(line.text)
-    if (opener === null) {
-      lineNumber++
-      continue
-    }
-    if (blockMathOpenerOverlapsProtected(line, opener.openerOffset, protectedRanges)) {
-      lineNumber++
-      continue
-    }
+    if (opener === null) continue
+    const protectedRanges = options.protectedRanges?.() ?? EMPTY_RANGES
+    if (blockMathOpenerOverlapsProtected(line, opener.openerOffset, protectedRanges)) continue
 
     const sameLine = collectSameLineBlockMath(line, opener)
     if (sameLine) {
       if (sameLine.range) ranges.push(sameLine.range)
-      lineNumber++
       continue
     }
 
     const multiline = collectMultilineBlockMath(doc, line, lineNumber, opener)
     if (!multiline) break
     if (multiline.range) ranges.push(multiline.range)
-    lineNumber = multiline.nextLineNumber + 1
+    resumeAfter = multiline.nextLineNumber
   }
   return ranges
 }
