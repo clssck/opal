@@ -10,7 +10,7 @@ import {
   type WorkerResponse,
   type WorkerResponseError,
 } from './protocol'
-import { buildResolveIndex, keyOf, type ResolveIndex, resolveLink, targetNameKey } from './resolve'
+import { buildResolveIndex, keyOf, type ResolveIndex, resolveLink } from './resolve'
 import {
   closeOpenedDb,
   type OpenedDb,
@@ -20,13 +20,21 @@ import {
 } from './sqlite/db'
 import { ftsMatchQuery, ftsQueryTerms } from './sqlite/fts'
 import { ensureSchemaVersion } from './sqlite/migrate'
+import {
+  finalizeWriteStatements,
+  insertNoteRows,
+  makeWriteStatements,
+  type ParsedNote,
+  refreshNote,
+  stringifyJson,
+  type WriteStatements,
+} from './sqlite/writes'
 import type {
   Backlink,
   FileMeta,
   GraphData,
   GraphMode,
   IndexProgress,
-  LinkRef,
   SearchHit,
   TagCount,
   TaskItem,
@@ -85,25 +93,6 @@ interface NoteKey {
   path: string
   mtime: number
   size: number
-}
-
-interface ParsedNote {
-  path: string
-  mtime: number
-  size: number
-  content: string
-  meta: FileMeta
-  tasks: TaskItem[]
-}
-
-interface WriteStatements {
-  upsertNote: PreparedStatement
-  deleteLinks: PreparedStatement
-  deleteTags: PreparedStatement
-  deleteTasks: PreparedStatement
-  insertLink: PreparedStatement
-  insertTag: PreparedStatement
-  insertTask: PreparedStatement
 }
 
 interface DeleteStatements {
@@ -553,110 +542,6 @@ function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = fa
   if (noteSetChanged) invalidateResolveIndex()
 }
 
-function makeWriteStatements(db: Database): WriteStatements {
-  const upsertNote = db.prepare(`
-    INSERT INTO notes(path, mtime, size, title, content, frontmatter, fields)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(path) DO UPDATE SET
-      mtime = excluded.mtime,
-      size = excluded.size,
-      title = excluded.title,
-      content = excluded.content,
-      frontmatter = excluded.frontmatter,
-      fields = excluded.fields
-  `)
-  const deleteLinks = db.prepare('DELETE FROM links WHERE src = ?')
-  const deleteTags = db.prepare('DELETE FROM tags WHERE path = ?')
-  const deleteTasks = db.prepare('DELETE FROM tasks WHERE path = ?')
-  const insertLink = db.prepare(
-    'INSERT INTO links(src, target, name_key, display, embed, line) VALUES (?, ?, ?, ?, ?, ?)',
-  )
-  const insertTag = db.prepare('INSERT INTO tags(path, tag) VALUES (?, ?)')
-  const insertTask = db.prepare(`
-    INSERT INTO tasks(
-      path, line, checked, status, text, raw, due, done, scheduled, start,
-      created, recurring, priority, tags
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `)
-  return { upsertNote, deleteLinks, deleteTags, deleteTasks, insertLink, insertTag, insertTask }
-}
-
-function refreshNote(stmts: WriteStatements, note: ParsedNote): void {
-  stmts.upsertNote
-    .bind([
-      note.path,
-      note.mtime,
-      note.size,
-      note.meta.title,
-      note.content,
-      note.meta.frontmatter === null ? null : stringifyJson(note.meta.frontmatter, null),
-      stringifyJson(note.meta.fields, '{}'),
-    ])
-    .stepReset()
-
-  stmts.deleteLinks.bind([note.path]).stepReset()
-  stmts.deleteTags.bind([note.path]).stepReset()
-  stmts.deleteTasks.bind([note.path]).stepReset()
-
-  insertLinks(stmts, note.path, note.meta.links)
-  insertTags(stmts, note.path, note.meta.tags)
-  insertTasks(stmts, note.tasks)
-}
-
-function insertLinks(stmts: WriteStatements, path: string, links: LinkRef[]): void {
-  for (const link of links) {
-    stmts.insertLink
-      .bind([
-        path,
-        link.target,
-        targetNameKey(link.target),
-        link.display ?? null,
-        link.embed ? 1 : 0,
-        link.line,
-      ])
-      .stepReset()
-  }
-}
-
-function insertTags(stmts: WriteStatements, path: string, tags: string[]): void {
-  for (const tag of tags) {
-    stmts.insertTag.bind([path, tag]).stepReset()
-  }
-}
-
-function insertTasks(stmts: WriteStatements, tasks: TaskItem[]): void {
-  for (const task of tasks) {
-    stmts.insertTask
-      .bind([
-        task.path,
-        task.line,
-        task.checked ? 1 : 0,
-        task.status,
-        task.text,
-        task.raw,
-        task.due ?? null,
-        task.done ?? null,
-        task.scheduled ?? null,
-        task.start ?? null,
-        task.created ?? null,
-        task.recurring ?? null,
-        task.priority,
-        stringifyJson(task.tags, '[]'),
-      ])
-      .stepReset()
-  }
-}
-
-function finalizeWriteStatements(stmts: WriteStatements): void {
-  stmts.upsertNote.finalize()
-  stmts.deleteLinks.finalize()
-  stmts.deleteTags.finalize()
-  stmts.deleteTasks.finalize()
-  stmts.insertLink.finalize()
-  stmts.insertTag.finalize()
-  stmts.insertTask.finalize()
-}
-
 function deleteNotePaths(db: Database, paths: string[]): void {
   if (paths.length === 0) return
 
@@ -743,9 +628,7 @@ function replaceRenamedMetadata(
   stmts.deleteLinks.bind([oldPath]).stepReset()
   stmts.deleteTags.bind([oldPath]).stepReset()
   stmts.deleteTasks.bind([oldPath]).stepReset()
-  insertLinks(stmts, newPath, meta.links)
-  insertTags(stmts, newPath, meta.tags)
-  insertTasks(stmts, tasks)
+  insertNoteRows(stmts, newPath, meta.links, meta.tags, tasks)
 }
 
 function makeRenameStatements(db: Database): RenameStatements {
@@ -1115,16 +998,6 @@ function lineText(content: string, line: number): string {
   const text = lines[line]
   if (text === undefined) return ''
   return text.trim()
-}
-
-function stringifyJson(value: unknown, fallback: string | null): string | null {
-  try {
-    const json = JSON.stringify(value)
-    if (json !== undefined) return json
-  } catch {
-    // Non-JSON frontmatter values should not make the whole index unusable.
-  }
-  return fallback
 }
 
 function jsonObject(value: unknown): Record<string, unknown> {
