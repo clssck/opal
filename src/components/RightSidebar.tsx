@@ -136,6 +136,22 @@ const RTF = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' })
 const MONTH_FMT = new Intl.DateTimeFormat('en-US', { month: 'long' })
 const WEEKDAY_FMT = new Intl.DateTimeFormat('en-US', { weekday: 'long' })
 
+const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/
+const WIKILINK = /!?\[\[([^\]|#]*)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g
+
+// Backlink contexts are raw source lines. Show them the way the linking note
+// reads: no list/task markers, and wikilinks as their alias, else the note name
+// (last path segment), else the heading of a same-note link like [[#Setup]].
+function readableContext(line: string): string {
+  return line
+    .replace(LIST_MARKER, '')
+    .replace(
+      WIKILINK,
+      (_, target: string, heading: string | undefined, alias: string | undefined) =>
+        alias || target.slice(target.lastIndexOf('/') + 1) || heading || '',
+    )
+}
+
 export const RightSidebar: Component = () => {
   // 'properties' and 'focus' aren't part of the store's RightTab union, so the
   // active tab is held locally. The three core tabs still round-trip through the
@@ -422,7 +438,9 @@ export const RightSidebar: Component = () => {
                 {(b) => (
                   <button type="button" class="rsb-item" onClick={() => void openFile(b.from)}>
                     <div class="rsb-item-title">{b.title}</div>
-                    <For each={b.contexts}>{(c) => <div class="rsb-ctx">{c.text}</div>}</For>
+                    <For each={b.contexts}>
+                      {(c) => <div class="rsb-ctx">{readableContext(c.text)}</div>}
+                    </For>
                   </button>
                 )}
               </For>

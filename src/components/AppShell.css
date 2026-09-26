@@ -6,32 +6,38 @@
   color: var(--text);
 }
 
+/* Notices inform without alarming: body-colored text on a faint tint, with the
+   status color carried by a thin leading rule. */
 .opal-notice {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px;
+  min-height: 40px;
+  padding: 6px 8px 6px 12px;
   font-size: 13px;
   line-height: 1.35;
-  color: var(--yellow);
-  background: color-mix(in srgb, var(--yellow) 12%, var(--bg-alt));
-  border-bottom: 1px solid color-mix(in srgb, var(--yellow) 35%, transparent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--yellow) 7%, var(--bg-alt));
+  border-bottom: 1px solid var(--border);
+  box-shadow: inset 2px 0 var(--yellow);
 }
 
 .opal-notice-dismiss {
   flex: 0 0 auto;
-  padding: 2px 8px;
+  height: 28px;
+  padding: 0 10px;
   font: inherit;
+  font-size: 12px;
   color: var(--text);
   background: transparent;
-  border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
   cursor: pointer;
 }
 
 .opal-notice-dismiss:not(:disabled):hover {
-  background: color-mix(in srgb, var(--yellow) 18%, transparent);
+  background: var(--surface-hover);
 }
 
 .opal-notice-dismiss:disabled {
@@ -108,14 +114,13 @@
 }
 
 kbd {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 0.85em;
   background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  padding: 1px 6px;
-  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 1px 5px;
+  color: var(--text-muted);
 }
 
 /* ---- Narrow viewport: sidebars become overlay drawers -------------------

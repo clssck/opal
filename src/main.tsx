@@ -12,9 +12,9 @@ import {
   type ServiceWorkerRuntime,
 } from './pwa/runtime'
 import { setInstalledServiceWorkerUpdate } from './store'
+import './styles/tailwind.css'
 import './styles/theme.css'
 import './styles/global.css'
-import './styles/tailwind.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Opal: #root element missing from index.html')

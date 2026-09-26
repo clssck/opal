@@ -134,7 +134,7 @@ export const SearchPanel: Component = () => {
                 ref={(el) => {
                   itemRefs[i()] = el
                 }}
-                onMouseEnter={() => setSel(i())}
+                onMouseMove={() => setSel(i())}
                 onClick={() => open(hit.path)}
               >
                 <span class="ov-item-title">{hit.title}</span>

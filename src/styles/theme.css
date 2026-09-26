@@ -250,3 +250,25 @@ html[data-flavor="github-dark"] {
 
   color-scheme: dark;
 }
+
+/* Reduced motion. Opal's own CSS reads the duration tokens, so zeroing them
+   covers component rules at any specificity. The universal rule is unlayered, so
+   it also beats every layered Tailwind utility (transition-*, and the
+   tailwindcss-animate enter/exit animations on Ark dialogs, menus, tooltips). A
+   near-zero duration still fires animationend, which Ark's presence waits on. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+}

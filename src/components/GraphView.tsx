@@ -26,12 +26,13 @@ import type { GraphData, GraphMode } from '../metadata/types'
 import { activePath, closeOverlays, getMetadata, openFile, state } from '../store'
 import { PALETTES, type Palette } from '../theme/catppuccin'
 import './GraphView.css'
+import { buttonVariants } from './ui/buttonVariants'
 
 const TAU = Math.PI * 2
 // Shared empty bucket so a missing neighbour cell iterates zero times without
 // a per-frame allocation or an extra guard branch in the hot repulsion loop.
 const NO_NEIGHBORS: number[] = []
-const MAX_NODE_RADIUS = 22
+const MAX_NODE_RADIUS = 12
 const PICK_RADIUS_PADDING = 4
 // Cell size exceeds the maximum padded pick radius, so every possible hit is in
 // the pointer bucket or one of its immediate neighbours.
@@ -54,7 +55,7 @@ const EMPTY_GRAPH: GraphData = {
 // Radius grows with link count but is capped so hubs don't dominate. Used by
 // the renderer (circle + label offset) and hit-testing, so it stays a function.
 function nodeRadius(degree: number): number {
-  return Math.min(MAX_NODE_RADIUS, 4 + Math.sqrt(degree) * 2.4)
+  return Math.min(MAX_NODE_RADIUS, 3 + Math.sqrt(degree) * 1.5)
 }
 
 function withAlpha(hex: string, a: number): string {
@@ -103,9 +104,9 @@ export const GraphView: Component = () => {
 
   const initialPalette = PALETTES[state.flavor]
   let cachedFlavor = state.flavor
-  let edgeStrokeStyle = withAlpha(initialPalette.overlay0, 0.22)
+  let edgeStrokeStyle = withAlpha(initialPalette.overlay2, 0.35)
   let focusStrokeStyle = withAlpha(initialPalette.text, 0.9)
-  let mutedLabelStyle = withAlpha(initialPalette.text, 0.82)
+  let mutedLabelStyle = withAlpha(initialPalette.text, 0.72)
 
   let labelScale = Number.NaN
   let labelFont = ''
@@ -130,9 +131,9 @@ export const GraphView: Component = () => {
   let lastY = 0
 
   function cacheAlphaColors(pal: Palette): void {
-    edgeStrokeStyle = withAlpha(pal.overlay0, 0.22)
+    edgeStrokeStyle = withAlpha(pal.overlay2, 0.35)
     focusStrokeStyle = withAlpha(pal.text, 0.9)
-    mutedLabelStyle = withAlpha(pal.text, 0.82)
+    mutedLabelStyle = withAlpha(pal.text, 0.72)
   }
 
   function updateLabelFonts(): void {
@@ -301,8 +302,8 @@ export const GraphView: Component = () => {
   function drawNodes(c: CanvasRenderingContext2D, pal: Palette): void {
     const activeFile = activePath()
 
-    drawNodeGroup(c, pal.blue, (node) => node.id !== activeFile && node !== hoverNode)
-    if (drawNodeGroup(c, pal.mauve, (node) => node === hoverNode && node.id !== activeFile)) {
+    drawNodeGroup(c, pal.subtext0, (node) => node.id !== activeFile && node !== hoverNode)
+    if (drawNodeGroup(c, pal.text, (node) => node === hoverNode && node.id !== activeFile)) {
       strokeFocusedNodes(c)
     }
     if (drawNodeGroup(c, pal.peach, (node) => node.id === activeFile)) {
@@ -655,13 +656,20 @@ export const GraphView: Component = () => {
           </span>
         </div>
         <div class="graph-actions">
-          <button type="button" class="icon-btn" title="Fit to screen" onClick={recenter}>
+          <button
+            type="button"
+            class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+            title="Fit to screen"
+            aria-label="Fit to screen"
+            onClick={recenter}
+          >
             <Maximize2 size={16} />
           </button>
           <button
             type="button"
-            class="icon-btn"
+            class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
             title="Close (Esc)"
+            aria-label="Close graph view"
             onClick={() => closeOverlays()}
           >
             <X size={16} />

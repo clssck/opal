@@ -32,7 +32,7 @@ import './Settings.css'
 type FontKey = 'fontUi' | 'fontText' | 'fontMono'
 
 const SETTINGS_MARGIN = 12
-const SETTINGS_DEFAULT_WIDTH = 720
+const SETTINGS_DEFAULT_WIDTH = 560
 const SETTINGS_DEFAULT_HEIGHT = 680
 const SETTINGS_MIN_WIDTH = 320
 const SETTINGS_MIN_HEIGHT = 300
@@ -69,19 +69,9 @@ function defaultSettingsBounds(): SettingsWindowBounds {
   })
 }
 
-const SettingsSection: Component<{
-  title: string
-  description?: string
-  class?: string
-  children?: JSX.Element
-}> = (props) => (
-  <section class={`settings-section${props.class ? ` ${props.class}` : ''}`}>
-    <div class="settings-section-header">
-      <h3 class="settings-h">{props.title}</h3>
-      <Show when={props.description}>
-        <p class="settings-description">{props.description}</p>
-      </Show>
-    </div>
+const SettingsSection: Component<{ title: string; children?: JSX.Element }> = (props) => (
+  <section class="settings-section">
+    <h3 class="settings-h">{props.title}</h3>
     <div class="settings-section-content">{props.children}</div>
   </section>
 )
@@ -296,14 +286,10 @@ export const Settings: Component = () => {
       }}
     >
       <header class="settings-header" onPointerDown={onDragStart}>
-        <div class="settings-heading">
-          <span class="settings-title">Settings</span>
-          <span class="settings-subtitle">Tune appearance, writing, and layout preferences.</span>
-        </div>
+        <h2 class="settings-title">Settings</h2>
         <Button
           variant="ghost"
-          size="icon"
-          class="h-7 w-7"
+          size="icon-sm"
           title="Close (Esc)"
           aria-label="Close settings"
           onPointerDown={(e) => e.stopPropagation()}
@@ -315,70 +301,54 @@ export const Settings: Component = () => {
 
       <div class="settings-body">
         <div class="settings-grid">
-          <SettingsSection
-            title="Vaults & privacy"
-            class="settings-section-wide settings-privacy"
-            description="Switch vaults locally without deleting or replacing their files."
-          >
-            <div class="settings-privacy-layout">
-              <p class="settings-privacy-summary">
-                The demo is a sandbox in this browser’s private storage. Opening or resetting it
-                first saves the current vault, preserves a real vault’s folder access and local
-                data, and never writes demo files into that folder.
-              </p>
-              <div class="settings-privacy-action">
-                <div class="settings-vault-actions">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={privacyBusy()}
-                    onClick={() => void onChooseVault()}
-                  >
-                    Choose another vault…
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={privacyBusy()}
-                    onClick={() => void onDemoVault(false)}
-                  >
-                    {DEMO_VAULT_ACTIONS.open.label}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={privacyBusy()}
-                    onClick={() => void onDemoVault(true)}
-                  >
-                    {DEMO_VAULT_ACTIONS.reset.label}
-                  </Button>
-                </div>
-                <p class="settings-privacy-note">
-                  Reset affects only the demo. Forgetting below clears saved access and Opal caches,
-                  but never vault files.
-                </p>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  class="settings-forget-btn"
-                  disabled={privacyBusy()}
-                  onClick={() => void onForgetVault()}
-                >
-                  {privacyBusy() ? 'Working…' : 'Forget this browser’s saved vault access/cache'}
-                </Button>
-                <Show when={privacyError()}>
-                  <p class="settings-error" role="alert">
-                    {privacyError()}
-                  </p>
-                </Show>
-              </div>
+          <SettingsSection title="Vault">
+            <div class="settings-actions">
+              <Button
+                variant="secondary"
+                disabled={privacyBusy()}
+                onClick={() => void onChooseVault()}
+              >
+                Choose vault…
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={privacyBusy()}
+                onClick={() => void onDemoVault(false)}
+              >
+                {DEMO_VAULT_ACTIONS.open.label}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={privacyBusy()}
+                onClick={() => void onDemoVault(true)}
+              >
+                {DEMO_VAULT_ACTIONS.reset.label}
+              </Button>
             </div>
+            <p class="settings-help">
+              The demo lives in this browser’s storage. Switching saves the current vault first and
+              never writes demo files into a real folder.
+            </p>
+            <div class="settings-danger">
+              <Button
+                variant="danger"
+                disabled={privacyBusy()}
+                onClick={() => void onForgetVault()}
+              >
+                {privacyBusy() ? 'Working…' : 'Forget vault access on this device'}
+              </Button>
+              <p class="settings-help">
+                Clears saved folder access and Opal’s local caches. Notes on disk are untouched.
+              </p>
+            </div>
+            <Show when={privacyError()}>
+              <p class="settings-error" role="alert">
+                {privacyError()}
+              </p>
+            </Show>
           </SettingsSection>
 
-          <SettingsSection
-            title="Appearance"
-            description="Keep Opal’s palette in sync with your preferred accent and icon style."
-          >
+          <SettingsSection title="Appearance">
             <div class="settings-row">
               <span class="settings-label">Theme</span>
               <div class="settings-control settings-swatches">
@@ -427,28 +397,23 @@ export const Settings: Component = () => {
 
             <div class="settings-row">
               <span class="settings-label">Icons</span>
-              <div class="settings-control settings-seg">
+              <select
+                class="settings-select settings-control"
+                aria-label="Icon theme"
+                value={state.settings.iconTheme}
+                onChange={(e) => {
+                  const next = ICON_THEME_OPTIONS.find((t) => t.id === e.currentTarget.value)
+                  if (next) setSetting('iconTheme', next.id)
+                }}
+              >
                 <For each={ICON_THEME_OPTIONS}>
-                  {(t) => (
-                    <button
-                      type="button"
-                      class="settings-seg-btn"
-                      classList={{ active: state.settings.iconTheme === t.id }}
-                      aria-pressed={state.settings.iconTheme === t.id}
-                      onClick={() => setSetting('iconTheme', t.id)}
-                    >
-                      {t.label}
-                    </button>
-                  )}
+                  {(t) => <option value={t.id}>{t.label}</option>}
                 </For>
-              </div>
+              </select>
             </div>
           </SettingsSection>
 
-          <SettingsSection
-            title="Writing tools"
-            description="Point Opal at a local snippets file for text expansion."
-          >
+          <SettingsSection title="Writing">
             <div class="settings-row settings-row-stack">
               <span class="settings-label">Snippets file</span>
               <div class="settings-control settings-font">
@@ -463,26 +428,21 @@ export const Settings: Component = () => {
                   onInput={(e) => setSetting('snippetsPath', e.currentTarget.value)}
                 />
                 <span class="settings-help">
-                  YAML file of "trigger: expansion" lines (e.g. btw: by the way). Triggers must be
-                  letters, numbers, or underscore. The file is created on first open.
+                  YAML lines of <code>trigger: expansion</code>, e.g. <code>btw: by the way</code>.
+                  Created on first open.
                 </span>
                 <Button
-                  type="button"
                   variant="secondary"
-                  class="settings-snippets-btn"
+                  class="self-start"
                   onClick={() => void openSnippetsFile()}
                 >
-                  Create / open snippets file
+                  Open snippets file
                 </Button>
               </div>
             </div>
           </SettingsSection>
 
-          <SettingsSection
-            title="Tabs"
-            class="settings-section-wide"
-            description="Obsidian-style tabs with VS Code-style behavior controls."
-          >
+          <SettingsSection title="Tabs">
             <div class="settings-row">
               <span class="settings-label">Tab width</span>
               <div class="settings-control settings-seg">
@@ -624,11 +584,7 @@ export const Settings: Component = () => {
             </Show>
           </SettingsSection>
 
-          <SettingsSection
-            title="Typography"
-            class="settings-section-wide"
-            description="Use preset stacks or type a local font family for each surface."
-          >
+          <SettingsSection title="Typography">
             <FontRow label="Interface" field="fontUi" />
             <FontRow label="Reading" field="fontText" />
             <FontRow label="Monospace" field="fontMono" />
@@ -650,11 +606,7 @@ export const Settings: Component = () => {
             </div>
           </SettingsSection>
 
-          <SettingsSection
-            title="Reading layout"
-            class="settings-section-wide"
-            description="Adjust measure, rhythm, and heading scale for the editor."
-          >
+          <SettingsSection title="Reading layout">
             <div class="settings-row">
               <span class="settings-label">Line width</span>
               <div class="settings-control settings-slider-control">
@@ -707,11 +659,7 @@ export const Settings: Component = () => {
       </div>
 
       <footer class="settings-footer">
-        <div class="settings-footer-copy">
-          <span class="settings-footer-title">Need a clean slate?</span>
-          <span class="settings-footer-text">Restore default preferences and window size.</span>
-        </div>
-        <Button type="button" variant="secondary" onClick={resetAllSettings}>
+        <Button variant="ghost" onClick={resetAllSettings}>
           Reset to defaults
         </Button>
       </footer>

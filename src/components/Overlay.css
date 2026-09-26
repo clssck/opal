@@ -1,12 +1,12 @@
-/* Dimmed, blurred backdrop. Ark renders it alongside the panel's Positioner
-   inside a portal, so a click anywhere on it counts as an interaction outside
-   the modal content and dismisses the dialog. */
+/* Dimmed backdrop. Ark renders it alongside the panel's Positioner inside a
+   portal, so a click anywhere on it counts as an interaction outside the modal
+   content and dismisses the dialog. No backdrop blur: it repaints the whole
+   viewport every frame the overlay animates. */
 .ov-backdrop {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: color-mix(in srgb, var(--bg-deep) 55%, transparent);
-  backdrop-filter: blur(3px);
+  background: color-mix(in srgb, var(--bg-deep) 45%, transparent);
   animation: ov-backdrop-in var(--dur-fast) var(--ease-out);
 }
 
@@ -17,16 +17,16 @@
   top: 12vh;
   transform: translateX(-50%);
   z-index: 101;
-  width: min(640px, 92vw);
+  width: min(600px, 92vw);
   max-height: 60vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   color: var(--text);
   background: var(--bg-alt);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
   animation: ov-panel-in var(--dur) var(--ease-out);
 }
 
@@ -39,14 +39,7 @@
 @keyframes ov-panel-in {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(-8px) scale(0.98);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ov-backdrop,
-  .ov-panel {
-    animation: none;
+    transform: translateX(-50%) translateY(-4px);
   }
 }
 
@@ -56,7 +49,7 @@
 
 .ov-list {
   overflow-y: auto;
-  padding: 6px;
+  padding: 4px;
   contain: layout style paint;
 }
 
@@ -73,15 +66,16 @@
   justify-content: space-between;
   gap: 12px;
   width: 100%;
+  min-height: 34px;
   text-align: left;
-  padding: 9px 12px;
-  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  border-radius: var(--radius);
   color: var(--text);
   cursor: pointer;
 }
 
 .ov-item:hover {
-  background: var(--surface-hover);
+  background: var(--surface);
 }
 
 .ov-search-item {
@@ -91,8 +85,11 @@
 }
 
 .ov-item-title {
-  font-weight: 600;
-  font-size: 14px;
+  font-size: 13.5px;
+}
+
+.ov-search-item .ov-item-title {
+  font-weight: 500;
 }
 
 .ov-item-sub {
@@ -105,7 +102,14 @@
 }
 
 .ov-item kbd {
-  font-size: 11px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  letter-spacing: 0.02em;
 }
 
 .ov-item:focus-visible {

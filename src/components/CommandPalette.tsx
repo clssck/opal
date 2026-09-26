@@ -101,7 +101,7 @@ export const CommandPalette: Component = () => {
               ref={(el) => {
                 itemRefs[i()] = el
               }}
-              onMouseEnter={() => setSel(i())}
+              onMouseMove={() => setSel(i())}
               onClick={() => exec(item.cmd.id)}
             >
               <span class="ov-item-title">

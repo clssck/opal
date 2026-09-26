@@ -1,5 +1,18 @@
 /* Live Preview decoration styles. Loaded as a side effect of livePreview.ts so
-   the extension is self-contained. Colors come only from Catppuccin CSS vars. */
+   the extension is self-contained. Colors come only from theme CSS vars. */
+
+/* Rendered prose mirrors the reading view: emphasis is typographic, not a
+   syntax color. Consumed by the markdown HighlightStyle in editor/theme.ts. */
+.cm-live-preview {
+  --md-heading: var(--text);
+  --md-heading-minor: var(--text-muted);
+  --md-heading-weight: 650;
+  --md-strong: currentColor;
+  --md-emphasis: currentColor;
+  --md-list: currentColor;
+  --md-quote: var(--text-muted);
+  --md-quote-style: normal;
+}
 
 .cm-lp-strong {
   font-weight: 700;
@@ -18,14 +31,20 @@
   padding: 0 0.3em;
 }
 .cm-line.cm-lp-code-line {
-  background: var(--surface);
+  background: var(--bg-alt);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding-inline: 12px;
+  border-inline: 1px solid var(--border);
 }
 .cm-lp-code-top {
-  padding-top: 0.5em;
+  padding-top: 0.6em;
+  border-top: 1px solid var(--border);
   border-radius: 6px 6px 0 0;
 }
 .cm-lp-code-bottom {
-  padding-bottom: 0.5em;
+  padding-bottom: 0.6em;
+  border-bottom: 1px solid var(--border);
   border-radius: 0 0 6px 6px;
 }
 
@@ -102,42 +121,48 @@
   padding-left: 0.8em;
 }
 
-.cm-line.cm-lp-callout {
+/* A callout is a run of lines: an accent rule on the left plus a faint tint
+   reads as one block, with the title in the callout's color. Display math inside
+   a callout replaces its lines, so the math widget carries the same classes. */
+.cm-lp-callout {
   --callout-color: var(--ctp-blue);
-  background: color-mix(in srgb, var(--callout-color) 8%, var(--surface));
-  padding-left: 0.8em;
+  --md-quote: var(--text);
 }
-.cm-line.cm-lp-callout-note {
-  --callout-color: var(--ctp-blue);
-}
-.cm-line.cm-lp-callout-info,
-.cm-line.cm-lp-callout-abstract {
+.cm-lp-callout-info,
+.cm-lp-callout-abstract {
   --callout-color: var(--ctp-sky);
 }
-.cm-line.cm-lp-callout-tip {
+.cm-lp-callout-tip {
   --callout-color: var(--ctp-teal);
 }
-.cm-line.cm-lp-callout-success {
+.cm-lp-callout-success {
   --callout-color: var(--ctp-green);
 }
-.cm-line.cm-lp-callout-question {
+.cm-lp-callout-question {
   --callout-color: var(--ctp-yellow);
 }
-.cm-line.cm-lp-callout-warning {
+.cm-lp-callout-warning {
   --callout-color: var(--ctp-peach);
 }
-.cm-line.cm-lp-callout-danger,
-.cm-line.cm-lp-callout-error,
-.cm-line.cm-lp-callout-bug {
+.cm-lp-callout-danger,
+.cm-lp-callout-error,
+.cm-lp-callout-bug {
   --callout-color: var(--ctp-red);
 }
-.cm-line.cm-lp-callout-example {
+.cm-lp-callout-example {
   --callout-color: var(--ctp-mauve);
 }
-.cm-line.cm-lp-callout-quote {
+.cm-lp-callout-quote {
   --callout-color: var(--ctp-overlay1);
 }
-.cm-lp-callout-title {
+.cm-line.cm-lp-callout,
+.cm-lp-math-block.cm-lp-callout {
+  background: color-mix(in srgb, var(--callout-color) 7%, transparent);
+  border-left: 2px solid var(--callout-color);
+  padding-left: 12px;
+}
+.cm-lp-callout-title,
+.cm-lp-callout-title * {
   color: var(--callout-color);
   font-weight: 600;
 }
