@@ -1499,6 +1499,20 @@ describe('persisted workspace continuity store', () => {
     ).toBe(false)
   })
 
+  it('keeps typing into a note renamed to a prototype-shaped path', async () => {
+    const adapter = await emptyVault('prototype-path-typing')
+    adapter.files.set('plain.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('plain.md', { preview: false })
+    await renameEntry('plain.md', '__proto__')
+    expect(activePath()).toBe('__proto__')
+
+    for (const text of ['a', 'ab', 'abc']) {
+      expect(setDocContent('__proto__', text, activeDocument()?.revision)).toBe(true)
+      expect(documentForPath('__proto__')?.content).toBe(text)
+    }
+    expect(Object.getPrototypeOf(state.session?.workspace.documents)).toBe(Object.prototype)
+  })
+
   it('finishes committed move and delete reconciliation when session persistence fails', async () => {
     const adapter = await emptyVault('committed-persistence-failure')
     adapter.files.set('old.md', { content: 'disk', stat: statFor('disk', 1) })

@@ -118,6 +118,16 @@ describe('flattenTree', () => {
       flattenTree(folderNotesTree, { Projects: true, Daily: true }).map((r) => r.entry.path),
     ).toEqual(['index.md', 'Projects', 'Projects/overview.md', 'Daily', 'Daily/log.md', 'Empty'])
   })
+
+  it('reuses row objects for entries shared by a newer snapshot', () => {
+    const before = flattenTree(tree, { notes: true })
+    const added = { ...tree, children: [...tree.children, { ...tree.children[1], path: 'z.md' }] }
+    const after = flattenTree(added, { notes: true })
+    // Unchanged entries keep their row object, so keyed explorer rows don't re-render.
+    expect(after.slice(0, before.length)).toEqual(before)
+    for (let index = 0; index < before.length; index++) expect(after[index]).toBe(before[index])
+    expect(after.at(-1)?.entry.path).toBe('z.md')
+  })
 })
 
 describe('collectFiles', () => {
