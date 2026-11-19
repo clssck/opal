@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
-    summary: 'Never return silently from Open vault',
+    summary: 'Cache per-tree indexes and parse the outline only when shown',
     pullRequest: null,
   },
   {
-    summary: 'Pre-bundle dependencies and import lucide icons individually',
+    summary: 'Stop leaking theme CSS and full-tree scans per keystroke',
     pullRequest: null,
   },
   {
-    summary: 'Report failed vault opens instead of leaving an empty workspace',
+    summary: 'Shorten the start-screen and vault-open critical path',
     pullRequest: null,
   },
 ]
