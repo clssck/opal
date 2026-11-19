@@ -11,6 +11,7 @@ import {
 import {
   detectCapabilities,
   findRestorableVault,
+  PickerClosedError,
   pickVault,
   type RestorableVault,
   restoreVault,
@@ -18,6 +19,9 @@ import {
 import { DEMO_VAULT_ACTIONS } from '../vault/demo'
 import { buttonVariants } from './ui/buttonVariants'
 import './StartScreen.css'
+
+const PICKER_CLOSED_HINT =
+  'No folder was opened. If Chrome refused the folder (for example, saying it contains system files), choose the vault folder itself, or move the vault to a regular folder such as Documents.'
 
 export const StartScreen: Component = () => {
   const caps = detectCapabilities()
@@ -39,18 +43,24 @@ export const StartScreen: Component = () => {
     try {
       await task()
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return // picker cancelled
-      setGateError(err instanceof Error ? err.message : String(err))
+      if (err instanceof PickerClosedError) setMessage(PICKER_CLOSED_HINT)
+      else setGateError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
   }
 
-  const onOpen = () => run(async () => openVault(await pickVault()))
+  const awaitingPermission = (name: string) =>
+    setMessage(
+      `Waiting for permission to edit “${name}”. If nothing happens, look for a prompt near the address bar.`,
+    )
+
+  const onOpen = () => run(async () => openVault(await pickVault({ onPicked: awaitingPermission })))
   const onReopen = () =>
     run(async () => {
       const r = restorable()
       if (!r) return
+      if (r.needsPermission) awaitingPermission(r.name)
       const adapter = await restoreVault(r.handle)
       if (adapter) await openVault(adapter)
       else setGateError('Permission was denied. Try opening the folder again.')

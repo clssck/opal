@@ -11,11 +11,39 @@ import {
 } from './persist'
 import { resolveFile } from './walk'
 
+/**
+ * The folder picker closed without a folder. Chrome reports a user cancel and a
+ * folder it refuses to expose (e.g. one it deems to contain system files) the
+ * same way, so callers cannot tell the two apart.
+ */
+export class PickerClosedError extends Error {
+  constructor() {
+    super('No folder was opened.')
+    this.name = 'PickerClosedError'
+  }
+}
+
+export interface PickVaultOptions {
+  /** Called once a folder is chosen, before Opal asks for permission to edit it. */
+  onPicked?: (name: string) => void
+}
+
 // Show the OS folder picker for a real local vault, persist the handle, and
 // return an adapter. Must be called from a user gesture.
-export async function pickVault(): Promise<VaultAdapter> {
-  const handle = await window.showDirectoryPicker({ id: 'opal-vault', mode: 'readwrite' })
-  await ensurePermission(handle, 'readwrite')
+export async function pickVault(options: PickVaultOptions = {}): Promise<VaultAdapter> {
+  let handle: FileSystemDirectoryHandle
+  try {
+    handle = await window.showDirectoryPicker({ id: 'opal-vault', mode: 'readwrite' })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw new PickerClosedError()
+    throw error
+  }
+  options.onPicked?.(handle.name)
+  if (!(await ensurePermission(handle, 'readwrite'))) {
+    throw new Error(
+      `Opal needs permission to edit “${handle.name}”. Open it again and allow editing.`,
+    )
+  }
   const prev = await loadVaultHandle()
   const reuse = prev && (await handle.isSameEntry(prev)) ? await loadVaultId() : undefined
   const vaultId = reuse ?? crypto.randomUUID()
