@@ -33,3 +33,8 @@ jobs:
           git add src/generated/recentChanges.ts
           git commit -m "chore(start): refresh hero changelog [skip ci]"
           git push origin HEAD:main
+      # Runs once per human push, after the changelog commit, so main deploys once.
+      - name: Deploy to Easypanel
+        env:
+          DEPLOY_HOOK: ${{ secrets.EASYPANEL_DEPLOY_HOOK }}
+        run: curl -fsS -X POST --max-time 30 "$DEPLOY_HOOK"
