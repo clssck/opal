@@ -36,6 +36,18 @@ const cspPlugin: Plugin = {
   },
 }
 
+// vite-plugin-solid tells Rolldown's dependency scanner to preserve JSX, but the
+// scanner then re-parses that output with JSX disabled and aborts, so dev skips
+// pre-bundling and serves lucide-solid as thousands of separate modules. The
+// scan only collects imports; classic-runtime JSX parses and adds none.
+const depScanJsxPlugin: Plugin = {
+  name: 'opal-dep-scan-jsx',
+  apply: 'serve',
+  config: () => ({
+    optimizeDeps: { rolldownOptions: { transform: { jsx: { runtime: 'classic' } } } },
+  }),
+}
+
 // Inline a .wasm import (`...?inline-bytes`) as a Uint8Array baked into the JS
 // bundle, so SQLite is instantiated from memory (Module.wasmBinary) and no
 // runtime connection is needed for the binary under `connect-src 'none'`.
@@ -94,7 +106,7 @@ const markdownChunkGroups = [
 export default defineConfig({
   base: './',
   resolve: { alias: { '~': fileURLToPath(new URL('./src', import.meta.url)) } },
-  plugins: [inlineWasm(), solid(), cspPlugin, opalServiceWorkerPlugin()],
+  plugins: [inlineWasm(), solid(), depScanJsxPlugin, cspPlugin, opalServiceWorkerPlugin()],
   worker: { format: 'es', plugins: () => [inlineWasm()] },
   build: {
     target: 'es2022',

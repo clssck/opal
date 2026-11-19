@@ -1,4 +1,5 @@
-import { Check, Palette } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import Palette from 'lucide-solid/icons/palette'
 import { type Component, For, Show } from 'solid-js'
 import { buttonVariants } from '~/components/ui/buttonVariants'
 import {

@@ -1,4 +1,5 @@
-import { Maximize2, X } from 'lucide-solid'
+import Maximize2 from 'lucide-solid/icons/maximize-2'
+import X from 'lucide-solid/icons/x'
 import {
   type Component,
   createEffect,

@@ -1,5 +1,6 @@
 import { Key } from '@solid-primitives/keyed'
-import { ChevronDown, X } from 'lucide-solid'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import X from 'lucide-solid/icons/x'
 import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { parseTabDrag, serializeTabDrag, TAB_DRAG_MIME, tabDropIndex } from '../paneGeometry'
 import {

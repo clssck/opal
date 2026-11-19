@@ -1,18 +1,16 @@
 import { EditorView } from '@codemirror/view'
-import {
-  Bold,
-  Code,
-  Heading1,
-  Heading2,
-  Heading3,
-  Italic,
-  Link,
-  List,
-  Minus,
-  Plus,
-  Quote,
-  Strikethrough,
-} from 'lucide-solid'
+import Bold from 'lucide-solid/icons/bold'
+import Code from 'lucide-solid/icons/code'
+import Heading1 from 'lucide-solid/icons/heading-1'
+import Heading2 from 'lucide-solid/icons/heading-2'
+import Heading3 from 'lucide-solid/icons/heading-3'
+import Italic from 'lucide-solid/icons/italic'
+import Link from 'lucide-solid/icons/link'
+import List from 'lucide-solid/icons/list'
+import Minus from 'lucide-solid/icons/minus'
+import Plus from 'lucide-solid/icons/plus'
+import Quote from 'lucide-solid/icons/quote'
+import Strikethrough from 'lucide-solid/icons/strikethrough'
 import type { Component, JSX } from 'solid-js'
 import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'

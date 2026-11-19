@@ -1,24 +1,22 @@
-import {
-  BookText,
-  Braces,
-  Database,
-  File,
-  FileArchive,
-  FileCode,
-  FileLock,
-  FileMusic,
-  FileText,
-  FileType,
-  Film,
-  Folder,
-  FolderOpen,
-  Image,
-  type LucideIcon,
-  Package,
-  Palette,
-  Sheet,
-  Type,
-} from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import BookText from 'lucide-solid/icons/book-text'
+import Braces from 'lucide-solid/icons/braces'
+import Database from 'lucide-solid/icons/database'
+import File from 'lucide-solid/icons/file'
+import FileArchive from 'lucide-solid/icons/file-archive'
+import FileCode from 'lucide-solid/icons/file-code'
+import FileLock from 'lucide-solid/icons/file-lock'
+import FileMusic from 'lucide-solid/icons/file-music'
+import FileText from 'lucide-solid/icons/file-text'
+import FileType from 'lucide-solid/icons/file-type'
+import Film from 'lucide-solid/icons/film'
+import Folder from 'lucide-solid/icons/folder'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import Image from 'lucide-solid/icons/image'
+import Package from 'lucide-solid/icons/package'
+import Palette from 'lucide-solid/icons/palette'
+import Sheet from 'lucide-solid/icons/sheet'
+import Type from 'lucide-solid/icons/type'
 import { extensionCandidates } from '../match'
 import type { IconCtx, IconTheme, IconTone, ResolvedIcon } from '../types'
 

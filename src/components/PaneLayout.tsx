@@ -1,4 +1,6 @@
-import { SquareSplitHorizontal, SquareSplitVertical, X } from 'lucide-solid'
+import SquareSplitHorizontal from 'lucide-solid/icons/square-split-horizontal'
+import SquareSplitVertical from 'lucide-solid/icons/square-split-vertical'
+import X from 'lucide-solid/icons/x'
 import {
   type Component,
   createEffect,

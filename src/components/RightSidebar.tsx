@@ -1,16 +1,14 @@
 import { debounce } from '@solid-primitives/scheduled'
-import {
-  ChevronDown,
-  ChevronsDown,
-  ChevronsUp,
-  ChevronUp,
-  Equal,
-  Link2,
-  ListTree,
-  SlidersHorizontal,
-  Tags,
-  Target,
-} from 'lucide-solid'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ChevronUp from 'lucide-solid/icons/chevron-up'
+import ChevronsDown from 'lucide-solid/icons/chevrons-down'
+import ChevronsUp from 'lucide-solid/icons/chevrons-up'
+import Equal from 'lucide-solid/icons/equal'
+import Link2 from 'lucide-solid/icons/link-2'
+import ListTree from 'lucide-solid/icons/list-tree'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import Tags from 'lucide-solid/icons/tags'
+import Target from 'lucide-solid/icons/target'
 import {
   type Component,
   createEffect,

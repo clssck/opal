@@ -1,5 +1,7 @@
 import { debounce } from '@solid-primitives/scheduled'
-import { BookOpen, Code, PenLine } from 'lucide-solid'
+import BookOpen from 'lucide-solid/icons/book-open'
+import Code from 'lucide-solid/icons/code'
+import PenLine from 'lucide-solid/icons/pen-line'
 import {
   type Component,
   createEffect,

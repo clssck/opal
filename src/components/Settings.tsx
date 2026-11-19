@@ -1,4 +1,4 @@
-import { X } from 'lucide-solid'
+import X from 'lucide-solid/icons/x'
 import { type Component, createSignal, For, type JSX, onCleanup, onMount, Show } from 'solid-js'
 import { Button } from '~/components/ui/button'
 import { Slider } from '~/components/ui/slider'

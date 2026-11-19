@@ -1,13 +1,11 @@
 import { createVirtualizer } from '@tanstack/solid-virtual'
-import {
-  ChevronDown,
-  ChevronRight,
-  FilePlus,
-  FileText,
-  FolderPlus,
-  Pencil,
-  Trash2,
-} from 'lucide-solid'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import FilePlus from 'lucide-solid/icons/file-plus'
+import FileText from 'lucide-solid/icons/file-text'
+import FolderPlus from 'lucide-solid/icons/folder-plus'
+import Pencil from 'lucide-solid/icons/pencil'
+import Trash2 from 'lucide-solid/icons/trash'
 import {
   type Component,
   createEffect,
