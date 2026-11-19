@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
+    summary: 'Never return silently from Open vault',
+    pullRequest: null,
+  },
+  {
     summary: 'Pre-bundle dependencies and import lucide icons individually',
     pullRequest: null,
   },
   {
     summary: 'Report failed vault opens instead of leaving an empty workspace',
-    pullRequest: null,
-  },
-  {
-    summary: "Write each note's links, tags and tasks in one statement",
     pullRequest: null,
   },
 ]
