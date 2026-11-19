@@ -44,7 +44,10 @@ export const StartScreen: Component = () => {
       await task()
     } catch (err) {
       if (err instanceof PickerClosedError) setMessage(PICKER_CLOSED_HINT)
-      else setGateError(err instanceof Error ? err.message : String(err))
+      else {
+        setMessage(null)
+        setGateError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
       setBusy(false)
     }

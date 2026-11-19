@@ -45,11 +45,26 @@ export async function pickVault(options: PickVaultOptions = {}): Promise<VaultAd
     )
   }
   const prev = await loadVaultHandle()
-  const reuse = prev && (await handle.isSameEntry(prev)) ? await loadVaultId() : undefined
+  const reuse = prev && (await isSameFolder(handle, prev)) ? await loadVaultId() : undefined
   const vaultId = reuse ?? crypto.randomUUID()
   await saveVaultHandle(handle)
   await saveVaultId(vaultId)
   return new HandleAdapter(handle, 'fsa', handle.name, vaultId)
+}
+
+// Only decides whether the stored workspace and index carry over, so it must never
+// block opening. Chrome can reject isSameEntry against a stale saved handle (seen on
+// Windows as AbortError "The user aborted a request"); treat that as a different
+// folder. pickVault then saves the new handle over the stale one.
+async function isSameFolder(
+  handle: FileSystemDirectoryHandle,
+  prev: FileSystemDirectoryHandle,
+): Promise<boolean> {
+  try {
+    return await handle.isSameEntry(prev)
+  } catch {
+    return false
+  }
 }
 
 export interface RestorableVault {
