@@ -37,8 +37,24 @@ const formatBinding = (key: string, action: FormatAction): KeyBinding => ({
 // Markdown syntax support is compartmentalized by EditorPane so the broad
 // fenced-code language registry can load after the first editor paint.
 // Tables stay enabled in both the initial and upgraded configs.
+//
+// Memoized: every call builds a new Language, and a cached state restored with a
+// different Language instance discards its parse tree (full reparse). The empty
+// registry shares one instance; a loaded registry is keyed by array identity.
+let emptyMarkdown: Extension | null = null
+const loadedMarkdown = new WeakMap<readonly LanguageDescription[], Extension>()
+
 export function markdownExtension(codeLanguages: readonly LanguageDescription[] = []): Extension {
-  return markdown({ codeLanguages, extensions: [Table] })
+  if (codeLanguages.length === 0) {
+    emptyMarkdown ??= markdown({ codeLanguages, extensions: [Table] })
+    return emptyMarkdown
+  }
+  let extension = loadedMarkdown.get(codeLanguages)
+  if (!extension) {
+    extension = markdown({ codeLanguages, extensions: [Table] })
+    loadedMarkdown.set(codeLanguages, extension)
+  }
+  return extension
 }
 
 // Dispatched by EditorPane whenever a new vault tree snapshot is published, so

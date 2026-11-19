@@ -12,8 +12,8 @@ export interface BlockMathRange extends TextRange {
 
 export interface CollectBlockMathOptions {
   isLineSkipped?: (line: Line) => boolean
-  /** Called only once a `$$` opener is found, so callers can compute it lazily. */
-  protectedRanges?: () => readonly TextRange[]
+  /** Called only once a `$$` opener is found; true when [from, to) overlaps protected text. */
+  isProtected?: (from: number, to: number) => boolean
 }
 
 interface BlockMathOpener {
@@ -31,7 +31,6 @@ interface MultilineBlockMathMatch extends SameLineBlockMathMatch {
 }
 
 const MATH_MARKER = '$$'
-const EMPTY_RANGES: readonly TextRange[] = []
 
 function skipHorizontalWhitespace(text: string, offset: number): number {
   let next = offset
@@ -91,11 +90,10 @@ function hasOnlyTrailingWhitespace(text: string, from: number): boolean {
 function blockMathOpenerOverlapsProtected(
   line: Line,
   openerOffset: number,
-  protectedRanges: readonly TextRange[],
+  isProtected: (from: number, to: number) => boolean,
 ): boolean {
   const openerFrom = line.from + openerOffset
-  const openerTo = openerFrom + MATH_MARKER.length
-  return protectedRanges.some((range) => openerFrom < range.to && openerTo > range.from)
+  return isProtected(openerFrom, openerFrom + MATH_MARKER.length)
 }
 
 function collectSameLineBlockMath(
@@ -163,8 +161,12 @@ export function collectBlockMathRanges(
 
     const opener = parseBlockMathOpener(line.text)
     if (opener === null) continue
-    const protectedRanges = options.protectedRanges?.() ?? EMPTY_RANGES
-    if (blockMathOpenerOverlapsProtected(line, opener.openerOffset, protectedRanges)) continue
+    if (
+      options.isProtected &&
+      blockMathOpenerOverlapsProtected(line, opener.openerOffset, options.isProtected)
+    ) {
+      continue
+    }
 
     const sameLine = collectSameLineBlockMath(line, opener)
     if (sameLine) {

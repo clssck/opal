@@ -448,7 +448,6 @@ interface CodeFenceRange extends TextRange {
 }
 
 let frontmatterRangeCache: { doc: Text; value: FrontmatterRange } | null = null
-let protectedRangesCache: { tree: SyntaxTreeSnapshot; value: TextRange[] } | null = null
 let blockMathRangesCache: {
   doc: Text
   tree: SyntaxTreeSnapshot
@@ -536,6 +535,25 @@ function rangeInside(from: number, to: number, ranges: readonly TextRange[]): bo
   return ranges.some((r) => from >= r.from && to <= r.to)
 }
 
+// The block-math ranges touching [from, to] (inclusive). `ranges` is in document
+// order and disjoint, so binary search finds the first candidate.
+function rangesTouching(
+  ranges: readonly BlockMathRange[],
+  from: number,
+  to: number,
+): BlockMathRange[] {
+  let lo = 0
+  let hi = ranges.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (ranges[mid].to < from) lo = mid + 1
+    else hi = mid
+  }
+  let end = lo
+  while (end < ranges.length && ranges[end].from <= to) end++
+  return ranges.slice(lo, end)
+}
+
 function lineNumberAtEnd(state: EditorState, from: number, to: number): number {
   return state.doc.lineAt(to > from ? to - 1 : from).number
 }
@@ -562,21 +580,23 @@ function findClosingSingleDollar(text: string, from: number): number {
   return -1
 }
 
-function collectProtectedRanges(state: EditorState): TextRange[] {
-  const tree = syntaxTree(state)
-  if (protectedRangesCache?.tree === tree) return protectedRangesCache.value
-
-  const ranges: TextRange[] = []
-  tree.iterate({
+// True when [from, to) overlaps code (fenced/indented block or inline span).
+// Walks only the syntax nodes touching the range (enclosing fences included),
+// so a doc change never forces a whole-tree scan.
+function overlapsCodeSyntax(state: EditorState, from: number, to: number): boolean {
+  let found = false
+  syntaxTree(state).iterate({
+    from,
+    to,
     enter: (node) => {
+      if (found) return false
       if (node.name === 'FencedCode' || node.name === 'CodeBlock' || node.name === 'InlineCode') {
-        ranges.push({ from: node.from, to: node.to })
+        if (node.from < to && node.to > from) found = true
         return false
       }
     },
   })
-  protectedRangesCache = { tree, value: ranges }
-  return ranges
+  return found
 }
 
 function collectBlockMathRanges(state: EditorState): BlockMathRange[] {
@@ -589,7 +609,7 @@ function collectBlockMathRanges(state: EditorState): BlockMathRange[] {
   const fm = frontmatterRange(state)
   const ranges = collectBlockMathRangesFromDoc(doc, {
     isLineSkipped: (line) => fm !== null && line.from < fm.to,
-    protectedRanges: () => collectProtectedRanges(state),
+    isProtected: (from, to) => overlapsCodeSyntax(state, from, to),
   })
   blockMathRangesCache = { doc, tree, value: ranges }
   return ranges
@@ -812,11 +832,20 @@ function buildDecorations(
   const owner = resolveOwner()
   const replaces: PendingReplace[] = []
   const marks: Range<Decoration>[] = []
-  const blockMathRanges = collectBlockMathRanges(state)
+  const fm = frontmatterRange(state)
+  // Every query below falls inside a visible range, so only the block-math
+  // ranges touching the viewport can match; slice them once instead of
+  // scanning the document-wide list per syntax node and per regex hit.
+  let windowFrom = Number.POSITIVE_INFINITY
+  let windowTo = Number.NEGATIVE_INFINITY
+  for (const visible of view.visibleRanges) {
+    windowFrom = Math.min(windowFrom, visible.from)
+    windowTo = Math.max(windowTo, visible.to)
+  }
+  const blockMathRanges = rangesTouching(collectBlockMathRanges(state), windowFrom, windowTo)
   const protectedRanges: TextRange[] = [...blockMathRanges]
   const calloutLines = new Set<number>()
   const isActive = (pos: number): boolean => active.has(state.doc.lineAt(pos).number)
-  const fm = frontmatterRange(state)
 
   const skipCalloutWhitespace = (text: string, offset: number): number => {
     let current = offset
@@ -1110,17 +1139,15 @@ function collectCommentLines(state: EditorState): CommentLine[] {
 
   const fmEnd = frontmatterRange(state)?.to ?? 0
   const text = docText(doc)
-  let protectedRanges: TextRange[] | null = null
   const comments: CommentLine[] = []
   // A native `%%` search over the flat note visits only candidate lines; the
-  // syntax-tree walk for code ranges runs only when a comment line exists.
+  // syntax-tree check for code runs only when a comment line exists.
   let hit = text.indexOf('%%', fmEnd)
   while (hit >= 0) {
     const { from, to, text: line } = doc.lineAt(hit)
     hit = text.indexOf('%%', to + 1)
     if (from < fmEnd || !COMMENT_LINE_RE.test(line)) continue
-    protectedRanges ??= collectProtectedRanges(state)
-    if (rangesOverlap(from, to, protectedRanges)) continue
+    if (overlapsCodeSyntax(state, from, to)) continue
     const b = COMMENT_BEGIN_RE.exec(line)
     const e = COMMENT_END_RE.exec(line)
     comments.push({ from, to, begin: b?.[1].toLowerCase(), end: e?.[1].toLowerCase() })

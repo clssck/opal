@@ -9,8 +9,18 @@ import { type Flavor, PALETTES, type Palette } from '../theme/catppuccin'
 // another pane restores it.
 export const editorThemeCompartment = new Compartment()
 
+// Memoized so reconfiguring with an unchanged flavor is a no-op: style-mod
+// never unmounts modules, so rebuilding would accumulate CSS rules and churn
+// editor classes on every state creation and cached-tab restore.
+const editorThemes = new Map<Flavor, Extension>()
+
 export function editorThemeForFlavor(flavor: Flavor): Extension {
-  return catppuccinEditorTheme(PALETTES[flavor], flavor !== 'latte')
+  let theme = editorThemes.get(flavor)
+  if (!theme) {
+    theme = catppuccinEditorTheme(PALETTES[flavor], flavor !== 'latte')
+    editorThemes.set(flavor, theme)
+  }
+  return theme
 }
 
 // A complete palette-driven CodeMirror theme: chrome (EditorView.theme) plus
@@ -185,9 +195,11 @@ export function catppuccinEditorTheme(p: Palette, dark: boolean): Extension {
 // Source mode reads as code (monospace); Live Preview reads as prose
 // (proportional). Kept in its own Compartment so EditorPane swaps the font on
 // mode change without rebuilding the Catppuccin theme. Sole owner of
-// `.cm-content` font-family (catppuccinEditorTheme no longer sets it).
+// `.cm-content` font-family (catppuccinEditorTheme no longer sets it). Both
+// variants are built once so compartment reconfigures reuse the same instance.
+const liveFont = EditorView.theme({ '.cm-content': { fontFamily: 'var(--font-text)' } })
+const sourceFont = EditorView.theme({ '.cm-content': { fontFamily: 'var(--font-mono)' } })
+
 export function editorFont(live: boolean): Extension {
-  return EditorView.theme({
-    '.cm-content': { fontFamily: live ? 'var(--font-text)' : 'var(--font-mono)' },
-  })
+  return live ? liveFont : sourceFont
 }

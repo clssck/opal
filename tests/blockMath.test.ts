@@ -44,4 +44,22 @@ describe('collectBlockMathRanges', () => {
       { from: sameLine, to: sameLine + '$$b$$'.length, tex: 'b' },
     ])
   })
+
+  it('skips openers the isProtected predicate rejects, passing the opener range', () => {
+    const source = ['$$a$$', '', '$$b$$'].join('\n')
+    const calls: [number, number][] = []
+    const second = source.lastIndexOf('$$b$$')
+    const ranges = collectBlockMathRanges(Text.of(source.split('\n')), {
+      isProtected: (from, to) => {
+        calls.push([from, to])
+        return from === 0
+      },
+    })
+
+    expect(calls).toEqual([
+      [0, 2],
+      [second, second + 2],
+    ])
+    expect(ranges).toEqual([{ from: second, to: second + '$$b$$'.length, tex: 'b' }])
+  })
 })

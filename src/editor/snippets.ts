@@ -4,7 +4,7 @@ import { snippetOptions } from '../snippets'
 import { state } from '../store'
 
 // Markdown code constructs where prose expansions would be noise. Names match the
-// Lezer markdown tree (see livePreview.ts collectProtectedRanges).
+// Lezer markdown tree (see livePreview.ts overlapsCodeSyntax).
 const CODE_NODES: Record<string, true> = {
   FencedCode: true,
   CodeBlock: true,
