@@ -1,4 +1,5 @@
 import { type Component, lazy } from 'solid-js'
+import { state } from './store'
 
 // AppShell pulls in the full editor / markdown / KaTeX / highlight.js stack, so it
 // stays behind the gate to keep the StartScreen first paint minimal. The loader
@@ -12,14 +13,34 @@ export const AppShell = lazy(() => appShellLoader().then((m) => ({ default: m.Ap
 
 // Warm the AppShell chunk without mounting it. Best-effort, fired on open-intent
 // (StartScreen hover/focus) so it is cached by the time the gate flips. Idempotent
-// and swallows failures — the lazy() boundary re-fetches on demand.
+// and swallows failures — the lazy() boundary re-fetches on demand. Also primes the
+// editor chunks and the configured icon theme the first note needs right after mount.
+// Skipped entirely on Save-Data connections.
+interface NetworkInformationLike {
+  saveData?: boolean
+}
+
+function saveDataEnabled(): boolean {
+  const connection = (navigator as Navigator & { connection?: NetworkInformationLike }).connection
+  return connection?.saveData === true
+}
+
+// Dynamic imports: each warmer resolves to a chunk that must stay out of the index chunk.
+const intentChunkWarmers: ReadonlyArray<() => Promise<unknown>> = [
+  () => import('./components/EditorPane'),
+  () => import('./editor/livePreview'),
+  () => import('./editor/languageData'),
+  () => import('./icons/registry').then((m) => m.loadIconTheme(state.settings.iconTheme)),
+]
+
 let appShellWarmed = false
 export function prefetchAppShell(): void {
-  if (appShellWarmed) return
+  if (appShellWarmed || saveDataEnabled()) return
   appShellWarmed = true
   void appShellLoader().catch(() => {
     appShellWarmed = false
   })
+  for (const warm of intentChunkWarmers) void warm().catch(() => undefined)
 }
 
 // Chunks the user almost always hits right after the shell mounts: the editor

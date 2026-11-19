@@ -20,7 +20,7 @@ import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import { FileIcon } from '../icons/FileIcon'
 import { getIconTheme, loadIconTheme, resolveIconThemeId } from '../icons/registry'
-import { type PdfExportMode, printNotePdf } from '../pdfExport'
+import type { PdfExportMode } from '../pdfExport'
 import {
   activePath,
   createFolderNote,
@@ -36,7 +36,7 @@ import {
   toggleFolder,
   vaultTree,
 } from '../store'
-import { flattenTree } from '../tree'
+import { flattenTree, folderNotePath } from '../tree'
 import type { TAbstractFile, TFolder } from '../types'
 import { nameOf } from '../vault/walk'
 import { ContextMenu, type MenuItem } from './ContextMenu'
@@ -44,37 +44,31 @@ import './Explorer.css'
 
 const ROW_HEIGHT = 28
 
-function collectFolderNotes(root: TFolder | null): Map<string, string | null> {
-  const map = new Map<string, string | null>()
-  if (root) collectFolderNote(root, map)
-  return map
-}
+// Folder note per folder object. Tree snapshots share untouched folder objects, so
+// a discovery batch only recomputes the folders it actually replaced.
+const folderNoteCache = new WeakMap<TFolder, string | null>()
 
-function collectFolderNote(folder: TFolder, map: Map<string, string | null>): void {
-  const folderPath = folder.path
+function folderNoteOf(entry: TAbstractFile): string | null {
+  if (entry.kind !== 'folder') return null
+  const cached = folderNoteCache.get(entry)
+  if (cached !== undefined) return cached
+  const folderPath = entry.path
   const primary = folderPath ? `${folderPath}/${nameOf(folderPath)}.md` : 'index.md'
   const index = folderPath ? `${folderPath}/index.md` : null
   let notePath: string | null = null
-
-  for (const child of folder.children) {
-    if (child.kind === 'folder') {
-      collectFolderNote(child, map)
-      continue
-    }
+  for (const child of entry.children) {
+    if (child.kind !== 'file') continue
     if (child.path === primary) notePath = primary
     else if (index && child.path === index && notePath === null) notePath = index
   }
-
-  map.set(folderPath, notePath)
+  folderNoteCache.set(entry, notePath)
+  return notePath
 }
 
 export const Explorer: Component = () => {
   let scrollEl: HTMLDivElement | undefined
   const rows = createMemo(() => {
     return flattenTree(vaultTree(), state.expanded)
-  })
-  const folderNotes = createMemo(() => {
-    return collectFolderNotes(vaultTree())
   })
 
   const [iconTheme, setIconTheme] = createSignal(getIconTheme(state.settings.iconTheme))
@@ -96,7 +90,6 @@ export const Explorer: Component = () => {
       setIconTheme(loaded)
     }
   })
-  const folderNoteFor = (folderPath: string): string | null => folderNotes().get(folderPath) ?? null
 
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     get count() {
@@ -121,7 +114,7 @@ export const Explorer: Component = () => {
           if (!state.expanded[prefix]) toggleFolder(prefix)
         }
         const parent = parentPath(active)
-        const target = folderNoteFor(parent) === active ? parent : active
+        const target = folderNotePath(vaultTree(), parent) === active ? parent : active
         const idx = rows().findIndex((r) => r.entry.path === target)
         if (idx >= 0) requestAnimationFrame(() => virtualizer.scrollToIndex(idx, { align: 'auto' }))
       },
@@ -176,6 +169,8 @@ export const Explorer: Component = () => {
     setMenu(null)
     try {
       const { content } = await readNoteForExport(path)
+      // Dynamic: the PDF stack (renderNote, KaTeX, highlight.js) loads only on export.
+      const { printNotePdf } = await import('../pdfExport')
       await printNotePdf({ path, content, tree: vaultTree(), mode })
     } catch (err) {
       notify(`Couldn't export ${path}: ${err instanceof Error ? err.message : String(err)}`)
@@ -199,7 +194,7 @@ export const Explorer: Component = () => {
   const openMenu = (e: MouseEvent, entry: TAbstractFile): void => {
     e.preventDefault()
     e.stopPropagation()
-    const folderNote = entry.kind === 'folder' ? folderNoteFor(entry.path) : null
+    const folderNote = folderNoteOf(entry)
     const items: MenuItem[] =
       entry.kind === 'folder'
         ? [
@@ -235,7 +230,7 @@ export const Explorer: Component = () => {
   const onRowClick = (entry: TAbstractFile): void => {
     if (renaming() === entry.path) return
     if (entry.kind === 'folder') {
-      const note = folderNoteFor(entry.path)
+      const note = folderNoteOf(entry)
       if (note) void openFile(note)
       else toggleFolder(entry.path)
     } else {
@@ -436,7 +431,7 @@ export const Explorer: Component = () => {
                             // A folder is active only when its folder note is the open
                             // note; folders without one must not match "nothing open".
                             active: isFolder()
-                              ? activePath() !== null && folderNoteFor(path()) === activePath()
+                              ? activePath() !== null && folderNoteOf(entry()) === activePath()
                               : activePath() === path(),
                             'drop-target': dropPath() === path(),
                             dragging: dragPath() === path(),

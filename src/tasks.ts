@@ -1,4 +1,4 @@
-import { parseFrontmatter } from './metadata/parse'
+import { splitFrontmatter } from './metadata/frontmatter'
 import type { TaskItem, TaskPriority, TaskStatus } from './metadata/types'
 
 // Canonical task primitives. Deliberately light (only imports the frontmatter
@@ -58,10 +58,7 @@ export interface TaskLine {
 // Task lines in document order, skipping frontmatter and fenced code so the
 // index lines up 1:1 with the checkboxes markdown-it-task-lists renders.
 export function scanTaskLines(content: string): TaskLine[] {
-  const { body } = parseFrontmatter(content)
-  const prefix = content.slice(0, content.length - body.length)
-  let base = 0
-  for (let i = 0; i < prefix.length; i++) if (prefix.charCodeAt(i) === 0x0a) base++
+  const { body, lineOffset: base } = splitFrontmatter(content)
 
   const lines = body.split('\n')
   const out: TaskLine[] = []

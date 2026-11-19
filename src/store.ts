@@ -12,7 +12,7 @@ import {
   SETTINGS_STORAGE_KEY,
   type SettingsWindowBounds,
 } from './settings'
-import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from './snippets'
+import type { Snippet } from './snippets'
 import { cycleTaskLine, setTaskStatusLine } from './tasks'
 import { DEFAULT_FLAVOR, FLAVOR_STORAGE_KEY, type Flavor, isFlavor } from './theme/catppuccin'
 import { findHeadingLine, generateTocList, hasToc, parseHeadings, updateTocInContent } from './toc'
@@ -3073,6 +3073,9 @@ export async function loadSnippets(): Promise<void> {
   try {
     const { content } = await adapter.read(path)
     if (adapter !== token || state.settings.snippetsPath.trim() !== path) return
+    // Dynamic: snippets.ts pulls js-yaml, which the start screen never needs.
+    const { parseSnippets } = await import('./snippets')
+    if (adapter !== token || state.settings.snippetsPath.trim() !== path) return
     setState('snippets', parseSnippets(content))
   } catch {
     if (adapter === token && state.settings.snippetsPath.trim() === path) setState('snippets', [])
@@ -3105,6 +3108,8 @@ export async function openSnippetsFile(): Promise<void> {
     } else {
       if (state.editorMutationFrozen) return
       await ensureParentDirs(path)
+      // Dynamic: keeps js-yaml (via snippets.ts) out of the start-screen chunk.
+      const { DEFAULT_SNIPPETS_TEMPLATE } = await import('./snippets')
       await adapter.create(path, DEFAULT_SNIPPETS_TEMPLATE)
       if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
       updateMetadata(path, DEFAULT_SNIPPETS_TEMPLATE)

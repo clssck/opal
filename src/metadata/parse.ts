@@ -1,8 +1,8 @@
 import { load as parseYaml } from 'js-yaml'
 import { basenameOf, nameOf } from '../vault/walk'
+import { splitFrontmatter } from './frontmatter'
 import type { FileMeta, Heading, LinkRef } from './types'
 
-const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?/
 const FENCE_RE = /^\s*(```|~~~)/
 const INLINE_CODE_RE = /`[^`]*`/g
 const HEADING_RE = /^(#{1,6})\s+(.*)$/
@@ -29,11 +29,11 @@ export interface Frontmatter {
 }
 
 export function parseFrontmatter(content: string): Frontmatter {
-  const m = FRONTMATTER_RE.exec(content)
-  if (!m) return { data: null, body: content, lineOffset: 0 }
+  const { yaml, body, lineOffset } = splitFrontmatter(content)
+  if (yaml === null) return { data: null, body, lineOffset }
   let data: Record<string, unknown> | null = null
   try {
-    const parsed = parseYaml(m[1])
+    const parsed = parseYaml(yaml)
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
       // A YAML mapping with user-defined keys; values stay unknown until read.
       data = parsed as Record<string, unknown>
@@ -41,7 +41,7 @@ export function parseFrontmatter(content: string): Frontmatter {
   } catch {
     data = null
   }
-  return { data, body: content.slice(m[0].length), lineOffset: m[0].split('\n').length - 1 }
+  return { data, body, lineOffset }
 }
 
 export function parseMarkdown(path: string, content: string): FileMeta {

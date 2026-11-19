@@ -3,7 +3,7 @@
 // (mirrors the Waypoint folder-note mechanism in ./waypoint.ts, but heading-based
 // and usable in any note rather than only folder notes).
 
-import { parseFrontmatter } from './metadata/parse'
+import { splitFrontmatter } from './metadata/frontmatter'
 
 export const TOC_BEGIN = '%% Begin TOC %%'
 export const TOC_END = '%% End TOC %%'
@@ -18,13 +18,13 @@ export interface TocHeading {
   text: string
 }
 
-// ATX headings only, skipping YAML frontmatter (via parseFrontmatter) and fenced
+// ATX headings only, skipping YAML frontmatter (via splitFrontmatter) and fenced
 // code. The TOC block's own lines start with '-'/'%%', never '#', so a generated
 // block is naturally ignored on regeneration.
 export function parseHeadings(content: string): TocHeading[] {
   const out: TocHeading[] = []
   let inFence = false
-  for (const line of parseFrontmatter(content).body.split('\n')) {
+  for (const line of splitFrontmatter(content).body.split('\n')) {
     if (FENCE_RE.test(line)) {
       inFence = !inFence
       continue
