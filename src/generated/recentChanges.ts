@@ -6,7 +6,7 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
-    summary: 'Write each note\'s links, tags and tasks in one statement',
+    summary: "Write each note's links, tags and tasks in one statement",
     pullRequest: null,
   },
   {

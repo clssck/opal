@@ -40,4 +40,16 @@ describe('hero changelog generation', () => {
       "summary: 'Restore demo access',\n    pullRequest: 18,",
     )
   })
+
+  it('quotes summaries the way Biome formats them', () => {
+    const module = recentChangesModule([
+      { summary: "Write each note's links", pullRequest: null },
+      { summary: 'Say "hi"', pullRequest: null },
+      { summary: `Mix 'a' and "b" \\ end`, pullRequest: null },
+    ])
+
+    expect(module).toContain(`summary: "Write each note's links",`)
+    expect(module).toContain(`summary: 'Say "hi"',`)
+    expect(module).toContain(`summary: 'Mix \\'a\\' and "b" \\\\ end',`)
+  })
 })

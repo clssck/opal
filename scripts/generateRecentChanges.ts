@@ -35,9 +35,17 @@ export function recentChangesFromSubjects(
   return changes
 }
 
+// Quote like Biome does: single quotes unless double quotes need fewer escapes,
+// so the generated module passes `biome check` as committed.
 function typescriptString(value: string): string {
-  const jsonEscaped = JSON.stringify(value).slice(1, -1).replaceAll("'", "\\'")
-  return `'${jsonEscaped}'`
+  const jsonBody = JSON.stringify(value).slice(1, -1)
+  const singles = value.split("'").length - 1
+  const doubles = value.split('"').length - 1
+  if (singles > doubles) return `"${jsonBody}"`
+  const body = jsonBody.replace(/\\(.)|'/g, (match, escaped: string | undefined) =>
+    escaped === '"' ? '"' : match === "'" ? "\\'" : match,
+  )
+  return `'${body}'`
 }
 
 export function recentChangesModule(changes: readonly GeneratedRecentChange[]): string {
