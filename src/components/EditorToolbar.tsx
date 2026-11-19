@@ -1,5 +1,4 @@
 import { EditorView } from '@codemirror/view'
-import Bold from 'lucide-solid/icons/bold'
 import Code from 'lucide-solid/icons/code'
 import Heading1 from 'lucide-solid/icons/heading-1'
 import Heading2 from 'lucide-solid/icons/heading-2'
