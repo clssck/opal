@@ -172,6 +172,8 @@ export interface OpalState {
   leftWidth: number
   rightWidth: number
   notice: string | null
+  /** Why the last vault open failed; shown on the start screen after it returns. */
+  gateError: string | null
   installedServiceWorkerUpdate: InstalledServiceWorkerUpdate | null
   metadataHealth: MetadataHealth
   index: IndexProgress
@@ -215,6 +217,7 @@ const [state, setState] = createStore<OpalState>({
   editorMutationFrozen: false,
   rightWidth: loadRightWidth(),
   notice: null,
+  gateError: null,
   installedServiceWorkerUpdate: null,
   metadataHealth: { status: 'idle', error: null },
   index: { indexed: 0, total: 0, done: true },
@@ -1517,6 +1520,7 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   const generation = sessionGeneration
   batch(() => {
     setState('status', 'opening')
+    setState('gateError', null)
     setState('vaultName', next.name)
     setState('vaultKind', next.kind)
     setState('active', false)
@@ -1529,7 +1533,19 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   })
   adapter = next
   disposeMetadataClient()
+  try {
+    await activateVault(next, generation)
+  } catch (error) {
+    // The gate already flipped, so the caller's start screen is gone. Return to
+    // it and report there instead of leaving an empty workspace behind. A
+    // superseded open has nothing left to report.
+    if (generation !== sessionGeneration || adapter !== next) return
+    resetVaultSession()
+    setState('gateError', `Couldn't open ${next.name}: ${errMsg(error)}`)
+  }
+}
 
+async function activateVault(next: VaultAdapter, generation: number): Promise<void> {
   let restored: VaultSessionEnvelope | null = null
   try {
     restored = await loadVaultSession(next.vaultId)
@@ -2963,6 +2979,10 @@ export function dismissNotice(): void {
 
 export function notify(message: string): void {
   setState('notice', message)
+}
+
+export function setGateError(message: string | null): void {
+  setState('gateError', message)
 }
 
 function errMsg(err: unknown): string {

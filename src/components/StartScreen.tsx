@@ -1,7 +1,13 @@
 import { type Component, createSignal, For, onMount, Show } from 'solid-js'
 import { RECENT_CHANGES } from '../generated/recentChanges'
 import { prefetchAppShell } from '../prefetch'
-import { forgetVaultOnThisDevice, openVault, switchToDemoVault } from '../store'
+import {
+  forgetVaultOnThisDevice,
+  openVault,
+  setGateError,
+  state,
+  switchToDemoVault,
+} from '../store'
 import {
   detectCapabilities,
   findRestorableVault,
@@ -17,7 +23,6 @@ export const StartScreen: Component = () => {
   const caps = detectCapabilities()
   const [restorable, setRestorable] = createSignal<RestorableVault | null>(null)
   const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
   const [message, setMessage] = createSignal<string | null>(null)
   const [showSecurity, setShowSecurity] = createSignal(false)
 
@@ -29,13 +34,13 @@ export const StartScreen: Component = () => {
 
   async function run(task: () => Promise<void>): Promise<void> {
     setBusy(true)
-    setError(null)
+    setGateError(null)
     setMessage(null)
     try {
       await task()
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return // picker cancelled
-      setError(err instanceof Error ? err.message : String(err))
+      setGateError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -48,7 +53,7 @@ export const StartScreen: Component = () => {
       if (!r) return
       const adapter = await restoreVault(r.handle)
       if (adapter) await openVault(adapter)
-      else setError('Permission was denied. Try opening the folder again.')
+      else setGateError('Permission was denied. Try opening the folder again.')
     })
 
   return (
@@ -194,9 +199,9 @@ export const StartScreen: Component = () => {
               </div>
             </div>
 
-            <Show when={error()}>
+            <Show when={state.gateError}>
               <p class="start-error" role="alert">
-                {error()}
+                {state.gateError}
               </p>
             </Show>
 

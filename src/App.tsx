@@ -1,5 +1,6 @@
-import { type Component, onCleanup, onMount, Show, Suspense } from 'solid-js'
+import { type Component, ErrorBoundary, onCleanup, onMount, Show, Suspense } from 'solid-js'
 import { StartScreen } from './components/StartScreen'
+import { buttonVariants } from './components/ui/buttonVariants'
 import { addCommand, commands, eventMatchesHotkey, parseHotkey } from './plugins/api'
 import { registerBuiltins } from './plugins/builtins'
 import { AppShell } from './prefetch'
@@ -39,14 +40,36 @@ const App: Component = () => {
 
   return (
     <Show when={state.status !== 'gate'} fallback={<StartScreen />}>
-      <Suspense
-        fallback={<div class="grid h-screen place-items-center text-sm opacity-60">Opening…</div>}
-      >
-        <AppShell />
-      </Suspense>
+      <ErrorBoundary fallback={(error) => <ShellLoadError error={error} />}>
+        <Suspense
+          fallback={<div class="grid h-screen place-items-center text-sm opacity-60">Opening…</div>}
+        >
+          <AppShell />
+        </Suspense>
+      </ErrorBoundary>
     </Show>
   )
 }
+
+// A failed AppShell chunk load (e.g. a tab left open across a redeploy) or a
+// render error would otherwise leave the "Opening…" fallback up forever.
+const ShellLoadError: Component<{ error: unknown }> = (props) => (
+  <div class="grid h-screen place-items-center p-6 text-sm">
+    <div class="grid max-w-md gap-3 text-center" role="alert">
+      <p>Opal couldn’t finish loading.</p>
+      <p class="opacity-60">
+        {props.error instanceof Error ? props.error.message : String(props.error)}
+      </p>
+      <button
+        type="button"
+        class={buttonVariants({ class: 'justify-self-center' })}
+        onClick={() => location.reload()}
+      >
+        Reload
+      </button>
+    </div>
+  </div>
+)
 
 function onVisibility(): void {
   if (document.hidden) flushPendingSave()

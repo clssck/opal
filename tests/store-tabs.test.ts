@@ -714,6 +714,18 @@ describe('persisted workspace continuity store', () => {
     expect(persistence.journals).toEqual([])
   })
 
+  it('returns to the start screen with the error when opening fails after the gate flips', async () => {
+    const adapter = new TestVault('broken-restore', 'fsa', 'Broken Vault')
+    // A stored envelope without a workspace makes activation throw past the gate.
+    persistence.sessions.set(adapter.vaultId, { vaultId: adapter.vaultId } as never)
+
+    await openVault(adapter)
+
+    expect(state.status).toBe('gate')
+    expect(state.session).toBeNull()
+    expect(state.gateError).toMatch(/^Couldn't open Broken Vault: /)
+  })
+
   it('waits for vault ownership before automatic move recovery', async () => {
     const adapter = new TestVault('owned-startup-move-recovery')
     const stat = statFor('disk', 1)
