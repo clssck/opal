@@ -71,6 +71,64 @@ function inlineWasm(): Plugin {
   }
 }
 
+// sqlite-wasm's index.mjs references three sibling files via
+// `new URL(..., import.meta.url)`, so the bundler emits them and the service
+// worker precaches them. Opal never requests them: the wasm comes from
+// Module.wasmBinary (inlineWasm above) and only the opfs-sahpool VFS is used, not
+// the "opfs" VFS (async proxy worker) or the Worker1 promiser. Neutralize the
+// references; a missing pattern fails the build so an upgrade cannot regress.
+const SQLITE_ID_RE = /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs(?:\?|$)/
+const unbundled = (file: string) =>
+  `(() => { throw new Error(${JSON.stringify(`${file} is not bundled by Opal`)}) })()`
+const SQLITE_URL_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
+  // findWasmBinary(): with wasmBinary set, the file name is only compared, never fetched.
+  ['new URL("sqlite3.wasm", import.meta.url).href', '""'],
+  [
+    'new URL("sqlite3-opfs-async-proxy.js", import.meta.url)',
+    unbundled('sqlite3-opfs-async-proxy.js'),
+  ],
+  ['new URL("sqlite3-worker1.mjs", import.meta.url)', unbundled('sqlite3-worker1.mjs')],
+]
+function stripSqliteWasmAssets(): Plugin {
+  return {
+    name: 'opal-strip-sqlite-wasm-assets',
+    enforce: 'pre',
+    transform: {
+      filter: { id: SQLITE_ID_RE },
+      handler(code) {
+        let out = code
+        for (const [pattern, replacement] of SQLITE_URL_REPLACEMENTS) {
+          const parts = out.split(pattern)
+          if (parts.length !== 2) {
+            throw new Error(
+              `sqlite-wasm: expected exactly one \`${pattern}\`, found ${parts.length - 1}`,
+            )
+          }
+          out = parts.join(replacement)
+        }
+        return out
+      },
+    },
+  }
+}
+
+// Every browser Opal supports loads the woff2 source of each KaTeX @font-face, so
+// drop the woff/ttf fallbacks to keep them out of dist and the precache.
+const KATEX_CSS_ID_RE = /[\\/]katex[\\/]dist[\\/]katex\.min\.css(?:\?|$)/
+const KATEX_LEGACY_FONT_RE = /,\s*url\([^)]*\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/g
+const katexWoff2Only: Plugin = {
+  name: 'opal-katex-woff2-only',
+  enforce: 'pre',
+  transform: {
+    filter: { id: KATEX_CSS_ID_RE },
+    handler(code) {
+      const out = code.replace(KATEX_LEGACY_FONT_RE, '')
+      if (out === code) throw new Error('katex.min.css: no woff/ttf @font-face sources found')
+      return out
+    },
+  },
+}
+
 const MARKDOWN_CHUNK_MAX = 420 * 1024
 const markdownChunkGroups = [
   {
@@ -106,8 +164,16 @@ const markdownChunkGroups = [
 export default defineConfig({
   base: './',
   resolve: { alias: { '~': fileURLToPath(new URL('./src', import.meta.url)) } },
-  plugins: [inlineWasm(), solid(), depScanJsxPlugin, cspPlugin, opalServiceWorkerPlugin()],
-  worker: { format: 'es', plugins: () => [inlineWasm()] },
+  plugins: [
+    inlineWasm(),
+    stripSqliteWasmAssets(),
+    katexWoff2Only,
+    solid(),
+    depScanJsxPlugin,
+    cspPlugin,
+    opalServiceWorkerPlugin(),
+  ],
+  worker: { format: 'es', plugins: () => [inlineWasm(), stripSqliteWasmAssets()] },
   build: {
     target: 'es2022',
     rolldownOptions: {
