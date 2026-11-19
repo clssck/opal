@@ -14,6 +14,8 @@ export type WorkerRequest =
   | { type: 'graph'; id: number; mode: GraphMode }
   | { type: 'tasks'; id: number }
   | { type: 'pages'; id: number }
+  | { type: 'complete'; id: number; context: string[]; prefix: string; limit: number }
+  | { type: 'warm-words'; id: number }
   | { type: 'purge-local-indexes'; id: number }
 
 // Omit must distribute across the union, or per-variant fields collapse away.

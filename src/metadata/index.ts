@@ -110,6 +110,14 @@ export class MetadataClient {
   pages(): Promise<DvPage[]> {
     return this.request<DvPage[]>({ type: 'pages' })
   }
+  /** Vault-wide word completions ranked by an n-gram model; see ./ngram. */
+  complete(context: string[], prefix: string, limit = 30): Promise<string[]> {
+    return this.request<string[]>({ type: 'complete', context, prefix, limit })
+  }
+  /** Builds the word model now, so the first completion doesn't wait for it. */
+  warmWordModel(): Promise<void> {
+    return this.request<void>({ type: 'warm-words' })
+  }
 
   purgeLocalIndexes(): Promise<void> {
     return this.request<void>({ type: 'purge-local-indexes' })

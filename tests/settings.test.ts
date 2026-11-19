@@ -23,6 +23,7 @@ const validStoredSettings: OpalSettings = {
   accent: 'lavender',
   iconTheme: 'vscode-icons',
   snippetsPath: 'config/snippets.yaml',
+  wordCompletion: 'note',
   fontUi: 'ui-sans-serif',
   fontText: 'Georgia, serif',
   fontMono: 'ui-monospace',
@@ -183,7 +184,7 @@ describe('parseStoredSettings', () => {
     })
   })
 
-  it('falls back invalid tab picklists and booleans individually', () => {
+  it('falls back invalid tab and completion picklists and booleans individually', () => {
     expect(
       parseStoredSettings({
         ...validStoredSettings,
@@ -191,6 +192,7 @@ describe('parseStoredSettings', () => {
         tabCloseBehavior: 'middle',
         tabReusePreview: 'yes',
         tabOpenLimitEnabled: 1,
+        wordCompletion: 'cloud',
       }),
     ).toEqual({
       ...validStoredSettings,
@@ -198,6 +200,7 @@ describe('parseStoredSettings', () => {
       tabCloseBehavior: DEFAULT_SETTINGS.tabCloseBehavior,
       tabReusePreview: DEFAULT_SETTINGS.tabReusePreview,
       tabOpenLimitEnabled: DEFAULT_SETTINGS.tabOpenLimitEnabled,
+      wordCompletion: DEFAULT_SETTINGS.wordCompletion,
     })
   })
 

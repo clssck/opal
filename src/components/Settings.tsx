@@ -9,6 +9,7 @@ import {
   type SettingsWindowBounds,
   TAB_CLOSE_BEHAVIORS,
   TAB_WIDTH_MODES,
+  WORD_COMPLETION_SOURCES,
 } from '../settings'
 import {
   forgetVaultOnThisDevice,
@@ -414,6 +415,36 @@ export const Settings: Component = () => {
           </SettingsSection>
 
           <SettingsSection title="Writing">
+            <div class="settings-row settings-row-stack">
+              <span class="settings-label">Word completion</span>
+              <div class="settings-control settings-font">
+                <div class="settings-seg">
+                  <For each={WORD_COMPLETION_SOURCES}>
+                    {(source) => (
+                      <button
+                        type="button"
+                        class="settings-seg-btn"
+                        classList={{ active: state.settings.wordCompletion === source }}
+                        aria-pressed={state.settings.wordCompletion === source}
+                        onClick={() => setSetting('wordCompletion', source)}
+                      >
+                        {source === 'vault'
+                          ? 'Whole vault'
+                          : source === 'note'
+                            ? 'This note'
+                            : 'Off'}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <span class="settings-help">
+                  Whole vault ranks words by what usually follows the previous two words in your
+                  notes. Press <kbd>Ctrl</kbd>+<kbd>Space</kbd> after a space to predict the next
+                  word.
+                </span>
+              </div>
+            </div>
+
             <div class="settings-row settings-row-stack">
               <span class="settings-label">Snippets file</span>
               <div class="settings-control settings-font">

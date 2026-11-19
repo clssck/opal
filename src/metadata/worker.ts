@@ -3,6 +3,7 @@ import type { DvPage } from '../dataview/types'
 import { parseTasks } from '../tasks'
 import { basenameOf, extOf, nameOf, parentPath, walkFiles } from '../vault/walk'
 import { GRAPH_BUDGET, selectGraph } from './graph'
+import { NgramModel } from './ngram'
 import { parseMarkdown } from './parse'
 import {
   cancelledInitError,
@@ -117,6 +118,9 @@ interface HighlightedExcerpt {
 }
 
 let cachedResolveIndex: CachedResolveIndex | null = null
+// Built from the notes table on the first completion request, then updated by
+// every write. Dropped whenever the database may change underneath it.
+let wordModel: NgramModel | null = null
 
 ctx.onmessage = (e: MessageEvent) => {
   if (isWorkerRequest(e.data)) void handle(e.data)
@@ -151,6 +155,8 @@ const requestHandlers = {
   graph: handleGraph,
   tasks: handleTasks,
   pages: handlePages,
+  complete: handleComplete,
+  'warm-words': handleWarmWords,
 } satisfies { [K in RequestType]: RequestHandler<K> }
 
 async function handle(req: WorkerRequest): Promise<void> {
@@ -225,6 +231,19 @@ async function handlePages(req: RequestOf<'pages'>): Promise<void> {
   await respondFromDb(req.id, [], pages)
 }
 
+async function handleComplete(req: RequestOf<'complete'>): Promise<void> {
+  await respondFromDb(req.id, [], (db) =>
+    wordModelFor(db).complete(req.context, req.prefix, req.limit),
+  )
+}
+
+async function handleWarmWords(req: RequestOf<'warm-words'>): Promise<void> {
+  await respondFromDb(req.id, null, (db) => {
+    wordModelFor(db)
+    return null
+  })
+}
+
 async function mutateDb(id: number, write: (db: Database) => void): Promise<void> {
   const db = await dbReady
   if (db) {
@@ -246,6 +265,7 @@ async function purgeLocalIndexData(): Promise<void> {
   opened = null
   currentVaultId = ''
   invalidateResolveIndex()
+  wordModel = null
   dbReady = Promise.resolve(null)
   paused = false
   await purgeAllVaultDbs(staleOpened)
@@ -262,6 +282,7 @@ async function pauseDb(): Promise<void> {
   }
   dbReady = Promise.resolve(null)
   invalidateResolveIndex()
+  wordModel = null
   paused = true
 }
 
@@ -284,6 +305,7 @@ async function reindexAll(
   onReady: (db: Database) => void,
 ): Promise<void> {
   const token = ++indexToken
+  wordModel = null
   const db = await openReindexDb(vaultId, token)
   if (cancelInitIfStale(id, token)) return
   if (!db) throw new Error('Metadata database did not open.')
@@ -531,6 +553,10 @@ function updateNote(db: Database, path: string, content: string): void {
 function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = false): void {
   if (notes.length === 0) return
 
+  const previous = storedContents(
+    db,
+    notes.map((note) => note.path),
+  )
   const stmts = makeWriteStatements(db)
   try {
     runTransaction(db, () => {
@@ -539,12 +565,16 @@ function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = fa
   } finally {
     finalizeWriteStatements(stmts)
   }
+  if (wordModel) {
+    for (const content of previous) wordModel.remove(content)
+    for (const note of notes) wordModel.add(note.content)
+  }
   if (noteSetChanged) invalidateResolveIndex()
 }
 
 function deleteNotePaths(db: Database, paths: string[]): void {
   if (paths.length === 0) return
-
+  const previous = storedContents(db, paths)
   const stmts = makeDeleteStatements(db)
   try {
     runTransaction(db, () => {
@@ -561,7 +591,38 @@ function deleteNotePaths(db: Database, paths: string[]): void {
     stmts.deleteTasks.finalize()
     stmts.deleteNote.finalize()
   }
+  if (wordModel) for (const content of previous) wordModel.remove(content)
   invalidateResolveIndex()
+}
+
+// Current text of the given notes, read only while a word model needs it.
+function storedContents(db: Database, paths: string[]): string[] {
+  if (!wordModel) return []
+  const contents: string[] = []
+  const stmt = db.prepare('SELECT content FROM notes WHERE path = ?')
+  try {
+    for (const path of paths) {
+      stmt.bind([path])
+      if (stmt.step()) contents.push(stmt.getString(0) ?? '')
+      stmt.reset()
+    }
+  } finally {
+    stmt.finalize()
+  }
+  return contents
+}
+
+function wordModelFor(db: Database): NgramModel {
+  if (wordModel) return wordModel
+  const model = new NgramModel()
+  const stmt = db.prepare('SELECT content FROM notes')
+  try {
+    while (stmt.step()) model.add(stmt.getString(0) ?? '')
+  } finally {
+    stmt.finalize()
+  }
+  wordModel = model
+  return model
 }
 
 function makeDeleteStatements(db: Database): DeleteStatements {

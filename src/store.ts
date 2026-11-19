@@ -404,6 +404,9 @@ function initMetadataClient(client: MetadataClient, next: VaultAdapter): void {
       metadataInitFinished = true
       setState('metadataHealth', { status: 'ready', error: null })
       flushPendingMetadataUpdates(client)
+      // Build the vault word model off the typing path. A failure here resurfaces
+      // on the first completion request, which reports it.
+      if (state.settings.wordCompletion === 'vault') void client.warmWordModel().catch(() => {})
     })
     .catch((error) => {
       if (

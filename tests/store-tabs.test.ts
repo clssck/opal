@@ -182,6 +182,7 @@ vi.mock('../src/metadata', () => {
     remove = vi.fn(async () => undefined)
     rename = vi.fn(async () => undefined)
     purgeLocalIndexes = vi.fn(async () => undefined)
+    warmWordModel = vi.fn(async () => undefined)
     onProgress = vi.fn()
     onChange = vi.fn()
     onTerminalError = vi.fn()

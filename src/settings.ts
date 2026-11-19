@@ -31,6 +31,11 @@ export type TabWidthMode = (typeof TAB_WIDTH_MODES)[number]
 export const TAB_CLOSE_BEHAVIORS = ['right', 'left', 'recent'] as const
 export type TabCloseBehavior = (typeof TAB_CLOSE_BEHAVIORS)[number]
 
+// Where editor word completions come from: n-gram ranked words of the whole vault,
+// words of the open note, or nowhere.
+export const WORD_COMPLETION_SOURCES = ['vault', 'note', 'off'] as const
+export type WordCompletionSource = (typeof WORD_COMPLETION_SOURCES)[number]
+
 export interface SettingsWindowBounds {
   x: number
   y: number
@@ -44,6 +49,8 @@ export interface OpalSettings {
   iconTheme: IconThemeId
   /** Vault-relative markdown file containing text snippet definitions. */
   snippetsPath: string
+  /** Source of editor word completions. */
+  wordCompletion: WordCompletionSource
   /** CSS font-family stack; '' = use the theme default. */
   fontUi: string
   fontText: string
@@ -78,6 +85,7 @@ export const DEFAULT_SETTINGS: OpalSettings = {
   accent: 'default',
   iconTheme: DEFAULT_ICON_THEME,
   snippetsPath: 'snippets.yaml',
+  wordCompletion: 'vault',
   fontUi: '',
   fontText: '',
   fontMono: '',
@@ -116,6 +124,10 @@ const OpalSettingsSchema = v.object({
   snippetsPath: v.optional(
     v.fallback(v.string(), DEFAULT_SETTINGS.snippetsPath),
     DEFAULT_SETTINGS.snippetsPath,
+  ),
+  wordCompletion: v.optional(
+    v.fallback(v.picklist(WORD_COMPLETION_SOURCES), DEFAULT_SETTINGS.wordCompletion),
+    DEFAULT_SETTINGS.wordCompletion,
   ),
   fontUi: v.optional(v.fallback(v.string(), DEFAULT_SETTINGS.fontUi), DEFAULT_SETTINGS.fontUi),
   fontText: v.optional(

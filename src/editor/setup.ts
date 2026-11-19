@@ -1,8 +1,11 @@
 import {
   acceptCompletion,
   autocompletion,
+  type CompletionContext,
+  type CompletionResult,
   closeBrackets,
   closeBracketsKeymap,
+  completionStatus,
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
@@ -17,10 +20,11 @@ import {
   keymap,
 } from '@codemirror/view'
 import { Table } from '@lezer/markdown'
+import { getMetadata, state } from '../store'
 import { applyFormat, type FormatAction } from './format'
 import { snippetCompletions } from './snippets'
 import { wikilinkCompletions, wikilinkTrigger } from './wikilink'
-import { wordCompletions } from './words'
+import { noteWordCompletions, vaultWordCompletions } from './words'
 
 // Editor formatting shortcuts (Obsidian parity): Mod+B/I/K apply the same wrap/
 // link actions as the toolbar. Returning true marks the key handled, so the global
@@ -69,6 +73,21 @@ export const autoClosingBrackets: Extension = [
   keymap.of(closeBracketsKeymap),
 ]
 
+function wordCompletions(
+  context: CompletionContext,
+): CompletionResult | null | Promise<CompletionResult | null> {
+  switch (state.settings.wordCompletion) {
+    case 'vault': {
+      const client = getMetadata()
+      return client ? vaultWordCompletions(context, client) : null
+    }
+    case 'note':
+      return noteWordCompletions(context)
+    case 'off':
+      return null
+  }
+}
+
 export const baseExtensions: Extension[] = [
   EditorView.lineWrapping,
   history(),
@@ -78,11 +97,18 @@ export const baseExtensions: Extension[] = [
     override: [wikilinkCompletions, snippetCompletions, wordCompletions],
     icons: false,
     interactionDelay: 0,
+    // The list shows ~8 rows; rendering and measuring 100 cost ~1.5 ms per keystroke.
+    maxRenderedOptions: 20,
   }),
   wikilinkTrigger,
   autoClosingBrackets,
   keymap.of([
-    { key: 'Tab', run: acceptCompletion },
+    // While a completion is pending, Tab must not fall through: Chrome would move
+    // focus out of the editor (into the scrollable list).
+    {
+      key: 'Tab',
+      run: (view) => acceptCompletion(view) || completionStatus(view.state) === 'pending',
+    },
     formatBinding('Mod-b', 'bold'),
     formatBinding('Mod-i', 'italic'),
     formatBinding('Mod-k', 'link'),
