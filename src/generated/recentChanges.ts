@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
+    summary: 'Open a picked folder even when comparing it to the saved one fails',
+    pullRequest: null,
+  },
+  {
     summary: 'Cache per-tree indexes and parse the outline only when shown',
     pullRequest: null,
   },
   {
     summary: 'Stop leaking theme CSS and full-tree scans per keystroke',
-    pullRequest: null,
-  },
-  {
-    summary: 'Shorten the start-screen and vault-open critical path',
     pullRequest: null,
   },
 ]
