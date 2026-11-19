@@ -265,6 +265,28 @@ export function collectFiles(root: TFolder | null, ext?: string): TFile[] {
   return out
 }
 
+// Tree snapshots are immutable, so per-tree derived lists can be cached by
+// root identity: overlays and completions reopening on the same tree reuse them.
+const markdownFilesCache = new WeakMap<TFolder, readonly TFile[]>()
+const foldersCache = new WeakMap<TFolder, readonly string[]>()
+const EMPTY_FILES: readonly TFile[] = []
+const EMPTY_FOLDERS: readonly string[] = []
+
+// Cached collectFiles(tree, 'md'). Callers must not mutate the result.
+export function markdownFilesForTree(tree: TFolder | null): readonly TFile[] {
+  if (!tree) return EMPTY_FILES
+  let files = markdownFilesCache.get(tree)
+  if (!files) {
+    files = collectFiles(tree, 'md')
+    markdownFilesCache.set(tree, files)
+  }
+  return files
+}
+
+// Same ordering as `a.localeCompare(b)` (default locale and options), without
+// resolving a collator on every comparison.
+const compareDefaultLocale = new Intl.Collator().compare
+
 // Every folder path in the tree, excluding the implicit root "", sorted for a
 // stable destination picker.
 export function collectFolders(root: TFolder | null): string[] {
@@ -278,7 +300,18 @@ export function collectFolders(root: TFolder | null): string[] {
     out.push(folder.path)
     for (const c of folder.children) if (c.kind === 'folder') stack.push(c)
   }
-  return out.sort((a, b) => a.localeCompare(b))
+  return out.sort(compareDefaultLocale)
+}
+
+// Cached collectFolders(tree). Callers must not mutate the result.
+export function foldersForTree(tree: TFolder | null): readonly string[] {
+  if (!tree) return EMPTY_FOLDERS
+  let folders = foldersCache.get(tree)
+  if (!folders) {
+    folders = collectFolders(tree)
+    foldersCache.set(tree, folders)
+  }
+  return folders
 }
 
 // Unique child name within `folder`: base + optional ext (no dot), suffixing

@@ -22,7 +22,7 @@ import {
 import { Dynamic } from 'solid-js/web'
 import { Tabs, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import { parseMarkdown } from '../metadata/parse'
-import type { Backlink, TagCount, TaskItem, TaskPriority } from '../metadata/types'
+import type { Backlink, Heading, TagCount, TaskItem, TaskPriority } from '../metadata/types'
 import {
   activeDocument,
   activePath,
@@ -99,6 +99,53 @@ function sameTasks(previous: readonly TaskItem[], next: readonly TaskItem[]): bo
     for (let j = 0; j < before.tags.length; j++) {
       if (before.tags[j] !== after.tags[j]) return false
     }
+  }
+  return true
+}
+
+function sameHeadings(previous: readonly Heading[], next: readonly Heading[]): boolean {
+  if (previous.length !== next.length) return false
+  for (let i = 0; i < previous.length; i++) {
+    const before = previous[i]
+    const after = next[i]
+    if (
+      before.level !== after.level ||
+      before.text !== after.text ||
+      before.line !== after.line ||
+      before.slug !== after.slug
+    )
+      return false
+  }
+  return true
+}
+
+// Deep equality for parsed frontmatter values (scalars, Dates, arrays, plain objects).
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    return a.every((item, i) => sameValue(item, b[i]))
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keys = Object.keys(a)
+    if (keys.length !== Object.keys(b).length) return false
+    return keys.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]))
+  }
+  return false
+}
+
+type PropertyEntry = [string, unknown]
+
+function sameProperties(
+  previous: readonly PropertyEntry[],
+  next: readonly PropertyEntry[],
+): boolean {
+  if (previous.length !== next.length) return false
+  for (let i = 0; i < previous.length; i++) {
+    if (previous[i][0] !== next[i][0] || !sameValue(previous[i][1], next[i][1])) return false
   }
   return true
 }
@@ -198,16 +245,27 @@ export const RightSidebar: Component = () => {
   })
   onCleanup(() => pushSidebarContent.clear())
 
-  // One parse of the debounced live doc feeds both Outline and Properties.
+  // One parse of the debounced live doc feeds both Outline and Properties. It runs
+  // only while one of those tabs is shown (docContent isn't even tracked
+  // otherwise); switching to one parses the current debounced content.
+  const needsMeta = createMemo(() => tab() === 'outline' || tab() === 'properties')
   const meta = createMemo(() => {
+    if (!needsMeta()) return null
     const doc = activeDocument()
     return doc ? parseMarkdown(doc.path, docContent()) : null
   })
-  const headings = createMemo(() => meta()?.headings ?? [])
-  const properties = createMemo(() => {
-    const fm = meta()?.frontmatter
-    return fm ? Object.entries(fm) : []
+  // Structural equality keeps the rendered rows when a reparse yields the same data.
+  const headings = createMemo<readonly Heading[]>(() => meta()?.headings ?? [], [], {
+    equals: sameHeadings,
   })
+  const properties = createMemo<readonly PropertyEntry[]>(
+    () => {
+      const fm = meta()?.frontmatter
+      return fm ? Object.entries(fm) : []
+    },
+    [],
+    { equals: sameProperties },
+  )
 
   let backlinksSnapshot: { path: string | null; version: number; value: Backlink[] } | undefined
   let tagsSnapshot: { version: number; value: TagCount[] } | undefined

@@ -1,12 +1,39 @@
-import fuzzysort from 'fuzzysort'
+import fuzzysort, { type Prepared } from 'fuzzysort'
 import { type Component, createMemo, createSignal, createUniqueId, For } from 'solid-js'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
 import { closeOverlays, openFile, vaultTree } from '../store'
-import { collectFiles } from '../tree'
-import type { TFile } from '../types'
+import { markdownFilesForTree } from '../tree'
+import type { TFile, TFolder } from '../types'
 import { Highlight, indicesToRanges } from './highlight'
 import { OverlayDialog } from './ui/dialog'
 import './Overlay.css'
+
+interface SwitcherIndex {
+  files: readonly TFile[]
+  prepared: Prepared[]
+  byPath: Map<string, TFile>
+}
+
+// Fuzzysort targets and the path -> file map depend only on the (immutable)
+// tree snapshot, so reopening the switcher on the same tree reuses them. At tens
+// of thousands of notes this keeps open and each keystroke off the prepare cost.
+const indexCache = new WeakMap<TFolder, SwitcherIndex>()
+const EMPTY_INDEX: SwitcherIndex = { files: [], prepared: [], byPath: new Map() }
+
+function switcherIndexForTree(tree: TFolder | null): SwitcherIndex {
+  if (!tree) return EMPTY_INDEX
+  let index = indexCache.get(tree)
+  if (!index) {
+    const files = markdownFilesForTree(tree)
+    index = {
+      files,
+      prepared: files.map((file) => fuzzysort.prepare(file.path)),
+      byPath: new Map(files.map((file): [string, TFile] => [file.path, file])),
+    }
+    indexCache.set(tree, index)
+  }
+  return index
+}
 
 export const QuickSwitcher: Component = () => {
   const [q, setQ] = createSignal('')
@@ -16,24 +43,17 @@ export const QuickSwitcher: Component = () => {
   const listId = createUniqueId()
   const optionId = (i: number): string => `${listId}-opt-${i}`
 
-  const files = createMemo(() => collectFiles(vaultTree(), 'md'))
-  // Prepare fuzzysort targets once per tree change (not per keystroke), with a
-  // path -> file map to recover the file from each result. At tens of thousands
-  // of notes this keeps every keystroke to the scoring pass, off the prepare cost.
-  const prepared = createMemo(() => files().map((file) => fuzzysort.prepare(file.path)))
-  const byPath = createMemo(
-    () => new Map(files().map((file): [string, TFile] => [file.path, file])),
-  )
+  const index = createMemo(() => switcherIndexForTree(vaultTree()))
   const results = createMemo(() => {
     const term = q().trim()
     if (!term)
-      return files()
-        .slice(0, 100)
+      return index()
+        .files.slice(0, 100)
         .map((file) => ({ file, ranges: [] as [number, number][] }))
-    const lookup = byPath()
+    const { prepared, byPath } = index()
     const out: { file: TFile; ranges: [number, number][] }[] = []
-    for (const r of fuzzysort.go(term, prepared(), { limit: 50 })) {
-      const file = lookup.get(r.target)
+    for (const r of fuzzysort.go(term, prepared, { limit: 50 })) {
+      const file = byPath.get(r.target)
       if (file) out.push({ file, ranges: indicesToRanges(r.indexes) })
     }
     return out

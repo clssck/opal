@@ -8,7 +8,8 @@ import {
 } from '@codemirror/autocomplete'
 import { EditorView } from '@codemirror/view'
 import { vaultTree } from '../store'
-import { collectFiles } from '../tree'
+import { markdownFilesForTree } from '../tree'
+import type { TFolder } from '../types'
 
 // Matches an open, unclosed "[[…" ending at the cursor.
 const WIKILINK_OPEN = /\[\[([^\]\n]*)$/
@@ -34,19 +35,33 @@ function applyWikilinkCompletion(
   })
 }
 
+// The completion list depends only on the (immutable) tree snapshot, so build it
+// once per tree instead of on every "[[" trigger.
+const completionCache = new WeakMap<TFolder, readonly Completion[]>()
+
+function wikilinkOptionsForTree(tree: TFolder): readonly Completion[] {
+  let options = completionCache.get(tree)
+  if (!options) {
+    options = markdownFilesForTree(tree).map(
+      (file): Completion => ({
+        label: file.basename,
+        detail: file.path,
+        type: 'text',
+        // Reuse closing brackets already inserted by closeBrackets().
+        apply: applyWikilinkCompletion,
+      }),
+    )
+    completionCache.set(tree, options)
+  }
+  return options
+}
+
 export function wikilinkCompletions(context: CompletionContext): CompletionResult | null {
   const open = context.matchBefore(WIKILINK_OPEN)
   if (!open) return null
-  const files = collectFiles(vaultTree(), 'md')
-  if (files.length === 0) return null
-  const options: Completion[] = files.map((file) => ({
-    label: file.basename,
-    detail: file.path,
-    type: 'text',
-    // Reuse closing brackets already inserted by closeBrackets().
-    apply: applyWikilinkCompletion,
-  }))
-  return { from: open.from + 2, options, validFor: STILL_OPEN }
+  const tree = vaultTree()
+  if (!tree || markdownFilesForTree(tree).length === 0) return null
+  return { from: open.from + 2, options: wikilinkOptionsForTree(tree), validFor: STILL_OPEN }
 }
 
 // CM only auto-opens completion on word characters, so nudge it the moment the

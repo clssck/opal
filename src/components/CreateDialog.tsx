@@ -2,7 +2,7 @@ import { type Component, createMemo, createSignal, createUniqueId, For } from 's
 import { Button } from '~/components/ui/button'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
 import { closeCreator, createFolder, createNote, vaultTree } from '../store'
-import { collectFolders, entryNameError, findFolder, uniqueChildName } from '../tree'
+import { entryNameError, findFolder, foldersForTree, uniqueChildName } from '../tree'
 import { ensureMdExt } from '../vault/walk'
 import { OverlayDialog } from './ui/dialog'
 import './Overlay.css'
@@ -20,7 +20,7 @@ export const CreateDialog: Component<{ kind: 'note' | 'folder'; folder: string }
   let input: HTMLInputElement | undefined
   const previewId = createUniqueId()
 
-  const folders = createMemo(() => collectFolders(vaultTree()))
+  const folders = createMemo(() => foldersForTree(vaultTree()))
   const destFolder = createMemo(() => findFolder(vaultTree(), folder()))
   const finalName = createMemo(() => {
     const n = name().trim()
