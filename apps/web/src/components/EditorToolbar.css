@@ -21,6 +21,18 @@
   border-left: 1px solid var(--border);
 }
 
+@media (max-width: 430px) {
+  .editor-toolbar,
+  .editor-toolbar-group {
+    gap: 0;
+  }
+
+  .editor-toolbar-group + .editor-toolbar-group {
+    margin-left: 2px;
+    padding-left: 2px;
+  }
+}
+
 .editor-toolbar-size {
   min-width: 2.5ch;
   text-align: center;

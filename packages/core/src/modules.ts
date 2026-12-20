@@ -2,6 +2,12 @@ export const modules = [
   { id: 'canvas', name: 'Canvas', description: 'Create and edit Opal architecture boards.' },
   { id: 'diagrams', name: 'Diagrams', description: 'Render Mermaid diagrams in notes with Pele.' },
   {
+    id: 'tables',
+    name: 'Advanced Tables',
+    description:
+      'Navigate Markdown tables with Tab and Enter, format cells and calculate formulas.',
+  },
+  {
     id: 'toc',
     name: 'Table of contents',
     description: 'Build linked outlines from note headings.',

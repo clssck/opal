@@ -21,7 +21,8 @@ import {
   type TFile,
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
-import { createCanvasFile } from './vault'
+import { registerTables } from './tables'
+import { createUniqueFile } from './vault'
 import { Writing } from './writing'
 
 export default class OpalPlugin extends Plugin {
@@ -36,8 +37,10 @@ export default class OpalPlugin extends Plugin {
   async onload() {
     const saved = await this.loadData()
     this.moduleSettings = readModules(saved?.modules)
-    this.writing = new Writing(this, saved?.writing, () => this.persistSettings())
     this.running = true
+    // Table navigation must run before Writing's pending-completion Tab guard.
+    registerTables(this, () => this.running && this.moduleSettings.tables)
+    this.writing = new Writing(this, saved?.writing, () => this.persistSettings())
 
     // Keep owning the extension when disabled: its source is never Markdown.
     this.registerView(
@@ -197,7 +200,13 @@ export default class OpalPlugin extends Plugin {
       const title = 'Untitled canvas'
       const source = this.app.workspace.getActiveFile()?.path ?? ''
       const folder = this.app.fileManager.getNewFileParent(source)
-      const file = await createCanvasFile(this.app, folder.path, title, emptyCanvas())
+      const file = await createUniqueFile(
+        this.app,
+        folder.path,
+        title,
+        CANVAS_EXTENSION,
+        emptyCanvas(),
+      )
       await this.openCanvas(file)
     } catch (error) {
       new Notice(`Could not create an Opal canvas. ${error instanceof Error ? error.message : ''}`)

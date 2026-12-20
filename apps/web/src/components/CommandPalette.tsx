@@ -10,7 +10,7 @@ import {
 } from 'solid-js'
 import { TextField, TextFieldInput } from '~/components/ui/text-field'
 import { commands, runCommand } from '../plugins/api'
-import { closeOverlays } from '../store'
+import { closeOverlays, state } from '../store'
 import { Highlight, indicesToRanges } from './highlight'
 import { OverlayDialog } from './ui/dialog'
 import './Overlay.css'
@@ -43,7 +43,10 @@ export const CommandPalette: Component = () => {
 
   const search = (value: string) => {
     const term = value.trim()
-    const available = commands.list.filter((cmd) => cmd.enabled?.() !== false)
+    const scoped = state.ui.palette === 'tables'
+    const available = commands.list.filter(
+      (cmd) => (!scoped || cmd.id.startsWith('opal:table-')) && cmd.enabled?.() !== false,
+    )
     if (!term) return available.map((cmd) => ({ cmd, ranges: [] as [number, number][] }))
     return fuzzysort
       .go(term, available, { key: 'name', limit: 50 })
@@ -86,7 +89,7 @@ export const CommandPalette: Component = () => {
   return (
     <OverlayDialog
       onClose={closeOverlays}
-      title='Command palette'
+      title={state.ui.palette === 'tables' ? 'Table commands' : 'Command palette'}
       description='Search for a command, then press Enter to run it. Use the arrow keys to move between results.'
       initialFocus={() => input}
     >
@@ -115,7 +118,13 @@ export const CommandPalette: Component = () => {
         <For
           each={results()}
           keyed={(item) => item.cmd.id}
-          fallback={<div class='ov-empty'>No commands</div>}
+          fallback={
+            <div class='ov-empty'>
+              {state.ui.palette === 'tables' && !q().trim()
+                ? 'Place the cursor in a table to see available commands.'
+                : 'No commands'}
+            </div>
+          }
         >
           {(item, i) => (
             <button

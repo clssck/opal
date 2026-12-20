@@ -109,7 +109,7 @@ describe('store boot preferences', () => {
 
   it('restores independent module choices across boots and resets them to defaults', async () => {
     const store = await bootStore()
-    const modules = { canvas: false, diagrams: true, toc: false }
+    const modules = { canvas: false, diagrams: true, tables: false, toc: false }
     store.setSetting('modules', modules)
     store.setSetting('fontSize', 18)
 

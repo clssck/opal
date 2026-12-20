@@ -255,6 +255,7 @@
   border: 1px solid var(--border);
   padding: 6px 12px;
   text-align: left;
+  cursor: text;
 }
 .cm-lp-table th {
   background: var(--bg-alt);

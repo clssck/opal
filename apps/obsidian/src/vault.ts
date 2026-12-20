@@ -1,10 +1,15 @@
-import { CANVAS_EXTENSION } from '@opal/core/modules'
 import { type App, normalizePath, Notice, type TFile } from 'obsidian'
 
-export async function createCanvasFile(app: App, folder: string, title: string, source: string) {
+export async function createUniqueFile(
+  app: App,
+  folder: string,
+  title: string,
+  extension: string,
+  source: string,
+) {
   for (let suffix = 1; ; suffix++) {
     const stem = suffix === 1 ? title : `${title} ${suffix}`
-    const path = normalizePath(`${folder}/${stem}.${CANVAS_EXTENSION}`)
+    const path = normalizePath(`${folder}/${stem}.${extension}`)
     if (app.vault.getAbstractFileByPath(path)) continue
     try {
       return await app.vault.create(path, source)

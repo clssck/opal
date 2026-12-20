@@ -1,6 +1,7 @@
 import { type CanvasView, mountCanvas } from '@opal/canvas-ui'
 import { isNotePath, parseCanvas } from '@opal/canvas-ui/file'
 import { type Component, createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { downloadFile } from '../download'
 import {
   activePath,
   documentForPath,
@@ -23,21 +24,6 @@ import { Button } from './ui/button'
 // vault could expose through its note picker, even before discovery finishes.
 function isVaultNote(path: string): boolean {
   return isNotePath(path) && !path.split('/').some(isIgnoredName)
-}
-
-async function saveExport(name: string, blob: Blob): Promise<void> {
-  const link = document.createElement('a')
-  const url = URL.createObjectURL(blob)
-  link.download = name
-  link.href = url
-  document.body.append(link)
-  try {
-    link.click()
-  } finally {
-    link.remove()
-    // Let the browser take ownership of the download before revoking its URL.
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
 }
 
 // PaneLayout keys this component by path. Keep a single view (and its undo
@@ -94,7 +80,9 @@ export const CanvasPane: Component<{ group: string; path: string }> = (props) =>
             if (!isVaultNote(target)) return notify('Invalid vault note path.')
             void openFile(target, { groupId: group, preview: false })
           },
-          saveExport,
+          async saveExport(name, blob) {
+            downloadFile(name, blob)
+          },
         })
       }
       revision = document.revision

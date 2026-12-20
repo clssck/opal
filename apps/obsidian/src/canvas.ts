@@ -1,7 +1,7 @@
 import { mountCanvas, type CanvasView } from '@opal/canvas-ui'
 import { CANVAS_EXTENSION, isCanvasPath } from '@opal/core/modules'
 import { type App, EditableFileView, Modal, Notice, type TFile, type WorkspaceLeaf } from 'obsidian'
-import { createCanvasFile, vaultActions } from './vault'
+import { createUniqueFile, vaultActions } from './vault'
 
 export const CANVAS_VIEW = 'opal-canvas'
 
@@ -196,10 +196,11 @@ class CanvasSession {
       this.needsRead = true
       const reason = error instanceof Error ? error.message : 'Could not save this canvas.'
       try {
-        const copy = await createCanvasFile(
+        const copy = await createUniqueFile(
           this.app,
           file.parent?.path ?? '/',
           `${file.basename} (recovered)`,
+          CANVAS_EXTENSION,
           local,
         )
         new Notice(`${reason} Your edits were saved to ${copy.path}.`, 10000)

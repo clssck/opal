@@ -25,7 +25,8 @@ import {
   snippetCompletions,
   vaultWordCompletions,
 } from '@opal/core/completion'
-import { getMetadata, state } from '../store'
+import { tableKeymap } from '@opal/core/tables'
+import { getMetadata, notify, state } from '../store'
 import { docText } from './docText'
 import { applyFormat, type FormatAction } from './format'
 import { wikilinkCompletions, wikilinkTrigger } from './wikilink'
@@ -110,6 +111,10 @@ export const baseExtensions: Extension[] = [
   }),
   wikilinkTrigger,
   autoClosingBrackets,
+  tableKeymap(
+    () => state.settings.modules.tables && !state.editorMutationFrozen,
+    (message) => notify(message),
+  ),
   keymap.of([
     // While a completion is pending, Tab must not fall through: Chrome would move
     // focus out of the editor (into the scrollable list).

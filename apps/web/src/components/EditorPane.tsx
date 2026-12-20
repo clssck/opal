@@ -17,6 +17,8 @@ import { baseExtensions, markdownExtension, vaultTreeChanged } from '../editor/s
 import { EditorStateCache, reconfigureCachedEditorState } from '../editor/stateCache'
 import { editorFont, editorThemeCompartment, editorThemeForFlavor } from '../editor/theme'
 import { type ScrollToLineDetail, scrollTargetsPane } from '../paneGeometry'
+import { registerPlugin } from '../plugins/api'
+import { tablesPlugin } from '../plugins/tables'
 import {
   activeDocument,
   activePath,
@@ -137,6 +139,9 @@ async function savePastedImages(adapter: VaultAdapter, files: readonly File[]): 
 }
 
 const editorStateCache = new EditorStateCache<EditorState>(12)
+
+// Keep table command registration with the lazily loaded Markdown editor.
+registerPlugin(tablesPlugin)
 
 // The editor state cache is a module-global keyed by `${vaultId}\0${tabId}`.
 // Forgetting or switching a vault nulls the session before any pane unmounts, so

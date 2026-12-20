@@ -1,6 +1,7 @@
 import { EditorView } from '@codemirror/view'
+import { canRunTable, runTable } from '@opal/core/tables'
 import type { JSX } from '@solidjs/web'
-import type { Component } from 'solid-js'
+import { type Component, Show } from 'solid-js'
 import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import {
@@ -15,10 +16,11 @@ import {
   Minus,
   Plus,
   Quote,
+  Sheet,
   Strikethrough,
 } from '~/icons/lucide'
 import { applyFormat, type FormatAction } from '../editor/format'
-import { setSetting, state } from '../store'
+import { notify, openTablePalette, setSetting, state } from '../store'
 import './EditorToolbar.css'
 
 const FONT_MIN = 11
@@ -53,6 +55,23 @@ export const EditorToolbar: Component<{ getView?: () => EditorView | undefined }
   const fmt = (action: FormatAction) => () => {
     const view = props.getView?.() ?? activeView()
     if (view) applyFormat(view, action)
+  }
+
+  const table = () => {
+    const view = props.getView?.()
+    if (
+      !view ||
+      !view.state.facet(EditorView.editable) ||
+      view.state.readOnly ||
+      view.composing ||
+      !state.settings.modules.tables ||
+      state.editorMutationFrozen
+    )
+      return
+
+    view.focus()
+    if (canRunTable(view, 'insert')) runTable(view, 'insert', notify)
+    else openTablePalette()
   }
 
   const bumpFont = (delta: number) =>
@@ -107,6 +126,11 @@ export const EditorToolbar: Component<{ getView?: () => EditorView | undefined }
         <ToolButton label='Link' disabled={state.editorMutationFrozen} onTrigger={fmt('link')}>
           <Link size={16} />
         </ToolButton>
+        <Show when={state.settings.modules.tables}>
+          <ToolButton label='Table' disabled={state.editorMutationFrozen} onTrigger={table}>
+            <Sheet size={16} />
+          </ToolButton>
+        </Show>
       </div>
       <div class='editor-toolbar-group'>
         <ToolButton label='Decrease font size' onTrigger={() => bumpFont(-1)}>

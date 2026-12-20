@@ -10,6 +10,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
+import { cellOffset } from '@opal/core/tables'
 import { statusFromChar, type TaskStatus } from '@opal/core/tasks'
 import DOMPurify from 'dompurify'
 import katex from 'katex'
@@ -292,7 +293,7 @@ class TableWidget extends WidgetType {
       other.resolve === this.resolve
     )
   }
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const div = document.createElement('div')
     div.className = 'cm-lp-table'
     const resolve = this.resolve
@@ -304,9 +305,10 @@ class TableWidget extends WidgetType {
     })
     div.addEventListener('click', (e) => {
       const tgt = e.target
-      if (!(tgt instanceof HTMLElement)) return
-      const link = tgt.closest('a.internal-link')
-      if (link instanceof HTMLElement) {
+      if (!(tgt instanceof Element)) return
+      const link = tgt.closest('a')
+      if (link && !link.matches('.internal-link')) return
+      if (link) {
         e.preventDefault()
         const path = link.getAttribute('data-path')
         const full = link.getAttribute('data-target') ?? ''
@@ -325,14 +327,29 @@ class TableWidget extends WidgetType {
             window.dispatchEvent(new CustomEvent('opal:search', { detail: { query: `#${name}` } }))
           })
         }
+        return
       }
+
+      if (!state.settings.modules.tables) return
+      const cell = tgt.closest('th, td')
+      if (!(cell instanceof HTMLTableCellElement)) return
+      const row = cell.parentElement
+      if (!(row instanceof HTMLTableRowElement)) return
+      // The widget is a block replacement; native coordinates map to its edge,
+      // not the clicked cell. Look up its live offset (it may have moved) and
+      // skip the Markdown divider before the first body row.
+      const doc = view.state.doc
+      const start = doc.lineAt(view.posAtDOM(div))
+      const line = row.rowIndex === 0 ? start : doc.line(start.number + row.rowIndex + 1)
+      const anchor = line.from + cellOffset(line.text, cell.cellIndex)
+      view.dispatch({ selection: { anchor }, scrollIntoView: true, userEvent: 'select.pointer' })
+      view.focus()
     })
     return div
   }
-  // Return false (like DataviewWidget) so a click places the cursor (revealing raw
-  // for editing); our own handler intercepts link/tag clicks first.
+
   ignoreEvent(): boolean {
-    return false
+    return state.settings.modules.tables
   }
 }
 

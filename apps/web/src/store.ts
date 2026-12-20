@@ -126,7 +126,7 @@ export interface UiState {
   left: boolean
   right: boolean
   rightTab: RightTab
-  palette: boolean
+  palette: boolean | 'tables'
   switcher: boolean
   search: boolean
   graph: boolean
@@ -3109,6 +3109,13 @@ export function toggleFolder(path: string): void {
 export function setOverlay(key: 'palette' | 'switcher' | 'search' | 'graph', open: boolean): void {
   updateWorkspace({
     ui: { ...workspace.ui, ...closedOverlays, [key]: open },
+    creator: null,
+  })
+}
+
+export function openTablePalette(): void {
+  updateWorkspace({
+    ui: { ...workspace.ui, ...closedOverlays, palette: 'tables' },
     creator: null,
   })
 }

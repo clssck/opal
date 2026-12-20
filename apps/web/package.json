@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "changelog:generate": "bun scripts/generateRecentChanges.ts",
-    "build": "bun check && vite build",
+    "build": "bun check && vite build && bun ../../packages/core/tableLicenses.ts",
     "preview": "vite preview --host",
     "typecheck": "bun check",
     "test": "vitest run",
