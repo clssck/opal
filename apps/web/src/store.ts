@@ -1,4 +1,6 @@
 import { emptyCanvas, parseCanvas } from '@opal/canvas-ui/file'
+import type { DvTaskResult } from '@opal/core/dataview'
+import { setDataviewTask } from '@opal/core/dataview/task-edit'
 import { isCanvasPath } from '@opal/core/modules'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from '@opal/core/snippets'
 import { cycleTaskLine, setTaskStatusLine, type TaskStatus } from '@opal/core/tasks'
@@ -400,7 +402,7 @@ let metadataStartScheduled = false
 let metadataInitFinished = false
 let metadataSessionId = 0
 let metadataInitGeneration = 0
-const pendingMetadataUpdates = new Map<string, string>()
+const pendingMetadataUpdates = new Map<string, { content: string; stat?: FileStat }>()
 
 function resetWaypointRefreshQueue(): void {
   waypointRefreshEpoch += 1
@@ -451,9 +453,9 @@ function afterPaint(cb: () => void): void {
   }
 }
 
-function markMarkdownOpenedForMetadata(path: string, content: string): void {
+function markMarkdownOpenedForMetadata(path: string, content: string, stat?: FileStat): void {
   if (!isMarkdownPath(path)) return
-  if (!metadataInitFinished) pendingMetadataUpdates.set(path, content)
+  if (!metadataInitFinished) pendingMetadataUpdates.set(path, { content, stat })
   scheduleMetadataStartup()
 }
 
@@ -606,16 +608,16 @@ function flushPendingMetadataUpdates(client = metadata): void {
   if (!client || !metadataInitFinished || pendingMetadataUpdates.size === 0) return
   const updates = [...pendingMetadataUpdates]
   pendingMetadataUpdates.clear()
-  for (const [path, content] of updates) {
-    sinkMetadataOperation(client, client.update(path, content))
+  for (const [path, { content, stat }] of updates) {
+    sinkMetadataOperation(client, client.update(path, content, stat))
   }
 }
 
-function updateMetadata(path: string, content: string): void {
+function updateMetadata(path: string, content: string, stat: FileStat): void {
   if (!isMarkdownPath(path)) return
-  if (!metadataInitFinished) pendingMetadataUpdates.set(path, content)
+  if (!metadataInitFinished) pendingMetadataUpdates.set(path, { content, stat })
   const client = metadata
-  if (client) sinkMetadataOperation(client, client.update(path, content))
+  if (client) sinkMetadataOperation(client, client.update(path, content, stat))
 }
 
 function forgetPendingMetadataPath(path: string): void {
@@ -634,10 +636,10 @@ function removeMetadata(path: string): void {
 
 function renamePendingMetadataPath(from: string, to: string): void {
   const prefix = `${from}/`
-  for (const [path, content] of [...pendingMetadataUpdates]) {
+  for (const [path, update] of [...pendingMetadataUpdates]) {
     if (path === from || path.startsWith(prefix)) {
       pendingMetadataUpdates.delete(path)
-      pendingMetadataUpdates.set(path === from ? to : to + path.slice(from.length), content)
+      pendingMetadataUpdates.set(path === from ? to : to + path.slice(from.length), update)
     }
   }
 }
@@ -1766,7 +1768,12 @@ export async function openFile(path: string, options: OpenFileOptions = {}): Pro
   if (prepared) {
     hydratedPaths.add(path)
     if (prepared.notice) notify(prepared.notice)
-    markMarkdownOpenedForMetadata(path, prepared.document.content)
+    const { content, revision, savedRevision, baseStat } = prepared.document
+    markMarkdownOpenedForMetadata(
+      path,
+      content,
+      revision === savedRevision ? (baseStat ?? undefined) : undefined,
+    )
   }
   return activePath(groupId) === path
 }
@@ -1808,7 +1815,11 @@ async function hydrateDocument(path: string): Promise<void> {
   mergeDiskRead(path, target, latest, draft, disk)
   hydratedPaths.add(path)
   replaceSession(next)
-  markMarkdownOpenedForMetadata(path, target.content)
+  markMarkdownOpenedForMetadata(
+    path,
+    target.content,
+    target.content === disk.content ? disk.stat : undefined,
+  )
 }
 
 // The file is gone from disk; a crash draft is the only surviving copy.
@@ -2062,7 +2073,11 @@ export async function openFileAtHeading(
   if (path !== activePath(groupId) && !(await openFile(path, { groupId }))) return
   if (activePath(groupId) !== path || !anchor || !isMarkdownPath(path)) return
   const line = findHeadingLine(documentForPath(path)?.content ?? '', anchor)
-  if (line === null) return
+  if (line !== null) await openFileAtLine(path, line, groupId)
+}
+
+export async function openFileAtLine(path: string, line: number, groupId: string): Promise<void> {
+  if (path !== activePath(groupId) && !(await openFile(path, { groupId }))) return
   requestAnimationFrame(() => {
     if (activePath(groupId) !== path) return
     window.dispatchEvent(
@@ -2282,7 +2297,7 @@ async function performSave(path: string): Promise<boolean> {
         : await currentAdapter.write(path, content, expected)
     if (generation !== sessionGeneration || adapter !== currentAdapter) return true
     if (!canvas) {
-      updateMetadata(path, content)
+      updateMetadata(path, content, stat)
       recordWaypointContent(path, content)
       if (path === state.settings.snippetsPath.trim()) void loadSnippets()
     }
@@ -2360,7 +2375,7 @@ export async function reloadFromDisk(path: string | null = activePath()): Promis
   try {
     const disk = await currentAdapter.read(path)
     if (generation !== sessionGeneration || state.editorMutationFrozen) return
-    updateMetadata(path, disk.content)
+    updateMetadata(path, disk.content, disk.stat)
     recordWaypointContent(path, disk.content)
     if (!state.session || !documentForPath(path)) return
     const next = cloneSession(state.session)
@@ -2443,7 +2458,7 @@ export async function overwriteConflict(path: string | null = activePath()): Pro
     if (canvas) parseCanvas(content)
     const stat = await currentAdapter.write(path, content)
     if (generation !== sessionGeneration || !state.session || !documentForPath(path)) return
-    updateMetadata(path, content)
+    updateMetadata(path, content, stat)
     let next = removeDraft(state.session, path, revision)
     next = cloneSession(next)
     next.workspace.documents[path].baseStat = stat
@@ -2491,15 +2506,15 @@ async function createDocument(
     }
     if (!canCreate()) return false
     if (entryNameError(findFolder(vaultTree(), folderPath), kind, name) !== null) return false
-    await currentAdapter.create(path, kind === 'canvas' ? emptyCanvas() : '')
+    const stat = await currentAdapter.create(path, kind === 'canvas' ? emptyCanvas() : '')
     if (adapter !== currentAdapter || generation !== sessionGeneration) return false
     if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
     if (adapter !== currentAdapter || generation !== sessionGeneration) return false
-    if (kind === 'note') updateMetadata(path, '')
+    if (kind === 'note') updateMetadata(path, '', stat)
     await openFile(path, { preview: false })
     if (kind === 'note' && adapter === currentAdapter && generation === sessionGeneration) {
       updateWorkspace({ mode: 'live' })
-      markMarkdownOpenedForMetadata(path, '')
+      markMarkdownOpenedForMetadata(path, '', stat)
       void refreshWaypointsFor(folderPath)
     }
     return true
@@ -3301,9 +3316,9 @@ export async function openSnippetsFile(): Promise<void> {
     } else {
       if (state.editorMutationFrozen) return
       await ensureParentDirs(path)
-      await adapter.create(path, DEFAULT_SNIPPETS_TEMPLATE)
+      const stat = await adapter.create(path, DEFAULT_SNIPPETS_TEMPLATE)
       if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
-      updateMetadata(path, DEFAULT_SNIPPETS_TEMPLATE)
+      updateMetadata(path, DEFAULT_SNIPPETS_TEMPLATE, stat)
       await openFile(path)
       void loadSnippets()
     }
@@ -3338,8 +3353,8 @@ export async function toggleTaskAt(path: string, line: number): Promise<void> {
     if (state.editorMutationFrozen) return
     const next = cycleTaskLine(content, line, today)
     if (next === null) return
-    await adapter.write(path, next, stat)
-    updateMetadata(path, next)
+    const written = await adapter.write(path, next, stat)
+    updateMetadata(path, next, written)
   } catch (err) {
     notify(`Couldn't update task: ${errMsg(err)}`)
   }
@@ -3367,10 +3382,66 @@ export async function setTaskStatusAt(
     if (state.editorMutationFrozen) return
     const next = setTaskStatusLine(content, line, status, today)
     if (next === null) return
-    await adapter.write(path, next, stat)
-    updateMetadata(path, next)
+    const written = await adapter.write(path, next, stat)
+    updateMetadata(path, next, written)
   } catch (err) {
     notify(`Couldn't update task: ${errMsg(err)}`)
+  }
+}
+
+// Dataview snapshots can outlive both a source edit and their viewing pane.
+// Treat their task as an optimistic edit, never as an instruction to toggle
+// whichever task happens to occupy a line in the current document.
+export async function toggleDataviewTask(
+  task: DvTaskResult['task'],
+  checked: boolean,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const { path } = task
+  const currentAdapter = adapter
+  const generation = sessionGeneration
+  if (!currentAdapter || !isMarkdownPath(path)) return false
+  const valid = () =>
+    adapter === currentAdapter &&
+    sessionGeneration === generation &&
+    !state.editorMutationFrozen &&
+    state.settings.modules.dataview &&
+    isCurrent()
+  if (!valid()) return false
+  const filesystemWriteAllowed = async (): Promise<boolean> => {
+    if ((await currentAdapter.root.queryPermission({ mode: 'readwrite' })) === 'granted')
+      return true
+    if (valid()) notify("Couldn't update task: Write permission is unavailable.")
+    return false
+  }
+
+  try {
+    await ownership?.whenActive()
+    if (!valid()) return false
+    if (currentAdapter.kind === 'fsa' && (!(await filesystemWriteAllowed()) || !valid()))
+      return false
+    const updateOpenDocument = (document: DocumentSession) =>
+      !document.conflict &&
+      setDocContent(path, setDataviewTask(document.content, task, checked), document.revision)
+    const open = documentForPath(path)
+    if (open) return updateOpenDocument(open)
+
+    const { content, stat } = await currentAdapter.read(path)
+    if (!valid()) return false
+    if (currentAdapter.kind === 'fsa' && (!(await filesystemWriteAllowed()) || !valid()))
+      return false
+    // A sibling pane may have opened/edited the note while the read was pending.
+    const openedDuringRead = documentForPath(path)
+    if (openedDuringRead) return updateOpenDocument(openedDuringRead)
+    const next = setDataviewTask(content, task, checked)
+    if (next === content) return true
+    const written = await currentAdapter.write(path, next, stat)
+    if (adapter === currentAdapter && sessionGeneration === generation)
+      updateMetadata(path, next, written)
+    return true
+  } catch (error) {
+    if (valid()) notify(`Couldn't update task: ${errMsg(error)}`)
+    return false
   }
 }
 
@@ -3430,9 +3501,9 @@ async function updateWaypointFor(
       return false
     const next = updateWaypointInContent(content, list)
     if (next === null || next === content) return false
-    await currentAdapter.write(path, next, stat)
+    const written = await currentAdapter.write(path, next, stat)
     if (!waypointContextIsCurrent(currentAdapter, generation)) return false
-    updateMetadata(path, next)
+    updateMetadata(path, next, written)
     recordWaypointContent(path, next)
     return true
   } catch (err) {
@@ -3536,10 +3607,10 @@ export async function createFolderNote(folderPath: string): Promise<void> {
       return
     }
     if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
-    await currentAdapter.create(path, content)
+    const stat = await currentAdapter.create(path, content)
     if (!waypointContextIsCurrent(currentAdapter, generation)) return
     if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
-    updateMetadata(path, content)
+    updateMetadata(path, content, stat)
     recordWaypointContent(path, content)
     await openFile(path)
     await refreshWaypointsFor(folderPath)

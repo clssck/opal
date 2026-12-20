@@ -5,8 +5,14 @@
   "exports": {
     "./completion": "./src/completion.ts",
     "./dataview": "./src/dataview/index.ts",
+    "./dataview/calendar": "./src/dataview/calendar.ts",
+    "./dataview/calendar.css": "./src/dataview/calendar.css",
+    "./dataview/embed": "./src/dataview/embed.ts",
+    "./dataview/task-edit": "./src/dataview/task-edit.ts",
+    "./dataview/table": "./src/dataview/table.ts",
     "./format": "./src/format.ts",
     "./frontmatter": "./src/frontmatter.ts",
+    "./metadata": "./src/metadata.ts",
     "./modules": "./src/modules.ts",
     "./ngram": "./src/ngram.ts",
     "./snippets": "./src/snippets.ts",
@@ -23,6 +29,17 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
     "@tgrosinger/md-advanced-tables": "3.11.0",
-    "js-yaml": "^5.6.1"
+    "emoji-regex": "^10.0.0",
+    "js-yaml": "^5.6.1",
+    "luxon": "^3.2.0",
+    "markdown-it": "^15.1.1",
+    "papaparse": "^5.3.1",
+    "parsimmon": "^1.18.0",
+    "remove-markdown": "^0.5.5"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.2.0",
+    "@types/papaparse": "^5.2.6",
+    "@types/parsimmon": "^1.10.6"
   }
 }

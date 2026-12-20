@@ -1,6 +1,8 @@
 import {
   focusGroups,
+  parseTaskLine,
   parseTasks,
+  scanTaskLines,
   setTaskStatusLine,
   toggleTaskDone,
   toggleTaskLine,
@@ -24,11 +26,51 @@ describe('parseTasks', () => {
     expect(tasks[1]).toMatchObject({ checked: false, priority: 'none' })
   })
 
+  it('keeps edit guards anchored to the exact first-line checkbox text', () => {
+    const line = '>   2) [X]   Keep `#literal` ^source  '
+    const expected = {
+      path: 'Folder/Tasks.md',
+      line: 4,
+      checked: true,
+      status: 'done',
+      text: 'Keep `#literal` ^source',
+      raw: '  Keep `#literal` ^source  ',
+      tags: [],
+    }
+    const file = ['---', 'tags: []', '---', '', line, '>      continuation'].join('\r\n')
+    expect(parseTasks('Folder/Tasks.md', file)).toMatchObject([expected])
+    expect(parseTaskLine('Folder/Tasks.md', 4, line)).toMatchObject(expected)
+  })
+
   it('skips tasks in frontmatter and fenced code, with absolute line numbers', () => {
     const content = '---\nfoo: bar\n---\n- [ ] real\n```\n- [ ] fake\n```\n- [x] also real\n'
     const tasks = parseTasks('b.md', content)
     expect(tasks.map((t) => t.text)).toEqual(['real', 'also real'])
     expect(tasks[0].line).toBe(3)
+  })
+
+  it('keeps scan indices and ignores nested fence examples and literal task metadata', () => {
+    const content = [
+      '> ~~~~md',
+      '> ~~~',
+      '> - [x] hidden',
+      '> ~~~~',
+      '> - [/] Keep `` ` #example 📅 2026-03-01 ⏫ `` #work 📅 2026-03-02',
+      '- [x] Complete',
+    ].join('\n')
+    expect(scanTaskLines(content)).toEqual([
+      { line: 4, checked: false, status: 'doing' },
+      { line: 5, checked: true, status: 'done' },
+    ])
+    const [task] = parseTasks('notes/tasks.md', content)
+    expect(task).toMatchObject({
+      line: 4,
+      text: 'Keep `` ` #example 📅 2026-03-01 ⏫ `` #work',
+      raw: 'Keep `` ` #example 📅 2026-03-01 ⏫ `` #work 📅 2026-03-02',
+      due: '2026-03-02',
+      priority: 'none',
+      tags: ['work'],
+    })
   })
 })
 

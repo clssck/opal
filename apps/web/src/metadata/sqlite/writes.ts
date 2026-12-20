@@ -28,15 +28,19 @@ export interface WriteStatements {
 export function makeWriteStatements(db: Database): WriteStatements {
   return {
     upsertNote: db.prepare(`
-      INSERT INTO notes(path, mtime, size, title, content, frontmatter, fields)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO notes(path, mtime, size, title, content, frontmatter, fields,
+                        ctime, title_from_path, dv_meta, csv_sources)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?2, ?8, ?9, ?10)
       ON CONFLICT(path) DO UPDATE SET
         mtime = excluded.mtime,
         size = excluded.size,
         title = excluded.title,
         content = excluded.content,
         frontmatter = excluded.frontmatter,
-        fields = excluded.fields
+        fields = excluded.fields,
+        title_from_path = excluded.title_from_path,
+        dv_meta = excluded.dv_meta,
+        csv_sources = excluded.csv_sources
     `),
     deleteLinks: db.prepare('DELETE FROM links WHERE src = ?'),
     deleteTags: db.prepare('DELETE FROM tags WHERE path = ?'),
@@ -75,15 +79,22 @@ export function finalizeWriteStatements(stmts: WriteStatements): void {
   stmts.insertTasks.finalize()
 }
 export function refreshNote(stmts: WriteStatements, note: ParsedNote): void {
+  const { title, titleFromPath, frontmatter, fields, outlinks, lists, inline, csvSources } =
+    note.meta
+  // File System Access exposes no birth time. Use the first observed mtime;
+  // subsequent reads, edits and renames preserve it in the cached note row.
   stmts.upsertNote
     .bind([
       note.path,
       note.mtime,
       note.size,
-      note.meta.title,
+      title,
       note.content,
-      note.meta.frontmatter === null ? null : stringifyJson(note.meta.frontmatter, null),
-      stringifyJson(note.meta.fields, '{}'),
+      frontmatter === null ? null : stringifyJson(frontmatter, null),
+      stringifyJson(fields, '{}'),
+      titleFromPath ? 1 : 0,
+      stringifyJson({ outlinks, lists, inline }, '{}'),
+      csvSources.length ? JSON.stringify(csvSources) : null,
     ])
     .stepReset()
 

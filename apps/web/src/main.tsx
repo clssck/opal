@@ -16,6 +16,7 @@ import './styles/tailwind.css'
 import './styles/theme.css'
 import './styles/global.css'
 import '@opal/canvas-ui/styles.css'
+import '@opal/core/dataview/calendar.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Opal: #root element missing from index.html')

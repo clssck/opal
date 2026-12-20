@@ -1,3 +1,9 @@
+import {
+  type CalendarState,
+  captureCalendarState,
+  mountCalendars,
+} from '@opal/core/dataview/calendar'
+import { DataviewTable, focusedDataviewHeader } from '@opal/core/dataview/table'
 import { isCanvasPath } from '@opal/core/modules'
 import {
   type Component,
@@ -8,14 +14,17 @@ import {
   onSettled,
   untrack,
 } from 'solid-js'
+import { DataviewTaskControls, isDataviewTaskControl } from '../dataview/taskControls'
 import {
   DATAVIEW_FENCE_RE,
   decorateRenderedTasks,
+  hasInlineDataviewCandidate,
   type RenderedNote,
   renderNoteHtml,
   renderToc,
   runMarkdownPostProcessors,
 } from '../markdown'
+import { isYamlPath } from '../markdown/util'
 import { type ScrollToLineDetail, scrollTargetsPane } from '../paneGeometry'
 import {
   activeDocument,
@@ -27,10 +36,14 @@ import {
   vaultTree,
 } from '../store'
 import { attachTaskStatusMenu, hideTaskStatusMenu } from '../taskStatusMenu'
+import '../dataview/table.css'
 import './ReadingView.css'
 
 interface PendingRender {
   result: RenderedNote
+  paneScope: string
+  queries: Map<string, string>
+  tasks: DataviewTaskControls | undefined
   toc: boolean
   keepBlobs: () => void
 }
@@ -57,11 +70,11 @@ function nearestLineElement(root: HTMLElement, line: number): HTMLElement | null
 function handleTaskCheckbox(target: HTMLElement, event: MouseEvent): boolean {
   const box = target.closest('input.task-list-item-checkbox')
   if (!(box instanceof HTMLInputElement)) return false
-  event.preventDefault()
+  if (!isDataviewTaskControl(box)) event.preventDefault()
   return true
 }
 
-function handleInternalLink(target: HTMLElement, event: MouseEvent): boolean {
+function handleInternalLink(target: HTMLElement, event: MouseEvent, groupId: string): boolean {
   const link = target.closest('a.internal-link')
   if (!(link instanceof HTMLElement)) return false
   event.preventDefault()
@@ -69,7 +82,7 @@ function handleInternalLink(target: HTMLElement, event: MouseEvent): boolean {
   const fullTarget = link.getAttribute('data-target') ?? ''
   const hash = fullTarget.indexOf('#')
   const anchor = hash >= 0 ? fullTarget.slice(hash + 1).trim() || null : null
-  if (path) void openFileAtHeading(path, anchor)
+  if (path) void openFileAtHeading(path, anchor, groupId)
   return true
 }
 
@@ -117,6 +130,10 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
   let markdownEl: HTMLDivElement | undefined
   let displayedBlobs: readonly string[] = []
   let lastPath: string | null = null
+  let lastPaneScope: string | null = null
+  let tables = new Map<string, DataviewTable>()
+  let displayedQueries = new Map<string, HTMLElement>()
+  const queryKeys = new WeakMap<Element, string>()
 
   // Re-render for tree changes only once discovery settles (and after later file
   // operations). Mid-scan snapshots would re-run markdown, KaTeX, and highlighting
@@ -130,20 +147,26 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
   const rendered = createDeferred<PendingRender | null>(
     () => {
       const groupId = group()
+      const paneScope = `${state.session?.vaultId ?? ''}\n${groupId}`
       const path = activePath(groupId) ?? ''
       if (isCanvasPath(path)) return null
       const content = activeDocument(groupId)?.content ?? ''
-      const hasDataview = DATAVIEW_FENCE_RE.test(content)
-      const { diagrams, toc } = state.settings.modules
+      const { dataview, diagrams, toc } = state.settings.modules
+      const hasDataview =
+        dataview &&
+        !isYamlPath(path) &&
+        (DATAVIEW_FENCE_RE.test(content) || hasInlineDataviewCandidate(content))
+      const tasks = hasDataview ? new DataviewTaskControls(state.editorMutationFrozen) : undefined
       const source = {
+        dataview: hasDataview,
         diagrams,
         content,
         path,
         tree: settledTree(),
         version: hasDataview ? state.indexVersion : 0,
       }
-      const metadata = hasDataview ? untrack(getMetadata) : null
-      const pages = metadata ? metadata.pages().catch(() => []) : []
+      const metadata =
+        hasDataview && state.metadataHealth.status === 'ready' ? untrack(getMetadata) : null
       let pending: RenderedNote | undefined
       let disposed = false
 
@@ -152,7 +175,20 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         if (pending) revokeBlobs(pending.blobs)
       })
 
-      return renderNoteHtml(source, pages).then((result) => {
+      // Only the renderer can mint a marker accepted for this render. Raw HTML
+      // in a note can use the same result classes but must not gain controls.
+      const queries = new Map<string, string>()
+      const markQuery = (dql: string, line: string | null) => {
+        const marker = crypto.randomUUID()
+        queries.set(marker, `${line}\n${dql}`)
+        return marker
+      }
+      return renderNoteHtml(
+        source,
+        () => (disposed ? undefined : metadata?.pages()),
+        hasDataview ? markQuery : undefined,
+        tasks?.mark,
+      ).then((result) => {
         if (disposed) {
           revokeBlobs(result.blobs)
           return null
@@ -160,6 +196,9 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         pending = result
         return {
           result,
+          paneScope,
+          queries,
+          tasks,
           toc,
           keepBlobs: () => {
             pending = undefined
@@ -175,9 +214,56 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
   createEffect(rendered, (render) => {
     const el = markdownEl
     if (!el || !render) return
-    const { result, toc, keepBlobs } = render
+    const { result, paneScope, queries, tasks, toc, keepBlobs } = render
+    const sameNote = result.path === lastPath && paneScope === lastPaneScope
+    const previous = tables
+    tables = new Map()
+    const focused = sameNote ? focusedDataviewHeader(el) : undefined
+    const focusedQuery = focused?.closest('.dv-result')
+    const focusedKey = focusedQuery ? queryKeys.get(focusedQuery) : undefined
+    const calendars = new Map<string, CalendarState>()
+    if (sameNote) {
+      for (const [key, query] of displayedQueries) {
+        const previousCalendar = captureCalendarState(query)
+        if (previousCalendar) calendars.set(key, previousCalendar)
+      }
+    }
+    displayedQueries = new Map()
+    const canWrite = () => {
+      const groupId = group()
+      return (
+        !state.editorMutationFrozen &&
+        state.settings.modules.dataview &&
+        `${state.session?.vaultId ?? ''}\n${groupId}` === paneScope &&
+        activePath(groupId) === result.path &&
+        activeDocument(groupId)?.content === result.content
+      )
+    }
     hideTaskStatusMenu()
     el.innerHTML = result.html
+    if (queries.size) {
+      for (const query of el.querySelectorAll<HTMLElement>('.dv-result[data-dv-mount]')) {
+        const key = queries.get(query.dataset.dvMount!)
+        if (key === undefined) continue
+        query.removeAttribute('data-dv-mount')
+        displayedQueries.set(key, query)
+        tasks?.mount(query, canWrite, group())
+        mountCalendars(query, calendars.get(key))
+        const table = query.querySelector<HTMLTableElement>(
+          ':scope > .dv-table-scroll > table.dv-table',
+        )
+        const previousSort = sameNote ? previous.get(key) : undefined
+        if (!table) {
+          if (previousSort) tables.set(key, previousSort)
+          continue
+        }
+        const sort = previousSort ?? new DataviewTable()
+        tables.set(key, sort)
+        queryKeys.set(query, key)
+        const button = sort.attach(table, key === focusedKey ? focused?.cellIndex : undefined)
+        button?.focus({ preventScroll: true })
+      }
+    }
     // Keep these URLs until the displayed DOM is replaced or unmounted.
     keepBlobs()
     revokeBlobs(displayedBlobs)
@@ -194,13 +280,14 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
       if (scroller) scroller.scrollTop = 0
       lastPath = result.path
     }
+    lastPaneScope = paneScope
   })
 
   const onClick = (event: MouseEvent): void => {
     const target = event.target
     if (!(target instanceof HTMLElement)) return
     if (handleTaskCheckbox(target, event)) return
-    if (handleInternalLink(target, event)) return
+    if (handleInternalLink(target, event, group())) return
     if (handleTocLink(target, event, markdownEl)) return
     if (handleCalloutToggle(target)) return
     handleTagClick(target)

@@ -1,303 +1,32 @@
-import type { TaskItem } from '../tasks'
-import type {
-  DvAst,
-  DvBinaryOp,
-  DvCell,
-  DvExpr,
-  DvLink,
-  DvPage,
-  DvResult,
-  DvSortSpec,
-  DvSource,
+import { parseInlineExpression } from './parse'
+import { type Snapshot, snapshotFor } from './snapshot'
+import {
+  DataviewError,
+  type DvAst,
+  type DvCell,
+  type DvExternal,
+  type DvLink,
+  type DvPage,
+  type DvProgress,
+  type DvResult,
+  type DvTaskBullet,
+  type DvTaskResult,
 } from './types'
+import { fromInline, type IndexedTask } from './values'
+import { type DataObject, Link, type Literal, Values, Widgets } from './vendor/data-model/value'
+import { Context } from './vendor/expression/context'
+import { type Field, Fields } from './vendor/expression/field'
+import { DEFAULT_FUNCTIONS, type FunctionImpl } from './vendor/expression/functions'
+import {
+  executeCore,
+  executeCoreExtract,
+  type IdentifierMeaning,
+  type Pagerow,
+} from './vendor/query/engine'
+import { DEFAULT_QUERY_SETTINGS } from './vendor/settings'
+import { taskParts } from './task-markdown'
 
-type Scope = Record<string, unknown>
-
-interface Sortable<T> {
-  item: T
-  index: number
-  scope: Scope
-}
-
-interface TaskRow {
-  page: DvPage
-  task: TaskItem
-}
-
-const NUMBER_VALUE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/
-
-export function evaluate(ast: DvAst, pages: readonly DvPage[]): DvResult {
-  if (ast.kind === 'task') return evaluateTasks(ast, pages)
-
-  const filtered = pages.filter(
-    (page) =>
-      matchesSource(ast.source, page) &&
-      (!ast.where || truthy(evalExpr(ast.where, pageScope(page)))),
-  )
-  const sorted = sortItems(filtered, ast.sort, pageScope)
-  const limited = applyLimit(sorted, ast.limit)
-
-  if (ast.kind === 'list') {
-    return {
-      kind: 'list',
-      items: limited.map((page) =>
-        toCell(ast.expr ? projectValue(ast.expr, page, pageScope(page)) : pageLink(page)),
-      ),
-    }
-  }
-
-  const headers = ast.columns.map((col) => col.alias ?? exprLabel(col.expr))
-  if (!ast.withoutId) headers.unshift('File')
-  const rows = limited.map((page) => {
-    const scope = pageScope(page)
-    const cells = ast.columns.map((col) => toCell(projectValue(col.expr, page, scope)))
-    return ast.withoutId ? cells : [pageLink(page), ...cells]
-  })
-  return { kind: 'table', headers, rows }
-}
-
-export function exprLabel(expr: DvExpr): string {
-  switch (expr.type) {
-    case 'literal':
-      return expr.value === null ? 'null' : String(expr.value)
-    case 'field':
-      return expr.path.join('.')
-    case 'call':
-      return `${expr.name}(${expr.args.map(exprLabel).join(', ')})`
-    case 'unary':
-      return `${expr.op} ${exprLabel(expr.expr)}`
-    case 'binary':
-      return `${exprLabel(expr.left)} ${expr.op} ${exprLabel(expr.right)}`
-  }
-}
-
-function evaluateTasks(ast: Extract<DvAst, { kind: 'task' }>, pages: readonly DvPage[]): DvResult {
-  const rows: TaskRow[] = []
-  for (const page of pages) {
-    if (!matchesSource(ast.source, page)) continue
-    for (const task of page.tasks) {
-      if (!ast.where || truthy(evalExpr(ast.where, taskScope(page, task))))
-        rows.push({ page, task })
-    }
-  }
-  const sorted = sortItems(rows, ast.sort, (row) => taskScope(row.page, row.task))
-  const limited = applyLimit(sorted, ast.limit)
-  return {
-    kind: 'task',
-    tasks: limited.map((row) => ({ task: row.task, page: pageLink(row.page) })),
-  }
-}
-
-function sortItems<T>(items: T[], specs: DvSortSpec[], scopeFor: (item: T) => Scope): T[] {
-  if (specs.length === 0) return items
-  return items
-    .map<Sortable<T>>((item, index) => ({ item, index, scope: scopeFor(item) }))
-    .sort((a, b) => compareSortRows(a, b, specs))
-    .map((row) => row.item)
-}
-
-function compareSortRows<T>(a: Sortable<T>, b: Sortable<T>, specs: DvSortSpec[]): number {
-  for (const spec of specs) {
-    const left = evalExpr(spec.expr, a.scope)
-    const right = evalExpr(spec.expr, b.scope)
-    const nullOrder = compareNullsLast(left, right)
-    if (nullOrder !== 0) return nullOrder
-    const cmp = compareKnown(left, right)
-    if (cmp !== 0) return spec.direction === 'desc' ? -cmp : cmp
-  }
-  return a.index - b.index
-}
-
-function compareNullsLast(left: unknown, right: unknown): number {
-  const aNull = left === null || left === undefined
-  const bNull = right === null || right === undefined
-  if (aNull && bNull) return 0
-  if (aNull) return 1
-  if (bNull) return -1
-  return 0
-}
-
-function applyLimit<T>(items: T[], limit: number | undefined): T[] {
-  return limit === undefined ? items : items.slice(0, limit)
-}
-
-function projectValue(expr: DvExpr, page: DvPage, scope: Scope): unknown {
-  return isFieldPath(expr, ['file', 'link']) ? pageLink(page) : evalExpr(expr, scope)
-}
-
-function evalExpr(expr: DvExpr, scope: Scope): unknown {
-  switch (expr.type) {
-    case 'literal':
-      return expr.value
-    case 'field':
-      return resolvePath(scope, expr.path)
-    case 'call':
-      return evalCall(expr.name, expr.args, scope)
-    case 'unary':
-      return !truthy(evalExpr(expr.expr, scope))
-    case 'binary':
-      return evalBinary(expr.op, expr.left, expr.right, scope)
-  }
-}
-
-function evalCall(_name: 'contains', args: DvExpr[], scope: Scope): boolean {
-  const haystack = evalExpr(args[0], scope)
-  const needle = evalExpr(args[1], scope)
-  if (Array.isArray(haystack)) return haystack.some((item) => valuesEqual(item, needle))
-  const scalar = scalarValue(haystack)
-  if (typeof scalar === 'string') return scalar.includes(String(scalarValue(needle) ?? ''))
-  return false
-}
-
-function evalBinary(op: DvBinaryOp, leftExpr: DvExpr, rightExpr: DvExpr, scope: Scope): boolean {
-  if (op === 'and') return truthy(evalExpr(leftExpr, scope)) && truthy(evalExpr(rightExpr, scope))
-  if (op === 'or') return truthy(evalExpr(leftExpr, scope)) || truthy(evalExpr(rightExpr, scope))
-
-  const left = evalExpr(leftExpr, scope)
-  const right = evalExpr(rightExpr, scope)
-  if (op === '=') return valuesEqual(left, right)
-  if (op === '!=') return !valuesEqual(left, right)
-  const nullOrder = compareNullsLast(left, right)
-  if (nullOrder !== 0) return false
-  const cmp = compareKnown(left, right)
-  if (op === '>') return cmp > 0
-  if (op === '<') return cmp < 0
-  if (op === '>=') return cmp >= 0
-  return cmp <= 0
-}
-
-function resolvePath(root: unknown, path: readonly string[]): unknown {
-  let current = root
-  for (const part of path) {
-    if (current === null || current === undefined) return null
-    if (Array.isArray(current) && /^\d+$/.test(part)) {
-      current = current[Number(part)]
-      continue
-    }
-    if (typeof current !== 'object') return null
-    const exact = Object.hasOwn(current, part) ? part : undefined
-    const key =
-      exact ??
-      Object.keys(current).find((candidate) => candidate.toLowerCase() === part.toLowerCase())
-    if (key === undefined) return null
-    current = Reflect.get(current, key)
-  }
-  return current ?? null
-}
-
-function pageScope(page: DvPage): Scope {
-  return { ...page.fields, file: fileObject(page) }
-}
-
-function taskScope(page: DvPage, task: TaskItem): Scope {
-  return { ...page.fields, ...task, task, file: fileObject(page) }
-}
-
-function fileObject(page: DvPage): Scope {
-  return {
-    name: page.name,
-    path: page.path,
-    link: page.link,
-    folder: page.folder,
-    tags: page.tags,
-    tasks: page.tasks,
-  }
-}
-
-function pageLink(page: DvPage): DvLink {
-  return { kind: 'link', path: page.path, target: page.link, label: page.name }
-}
-
-function matchesSource(source: DvSource | undefined, page: DvPage): boolean {
-  if (!source) return true
-  switch (source.type) {
-    case 'tag':
-      return hasTag(page, source.tag)
-    case 'folder':
-      return inFolder(page, source.folder)
-    case 'not':
-      return !matchesSource(source.source, page)
-    case 'binary':
-      return source.op === 'and'
-        ? matchesSource(source.left, page) && matchesSource(source.right, page)
-        : matchesSource(source.left, page) || matchesSource(source.right, page)
-  }
-}
-
-function hasTag(page: DvPage, tag: string): boolean {
-  const wanted = tag.replace(/^#/, '').toLowerCase()
-  return page.tags.some((value) => {
-    const current = value.replace(/^#/, '').toLowerCase()
-    return current === wanted || current.startsWith(`${wanted}/`)
-  })
-}
-
-function inFolder(page: DvPage, folder: string): boolean {
-  const wanted = normalizeFolder(folder)
-  if (wanted === '') return page.folder === ''
-  const current = normalizeFolder(page.folder)
-  return current === wanted || current.startsWith(`${wanted}/`)
-}
-
-function normalizeFolder(folder: string): string {
-  return folder.replace(/^\/+|\/+$/g, '').toLowerCase()
-}
-
-function truthy(value: unknown): boolean {
-  if (value === null || value === undefined) return false
-  if (typeof value === 'boolean') return value
-  if (typeof value === 'number') return value !== 0 && !Number.isNaN(value)
-  if (typeof value === 'string') return value.length > 0
-  if (Array.isArray(value)) return value.length > 0
-  return true
-}
-
-function valuesEqual(left: unknown, right: unknown): boolean {
-  const a = comparableValue(left)
-  const b = comparableValue(right)
-  if (typeof a === 'number' && typeof b === 'number') return Object.is(a, b)
-  return a === b
-}
-
-function compareKnown(left: unknown, right: unknown): number {
-  const a = comparableValue(left)
-  const b = comparableValue(right)
-  if (typeof a === 'number' && typeof b === 'number') return a - b
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })
-}
-
-function comparableValue(value: unknown): unknown {
-  const scalar = scalarValue(value)
-  if (scalar instanceof Date) return scalar.toISOString()
-  if (typeof scalar === 'number') return scalar
-  if (typeof scalar === 'string') {
-    const trimmed = scalar.trim()
-    return NUMBER_VALUE.test(trimmed) ? Number(trimmed) : trimmed
-  }
-  if (typeof scalar === 'boolean') return scalar ? 1 : 0
-  return scalar
-}
-
-function scalarValue(value: unknown): unknown {
-  return isDvLink(value) ? value.target : value
-}
-
-function toCell(value: unknown): DvCell {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  )
-    return value
-  if (isDvLink(value)) return value
-  if (Array.isArray(value)) return value.map(toCell)
-  if (value instanceof Date) return value.toISOString()
-  if (isRecord(value)) return value
-  return String(value)
-}
-
-function isDvLink(value: unknown): value is DvLink {
+export function isDvLink(value: unknown): value is DvLink {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -305,21 +34,280 @@ function isDvLink(value: unknown): value is DvLink {
     value.kind === 'link' &&
     'path' in value &&
     typeof value.path === 'string' &&
+    'label' in value &&
+    typeof value.label === 'string' &&
     'target' in value &&
     typeof value.target === 'string' &&
-    'label' in value &&
-    typeof value.label === 'string'
+    !/^(?:[a-z][a-z\d+.-]*:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(value.path)
   )
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+export function isDvExternal(value: unknown): value is DvExternal {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('kind' in value) ||
+    value.kind !== 'external' ||
+    !('url' in value) ||
+    typeof value.url !== 'string' ||
+    !('label' in value) ||
+    typeof value.label !== 'string'
+  )
+    return false
+  return /^(?:https?:\/\/|mailto:)/i.test(value.url) && URL.canParse(value.url)
 }
 
-function isFieldPath(expr: DvExpr, path: readonly string[]): boolean {
+export function isDvProgress(value: unknown): value is DvProgress {
   return (
-    expr.type === 'field' &&
-    expr.path.length === path.length &&
-    expr.path.every((part, i) => part.toLowerCase() === path[i])
+    typeof value === 'object' &&
+    value !== null &&
+    'kind' in value &&
+    value.kind === 'progress' &&
+    'value' in value &&
+    typeof value.value === 'number' &&
+    Number.isFinite(value.value) &&
+    'max' in value &&
+    typeof value.max === 'number' &&
+    Number.isFinite(value.max) &&
+    value.max > 0
   )
+}
+
+const functions: Record<string, FunctionImpl> = {
+  ...DEFAULT_FUNCTIONS,
+  progress: (_context, value, max = 100) => {
+    const result: DataObject = { kind: 'progress', value, max }
+    if (!isDvProgress(result))
+      throw new DataviewError('progress(value, max) needs numbers and a positive maximum')
+    return result
+  },
+  contains: (context, ...args) => {
+    const [items, search] = args
+    // Opal also accepts bare tag names and case-insensitive tag searches.
+    if (Array.isArray(items) && typeof search === 'string') {
+      const tag = (search.startsWith('#') ? search : `#${search}`).toLowerCase()
+      if (
+        items.some(
+          (item) => typeof item === 'string' && item.startsWith('#') && item.toLowerCase() === tag,
+        )
+      )
+        return true
+    }
+    if (typeof items === 'string' && Values.isObject(search)) return false
+    return DEFAULT_FUNCTIONS.contains(context, ...args)
+  },
+}
+
+function renderLink(link: Link): DvLink {
+  const name = link.path.slice(link.path.lastIndexOf('/') + 1).replace(/\.md$/i, '')
+  const label = link.display ?? (link.subpath ? `${name} > ${link.subpath}` : name)
+  const target = link.obsidianLink().replace(/\.md(?=#|$)/i, '')
+  const result: DvLink = { kind: 'link', path: link.path, target, label }
+  if (link.embed) result.embed = true
+  return result
+}
+
+class Evaluation {
+  readonly snapshot: Snapshot
+  readonly context: Context
+
+  constructor(
+    pages: readonly DvPage[],
+    readonly origin: string,
+  ) {
+    this.snapshot = snapshotFor(pages)
+    const handler = this.snapshot.handlers(origin)
+    this.context = new Context(
+      handler,
+      DEFAULT_QUERY_SETTINGS,
+      { this: origin ? (handler.resolve(origin) ?? {}) : {} },
+      undefined,
+      functions,
+    )
+  }
+
+  // Don't leak Luxon internals, live functions, DOM nodes or executable HTML to either host.
+  cell(value: Literal, depth = 0): DvCell {
+    if (value == null || typeof value === 'function') return null
+    if (typeof value !== 'object') return value
+    if (Values.isLink(value)) return renderLink(this.snapshot.link(value, this.origin))
+    if (Values.isDate(value) || Values.isDuration(value))
+      return Values.toString(value, DEFAULT_QUERY_SETTINGS)
+    if (Values.isWidget(value) && Widgets.isExternalLink(value)) {
+      const external = { kind: 'external', url: value.url, label: value.display ?? value.url }
+      return isDvExternal(external) ? external : external.label
+    }
+    if (depth >= DEFAULT_QUERY_SETTINGS.maxRecursiveRenderDepth) return '…'
+    if (Array.isArray(value)) return value.map((item) => this.cell(item, depth + 1))
+    const result: Record<string, DvCell> = Object.create(null)
+    for (const [key, item] of Object.entries(value)) result[key] = this.cell(item, depth + 1)
+    return result
+  }
+}
+
+export function evaluateInline(expression: string, pages: readonly DvPage[], origin = ''): DvCell {
+  const evaluation = new Evaluation(pages, origin)
+  const value = evaluation.context.evaluate(parseInlineExpression(expression))
+  if (!value.successful) throw new DataviewError(value.error)
+  return evaluation.cell(value.value)
+}
+
+export function inlineValue(value: string, pages: readonly DvPage[], origin = ''): DvCell {
+  const evaluation = new Evaluation(pages, origin)
+  return evaluation.cell(fromInline(value, (link) => evaluation.snapshot.link(link, origin)))
+}
+
+// A projection may overwrite path, file, line or any other DQL field. Keep
+// write authority attached to the original task, outside the query namespace.
+const sourceTask = Symbol('source task')
+type TaskRow = DataObject & { [sourceTask]: IndexedTask }
+
+function taskResult(
+  record: IndexedTask,
+  snapshot: Snapshot,
+  selected: Map<IndexedTask, DataObject>,
+): DvTaskResult {
+  const page = renderLink(Link.file(record.task.path))
+  const resolve = (link: Link) => renderLink(snapshot.link(link, record.task.path))
+  // Walk the original list, not the filtered rows. Plain bullets can be
+  // parents of nested checkboxes but never acquire a write control themselves.
+  function populate(result: DvTaskResult | DvTaskBullet, data: DataObject) {
+    const parts = taskParts('task' in result ? result.task.text : result.text, resolve)
+    if (parts) result.parts = parts
+    const children = data.children as DataObject[]
+    if (children.length)
+      result.children = children.map((child) => {
+        const nested = record.byLine.get(child.line as number)
+        if (nested) return taskNode(nested)
+        const bullet: DvTaskBullet = { text: child.text as string }
+        populate(bullet, child)
+        return bullet
+      })
+  }
+  function taskNode(source: IndexedTask): DvTaskResult {
+    const visual = selected.get(source)?.visual
+    const task = typeof visual === 'string' ? { ...source.task, text: visual } : source.task
+    const result = { task, page }
+    populate(result, source.data)
+    return result
+  }
+  return taskNode(record)
+}
+
+function collectTasks(
+  evaluation: Evaluation,
+  meaning: IdentifierMeaning,
+  rows: DataObject[],
+  groups: DvCell[],
+  out: DvTaskResult[],
+) {
+  if (meaning.type === 'group') {
+    for (const group of rows) {
+      if (!Array.isArray(group.rows)) continue
+      collectTasks(
+        evaluation,
+        meaning.on,
+        group.rows as DataObject[],
+        [...groups, evaluation.cell(group.key)],
+        out,
+      )
+    }
+    return
+  }
+  const selected = new Map(rows.map((row) => [(row as TaskRow)[sourceTask], row]))
+  for (const record of selected.keys()) {
+    if (!record) continue
+    let parent = record.parent
+    while (parent && !selected.has(parent)) parent = parent.parent
+    if (parent) continue
+    const item = taskResult(record, evaluation.snapshot, selected)
+    if (groups.length) item.groups = groups
+    out.push(item)
+  }
+}
+
+export function evaluate(ast: DvAst, pages: readonly DvPage[], origin = ''): DvResult {
+  const evaluation = new Evaluation(pages, origin)
+  const { snapshot, context } = evaluation
+  const { header, operations } = ast
+  const rows: Pagerow[] = []
+  for (const page of snapshot.select(ast.source, origin)) {
+    if (page.csv) {
+      if (header.type !== 'task') {
+        snapshot
+          .csvRows(page)
+          .forEach((data, index) => rows.push({ id: `${page.path}#${index}`, data }))
+      }
+      continue
+    }
+    const { data, tasks } = snapshot.get(page)
+    if (header.type === 'task') {
+      for (const record of tasks.values()) {
+        const task: TaskRow = { ...data, ...record.data, [sourceTask]: record }
+        rows.push({ id: `${page.path}#${record.task.line}`, data: task })
+      }
+    } else rows.push({ id: Link.file(page.path), data })
+  }
+  if (header.type === 'task') {
+    const result = executeCore(rows, context, operations)
+    if (!result.successful) throw new DataviewError(result.error)
+    const tasks: DvTaskResult[] = []
+    collectTasks(
+      evaluation,
+      result.value.idMeaning,
+      result.value.data.map((row) => row.data),
+      [],
+      tasks,
+    )
+    return { kind: 'task', tasks }
+  }
+  // Project by ordinal so repeated headings and hostile aliases never collide.
+  const fields: Record<string, Field> = Object.create(null)
+  if (header.type === 'table')
+    header.fields.forEach((field, index) => {
+      fields[index] = field.field
+    })
+  if (header.type === 'list' && header.format) fields.value = header.format
+  if (header.type === 'calendar') {
+    fields.date = header.field.field
+    fields.link = Fields.indexVariable('file.link')
+  }
+  const result = executeCoreExtract(rows, context, operations, fields)
+  if (!result.successful) throw new DataviewError(result.error)
+  const { data, idMeaning } = result.value
+  switch (header.type) {
+    case 'table': {
+      const headers = header.fields.map((col) => col.name)
+      if (header.showId)
+        headers.unshift(
+          idMeaning.type === 'group' ? idMeaning.name : DEFAULT_QUERY_SETTINGS.tableIdColumnName,
+        )
+      return {
+        kind: 'table',
+        headers,
+        rows: data.map((row) => {
+          const cells = header.fields.map((_, i) => evaluation.cell(row.data[i]))
+          if (header.showId) cells.unshift(evaluation.cell(row.id))
+          return cells
+        }),
+      }
+    }
+    case 'list': {
+      const items = data.map((row) => evaluation.cell(header.format ? row.data.value : row.id))
+      if (header.format && header.showId)
+        return { kind: 'list', items, ids: data.map((row) => evaluation.cell(row.id)) }
+      return { kind: 'list', items }
+    }
+    case 'calendar': {
+      const entries = []
+      for (const {
+        data: { date, link },
+      } of data) {
+        if (!Values.isDate(date) || !Values.isLink(link)) continue
+        const day = date.toISODate()
+        if (day) entries.push({ date: day, page: renderLink(link) })
+      }
+      return { kind: 'calendar', entries }
+    }
+  }
 }

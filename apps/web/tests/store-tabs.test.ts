@@ -1,4 +1,5 @@
 import { emptyCanvas, parseCanvas, serializeCanvas } from '@opal/canvas-ui/file'
+import { parseTasks } from '@opal/core/tasks'
 import { createEffect, createRoot, flush } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveLink } from '../src/metadata/resolve'
@@ -288,6 +289,7 @@ import {
   splitPane,
   state,
   switchToDemoVault,
+  toggleDataviewTask,
   toggleFolder,
   toggleLeft,
   toggleRight,
@@ -1227,6 +1229,86 @@ describe('persisted workspace continuity store', () => {
     expect(leftLines?.[1]).toMatch(/^- \[x\] left target/)
     expect(state.session?.workspace.documents['right.md']?.content).toBe(right)
     expect(activePath()).toBe('right.md')
+  })
+
+  it('writes Dataview tasks to the source draft and rejects stale or detached results', async () => {
+    const adapter = await emptyVault('dataview-task-write')
+    const path = 'source.md'
+    const content = '# Work\r\n- [/] Review draft  📅 2027-01-05\r\n- [ ] Keep this'
+    const dashboard = '```dataview\nTASK\n```'
+    adapter.files.set(path, { content, stat: statFor(content, 1) })
+    adapter.files.set('dashboard.md', { content: dashboard, stat: statFor(dashboard, 1) })
+    await openFile(path, { groupId: 'main', preview: false })
+    const secondary = splitPane('main', 'horizontal', 0.5)
+    if (!secondary) throw new Error('missing secondary pane')
+    await openFile('dashboard.md', { groupId: secondary, preview: false })
+    const [task] = parseTasks(path, content)
+
+    expect(await toggleDataviewTask(task, true, () => true)).toBe(true)
+    const expected = content.replace('[/]', '[x]')
+    expect(state.session?.workspace.documents[path]?.content).toBe(expected)
+    expect(activeDocument(secondary)?.content).toBe(dashboard)
+    expect(await toggleDataviewTask(task, false, () => true)).toBe(false)
+    expect(state.session?.workspace.documents[path]?.content).toBe(expected)
+    const [beforeReplacement] = parseTasks(path, expected)
+    const replacement = expected.replace('Review draft', 'Different task')
+    expect(setDocContent(path, replacement)).toBe(true)
+    expect(await toggleDataviewTask(beforeReplacement, false, () => true)).toBe(false)
+    expect(state.session?.workspace.documents[path]?.content).toBe(replacement)
+
+    const background = 'background.md'
+    adapter.files.set(background, { content, stat: statFor(content, 1) })
+    const [snapshot] = parseTasks(background, content)
+    adapter.deferredReadPaths.add(background)
+    let current = true
+    const taskUpdate = toggleDataviewTask(snapshot, true, () => current)
+    await vi.waitFor(() => expect(adapter.pendingReads.get(background)).toHaveLength(1))
+    current = false
+    adapter.resolveRead(background)
+    expect(await taskUpdate).toBe(false)
+    expect(adapter.files.get(background)?.content).toBe(content)
+    expect(adapter.writes.some((write) => write.path === background)).toBe(false)
+    adapter.deferredReadPaths.delete(background)
+    expect(await toggleDataviewTask(snapshot, true, () => true)).toBe(true)
+    expect(adapter.files.get(background)?.content).toBe(expected)
+    expect(adapter.writes.filter((write) => write.path === background)).toEqual([
+      { path: background, content: expected },
+    ])
+
+    freezeEditorMutations()
+    try {
+      const [fresh] = parseTasks(path, replacement)
+      expect(await toggleDataviewTask(fresh, false, () => true)).toBe(false)
+      expect(state.session?.workspace.documents[path]?.content).toBe(replacement)
+    } finally {
+      unfreezeEditorMutations()
+    }
+  })
+
+  it('rejects Dataview draft and disk writes when vault permission is lost', async () => {
+    const adapter = new TestVault('dataview-task-no-permission', 'fsa')
+    adapter.root.queryPermission = vi.fn(async (): Promise<PermissionState> => 'granted')
+    const path = 'source.md'
+    const background = 'background.md'
+    const content = '- [ ] Keep this'
+    adapter.files.set(path, { content, stat: statFor(content, 1) })
+    await openVault(adapter)
+    await openFile(path, { preview: false })
+    adapter.files.set(background, { content, stat: statFor(content, 1) })
+
+    const [snapshot] = parseTasks(background, content)
+    adapter.deferredReadPaths.add(background)
+    const pending = toggleDataviewTask(snapshot, true, () => true)
+    await vi.waitFor(() => expect(adapter.pendingReads.get(background)).toHaveLength(1))
+    adapter.root.queryPermission = vi.fn(async (): Promise<PermissionState> => 'denied')
+    adapter.resolveRead(background)
+    expect(await pending).toBe(false)
+
+    const [task] = parseTasks(path, content)
+    expect(await toggleDataviewTask(task, true, () => true)).toBe(false)
+    expect(activeDocument()?.content).toBe(content)
+    expect(adapter.files.get(background)?.content).toBe(content)
+    expect(adapter.writes).toEqual([])
   })
 
   it('wraps same-group reorder and cross-pane tab movement without copying documents', async () => {

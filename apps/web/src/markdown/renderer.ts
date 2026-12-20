@@ -1,3 +1,4 @@
+import type { DvPage } from '@opal/core/dataview'
 import type { renderDiagram } from '@opal/diagrams'
 import DOMPurify from 'dompurify'
 import katex from 'katex'
@@ -6,8 +7,11 @@ import footnote from 'markdown-it-footnote'
 import taskLists from 'markdown-it-task-lists'
 import texmath from 'markdown-it-texmath'
 import 'katex/dist/katex.min.css'
+import { DATAVIEW_INFO_RE, type DataviewPages, renderQuery } from '../dataview'
+import type { EmbedMarker, TaskMarker } from '../dataview/render'
 import type { ResolveIndex } from '../metadata/resolve'
 import { highlightCodeBlock } from './codeBlock'
+import { applyInlineDataview, collectInlineDataview, dataviewInlinePlugin } from './dataviewInline'
 import { obsidianPlugin, type RenderContext } from './obsidian'
 import { escapeHtml } from './util'
 
@@ -38,6 +42,7 @@ const md = new MarkdownIt({
   highlight: highlightCodeBlock,
 })
 
+md.use(dataviewInlinePlugin)
 md.use(footnote)
 md.use(taskLists, { enabled: true, label: false })
 md.use(texmath, {
@@ -68,6 +73,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
 })
 
 export interface RenderDeps {
+  markEmbed?: EmbedMarker
   resolve: ResolveIndex
   fromPath: string
   images: Map<string, string>
@@ -79,22 +85,34 @@ interface ParsedDocument {
   env: RenderContext
 }
 
-function parseDocument(body: string, deps: RenderDeps): ParsedDocument {
-  const env: RenderContext = { ...deps }
+function parseDocument(body: string, deps: RenderDeps, dataviewInline = false): ParsedDocument {
+  const env: RenderContext = { ...deps, dataviewInline }
   const tokens = md.parse(normalizeTaskStatus(body), env)
   return { tokens, env }
 }
 
-function renderParsed({ tokens, env }: ParsedDocument): string {
+function renderParsed({ tokens, env }: ParsedDocument, interactive = false): string {
   const html = md.renderer.render(tokens, md.options, env)
   // `eq`/`eqn` come from markdown-it-texmath; keep them so the math survives.
-  return DOMPurify.sanitize(html, { ADD_TAGS: ['eq', 'eqn'] })
+  return DOMPurify.sanitize(html, {
+    ADD_TAGS: ['eq', 'eqn'],
+    FORBID_ATTR: interactive ? [] : ['data-dv-mount', 'data-dv-task'],
+  })
 }
 
 // Editor widgets need a synchronous render, without loading the diagram engine.
-export function renderDocument(body: string, deps: RenderDeps): string {
-  return renderParsed(parseDocument(body, deps))
+export function renderDocument(
+  body: string,
+  deps: RenderDeps,
+  pages?: readonly DvPage[] | null,
+): string {
+  const parsed = parseDocument(body, deps, pages !== undefined)
+  if (pages !== undefined)
+    applyInlineDataview(collectInlineDataview(parsed.tokens), pages, deps.fromPath, deps.markEmbed)
+  return renderParsed(parsed)
 }
+
+export type DataviewMarker = (query: string, line: string | null) => string
 
 // Only actual Markdown fences qualify, never a lookalike <pre> in raw note HTML
 // or another fence's contents.
@@ -102,17 +120,57 @@ export async function renderNoteDocument(
   body: string,
   deps: RenderDeps,
   diagrams = true,
+  pages?: DataviewPages,
+  markDataview?: DataviewMarker,
+  markTask?: TaskMarker,
 ): Promise<string> {
-  const parsed = parseDocument(body, deps)
-  if (!diagrams) return renderParsed(parsed)
-  let render: typeof renderDiagram | undefined
-  for (const token of parsed.tokens) {
-    if (token.type !== 'fence' || !/^\s*(?:opal-)?mermaid(?:\s|$)/i.test(token.info)) continue
-    // A static import would load every Pele diagram type at app startup.
-    render ??= (await import('@opal/diagrams').catch(() => undefined))?.renderDiagram
-    if (!render) break // Offline with an uncached chunk: keep the original fences.
+  const enabled = pages !== undefined
+  const parsed = parseDocument(body, deps, enabled)
+  const inline = enabled ? collectInlineDataview(parsed.tokens) : []
+  let pageList: readonly DvPage[] | null = null
+  if (
+    enabled &&
+    (inline.length ||
+      parsed.tokens.some(
+        (token) => token.type === 'fence' && DATAVIEW_INFO_RE.test(token.info.trim()),
+      ))
+  ) {
+    // All real inline and fenced constructs share a single note snapshot.
     try {
-      const { svg, width, height } = render(token.content)
+      pageList = (await (typeof pages === 'function' ? pages() : pages)) ?? null
+    } catch {
+      // An unavailable vault index shouldn't suppress ordinary note content.
+    }
+    applyInlineDataview(inline, pageList, deps.fromPath, deps.markEmbed)
+  }
+
+  let diagramEngine: typeof renderDiagram | null | undefined
+  for (const token of parsed.tokens) {
+    if (token.type !== 'fence') continue
+    if (enabled && DATAVIEW_INFO_RE.test(token.info.trim())) {
+      const line = token.attrGet('data-line')?.toString() ?? null
+      const stamp = line === null ? '' : ` data-line="${escapeHtml(line)}"`
+      const marker = markDataview
+        ? ` data-dv-mount="${escapeHtml(markDataview(token.content, line))}"`
+        : ''
+      const html = renderQuery(
+        token.content,
+        pageList,
+        deps.fromPath,
+        markDataview ? markTask : undefined,
+        deps.markEmbed,
+      )
+      token.content = `<div class="dv-result"${stamp}${marker}>${html}</div>\n`
+      token.type = 'html_block'
+      continue
+    }
+    if (!diagrams || !/^\s*(?:opal-)?mermaid(?:\s|$)/i.test(token.info)) continue
+    // A static import would load every Pele diagram type at app startup.
+    if (diagramEngine === undefined)
+      diagramEngine = (await import('@opal/diagrams').catch(() => undefined))?.renderDiagram ?? null
+    if (!diagramEngine) continue // Offline with an uncached chunk: keep the original fence.
+    try {
+      const { svg, width, height } = diagramEngine(token.content)
       // Keep SVG in an isolated image, not the note DOM. The generated image
       // still goes through the same HTML sanitizer as everything else.
       const src = `data:image/svg+xml,${encodeURIComponent(svg)}`
@@ -125,5 +183,5 @@ export async function renderNoteDocument(
       // Invalid or unsupported syntax: the normal fence renderer escapes the source.
     }
   }
-  return renderParsed(parsed)
+  return renderParsed(parsed, markDataview !== undefined)
 }

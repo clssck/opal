@@ -1,6 +1,18 @@
-import { type EditorView, ViewPlugin } from '@codemirror/view'
+import { EditorView, ViewPlugin } from '@codemirror/view'
 import { canFormat } from '@opal/core/format'
-import { editorEditorField, editorInfoField, editorLivePreviewField } from 'obsidian'
+import {
+  editorEditorField,
+  editorInfoField,
+  editorLivePreviewField,
+  type MarkdownView,
+} from 'obsidian'
+
+export function paneEditor(pane: MarkdownView) {
+  if (!pane.file || pane.getMode() !== 'source') return
+  const dom = pane.contentEl.querySelector<HTMLElement>('.cm-editor')
+  const view = dom && EditorView.findFromDOM(dom)
+  if (view && editableFile(view) === pane.file) return view
+}
 
 // A palette or toolbar can take focus without changing the source selection.
 // A nested Live Preview editor, however, owns its own independent selection.

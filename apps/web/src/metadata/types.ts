@@ -1,3 +1,5 @@
+import type { NoteMetadata } from '@opal/core/metadata'
+
 // Compact, derived metadata kept per note by the index. Deliberately NOT the
 // note's text — the main-thread store stays content-light; raw content lives
 // only in the worker's search cache.
@@ -19,14 +21,11 @@ export interface LinkRef {
   line: number
 }
 
-export interface FileMeta {
+export interface FileMeta extends NoteMetadata {
   path: string
   /** frontmatter.title -> first H1 -> basename. */
   title: string
-  frontmatter: Record<string, unknown> | null
-  /** Frontmatter plus Dataview inline fields; inline fields override same-name frontmatter keys. */
-  fields: Record<string, unknown>
-  tags: string[]
+  titleFromPath: boolean
   headings: Heading[]
   links: LinkRef[]
 }

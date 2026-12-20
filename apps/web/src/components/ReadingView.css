@@ -135,8 +135,19 @@
   background: color-mix(in srgb, var(--surface) 25%, transparent);
 }
 
-.markdown .dv-table {
+.markdown .dv-result {
+  overflow-wrap: anywhere;
+}
+.markdown .dv-result .internal-link {
+  text-decoration: underline;
+}
+.markdown .dv-table-scroll {
+  max-inline-size: 100%;
   margin: 0 0 1em;
+  overflow-x: auto;
+}
+.markdown .dv-table {
+  margin: 0;
 }
 .markdown .dv-table th {
   background: var(--surface);
@@ -152,6 +163,9 @@
 .markdown .dv-task-source {
   color: var(--text-faint);
   font-size: 0.9em;
+}
+.markdown .dv-empty {
+  color: var(--text-muted);
 }
 .markdown .dv-error {
   margin: 0 0 1em;

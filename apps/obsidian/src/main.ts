@@ -21,6 +21,7 @@ import {
   type TFile,
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
+import { Dataview } from './dataview'
 import { sourceFocus } from './editor'
 import { registerTables } from './tables'
 import { registerToolbar } from './toolbar'
@@ -30,6 +31,7 @@ import { Writing } from './writing'
 export default class OpalPlugin extends Plugin {
   private moduleSettings = readModules(undefined)
   private writing!: Writing
+  private dataview!: Dataview
   private refreshToolbar!: () => void
   private settingsWrites = Promise.resolve()
   private running = false
@@ -46,6 +48,7 @@ export default class OpalPlugin extends Plugin {
     registerTables(this, () => this.running && this.moduleSettings.tables)
     this.refreshToolbar = registerToolbar(this, () => this.moduleSettings)
     this.writing = new Writing(this, saved?.writing, () => this.persistSettings())
+    this.dataview = new Dataview(this, this.moduleSettings.dataview)
 
     // Keep owning the extension when disabled: its source is never Markdown.
     this.registerView(
@@ -161,6 +164,8 @@ export default class OpalPlugin extends Plugin {
       this.canvasRibbon?.toggle(value)
       if (!value) this.canvasPicker?.close()
       this.refreshCanvases(value)
+    } else if (id === 'dataview') {
+      this.dataview.setEnabled(value)
     } else if (id === 'diagrams') {
       for (const update of this.diagrams) update(value)
     } else if (id === 'toolbar' || (id === 'tables' && this.moduleSettings.toolbar)) {

@@ -1,11 +1,12 @@
+import type { FileStat } from '../types'
 import type { GraphMode } from './types'
 
 // Message contract between the metadata client (main thread) and worker.
 export type WorkerRequest =
-  | { type: 'init'; id: number; root: FileSystemDirectoryHandle; vaultId: string }
+  | { type: 'init'; id: number; root: FileSystemDirectoryHandle | 'demo'; vaultId: string }
   | { type: 'pause'; id: number }
   | { type: 'resume'; id: number }
-  | { type: 'update'; id: number; path: string; content: string }
+  | { type: 'update'; id: number; path: string; content: string; stat?: FileStat }
   | { type: 'remove'; id: number; path: string }
   | { type: 'rename'; id: number; from: string; to: string }
   | { type: 'search'; id: number; query: string; limit: number }

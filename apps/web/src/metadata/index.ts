@@ -1,5 +1,7 @@
 import type { DvPage } from '@opal/core/dataview'
 import type { TaskItem } from '@opal/core/tasks'
+import type { FileStat } from '../types'
+import { DEMO_VAULT_ID } from '../vault/demo'
 import type { RequestMessage, WorkerResponseError, WorkerResponseErrorCode } from './protocol'
 import type { Backlink, GraphData, GraphMode, IndexProgress, SearchHit, TagCount } from './types'
 
@@ -40,6 +42,7 @@ export class MetadataClient {
   private readonly worker: Worker
   private seq = 0
   private readonly pending = new Map<number, Pending>()
+  private pendingPages?: Promise<DvPage[]>
   private readonly progressCbs = new Set<(p: IndexProgress) => void>()
   private readonly changeCbs = new Set<() => void>()
   private readonly terminalErrorCbs = new Set<(error: MetadataClientError) => void>()
@@ -68,7 +71,12 @@ export class MetadataClient {
   }
 
   init(root: FileSystemDirectoryHandle, vaultId: string): Promise<{ count: number }> {
-    return this.request<{ count: number }>({ type: 'init', root, vaultId })
+    // WebKit exposes OPFS handles but cannot structured-clone them to a worker.
+    return this.request<{ count: number }>({
+      type: 'init',
+      root: vaultId === DEMO_VAULT_ID ? 'demo' : root,
+      vaultId,
+    })
   }
   pause(): Promise<void> {
     return this.request<void>({ type: 'pause' })
@@ -76,8 +84,8 @@ export class MetadataClient {
   resume(): Promise<void> {
     return this.request<void>({ type: 'resume' })
   }
-  update(path: string, content: string): Promise<void> {
-    return this.request<void>({ type: 'update', path, content })
+  update(path: string, content: string, stat?: FileStat): Promise<void> {
+    return this.request<void>({ type: 'update', path, content, ...(stat && { stat }) })
   }
   remove(path: string): Promise<void> {
     return this.request<void>({ type: 'remove', path })
@@ -101,7 +109,14 @@ export class MetadataClient {
     return this.request<TaskItem[]>({ type: 'tasks' })
   }
   pages(): Promise<DvPage[]> {
-    return this.request<DvPage[]>({ type: 'pages' })
+    // Share a worker transfer across concurrent panes/widgets, but don't retain
+    // a whole vault on the main thread once readers have rendered it.
+    if (this.pendingPages) return this.pendingPages
+    const request = this.request<DvPage[]>({ type: 'pages' }).finally(() => {
+      if (this.pendingPages === request) this.pendingPages = undefined
+    })
+    this.pendingPages = request
+    return request
   }
   /** Vault-wide word completions ranked by an n-gram model; see ./ngram. */
   complete(context: string[], prefix: string, limit = 30): Promise<string[]> {
@@ -173,6 +188,7 @@ export class MetadataClient {
     }
 
     if (msg.type === 'changed') {
+      this.pendingPages = undefined
       for (const cb of this.changeCbs) cb()
     }
   }
@@ -204,6 +220,7 @@ export class MetadataClient {
   private failTerminal(error: MetadataClientError): void {
     if (this.terminalError) return
     this.terminalError = error
+    this.pendingPages = undefined
     for (const cb of this.terminalErrorCbs) {
       try {
         cb(error)

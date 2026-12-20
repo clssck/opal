@@ -1,4 +1,4 @@
-import { EditorView } from '@codemirror/view'
+import type { EditorView } from '@codemirror/view'
 import {
   canRunTable,
   isTableDraft,
@@ -16,16 +16,8 @@ import {
   type Plugin,
   type TFile,
 } from 'obsidian'
-import { editableFile, hasVisibleSource } from './editor'
+import { editableFile, hasVisibleSource, paneEditor } from './editor'
 import { createUniqueFile } from './vault'
-
-function paneEditor(pane: MarkdownView) {
-  // Obsidian calls both editing modes 'source'; the CM field distinguishes them.
-  if (!pane.file || pane.getMode() !== 'source') return
-  const dom = pane.contentEl.querySelector<HTMLElement>('.cm-editor')
-  const view = dom && EditorView.findFromDOM(dom)
-  if (view && editableFile(view) === pane.file) return view
-}
 
 async function saveCsv(plugin: Plugin, file: TFile, csv: string) {
   try {

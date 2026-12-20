@@ -1,8 +1,9 @@
+import dataviewCalendarCss from '@opal/core/dataview/calendar.css?raw'
 import type { ModuleSettings } from '@opal/core/modules'
 import katexCss from 'katex/dist/katex.min.css?inline'
 import readingViewCss from './components/ReadingView.css?raw'
+import dataviewCss from './dataview/table.css?raw'
 import {
-  DATAVIEW_FENCE_RE,
   decorateRenderedTasks,
   renderNoteHtml,
   renderToc,
@@ -29,7 +30,7 @@ interface PrintNotePdfInput {
   content: string
   tree: TFolder | null
   mode: PdfExportMode
-  modules: Pick<ModuleSettings, 'diagrams' | 'toc'>
+  modules: Pick<ModuleSettings, 'dataview' | 'diagrams' | 'toc'>
 }
 
 const PX_TO_MM = 25.4 / 96
@@ -152,6 +153,10 @@ body[data-mode="paginated"] .markdown img.mermaid-diagram {
   pointer-events: none;
 }
 
+.markdown .dv-table-scroll {
+  overflow: visible;
+}
+
 .markdown pre,
 .markdown code,
 .markdown table,
@@ -200,17 +205,15 @@ body[data-mode="paginated"] .markdown img.mermaid-diagram {
 `
 
 export async function printNotePdf(input: PrintNotePdfInput): Promise<void> {
-  const metadata = getMetadata()
-  const pages =
-    DATAVIEW_FENCE_RE.test(input.content) && metadata ? metadata.pages().catch(() => []) : []
   const rendered = await renderNoteHtml(
     {
       content: input.content,
       path: input.path,
       tree: input.tree,
       diagrams: input.modules.diagrams,
+      dataview: input.modules.dataview,
     },
-    pages,
+    () => getMetadata()?.pages(),
   )
 
   const iframe = document.createElement('iframe')
@@ -257,6 +260,8 @@ function printDocumentHtml(path: string, mode: PdfExportMode, html: string): str
 <meta charset="utf-8">
 <title>${escapeHtml(path)} PDF export</title>
 <style>${readingViewCss}</style>
+<style>${dataviewCss}</style>
+<style>${dataviewCalendarCss}</style>
 <style>${absolutizeCssUrls(katexCss, document.baseURI)}</style>
 <style>${EXPORT_CSS}</style>
 </head>

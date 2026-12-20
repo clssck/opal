@@ -1,7 +1,7 @@
 import { splitFrontmatter } from './frontmatter'
+import { forEachMarkdownLine, maskInlineCode, transformInlineCode } from './markdownLines'
 
-// Canonical task primitives. Deliberately light (only imports the frontmatter
-// splitter) so the store and worker can use it without pulling in markdown-it.
+// Canonical task primitives, usable by the store and worker without markdown-it.
 
 export type TaskPriority = 'highest' | 'high' | 'medium' | 'low' | 'lowest' | 'none'
 
@@ -30,7 +30,6 @@ export interface TaskItem {
 // A task line as markdown-it-task-lists renders it: a list item (optionally
 // nested / in a blockquote) whose content starts with "[ ] " / "[x] ".
 const TASK_LINE = /^([ \t>]*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX/-])(\] .*)$/
-const FENCE = /^\s*(```|~~~)/
 
 const DATE = '(\\d{4}-\\d{2}-\\d{2})'
 const DUE_RE = new RegExp(`📅\\s*${DATE}`)
@@ -39,7 +38,7 @@ const SCHEDULED_RE = new RegExp(`⏳\\s*${DATE}`)
 const START_RE = new RegExp(`🛫\\s*${DATE}`)
 const CREATED_RE = new RegExp(`➕\\s*${DATE}`)
 const RECUR_RE = /🔁\s*([^📅✅⏳🛫➕🔺⏫🔼🔽⏬\n]+)/u
-const TAG_RE = /(?:^|\s)#([\w/-]+)/g
+const TAG_RE = /(?:^|\s)#([\p{L}\p{N}\p{M}_/-]+)/gu
 const DONE_STRIP = /\s*✅\s*\d{4}-\d{2}-\d{2}/
 
 const PRIORITIES: [string, TaskPriority][] = [
@@ -78,31 +77,22 @@ export interface TaskLine {
   status: TaskStatus
 }
 
+function visitTaskLines(
+  content: string,
+  visit: (line: number, status: TaskStatus, match: RegExpExecArray) => void,
+): void {
+  const { body, lineOffset } = splitFrontmatter(content)
+  forEachMarkdownLine(body, (raw, index) => {
+    const m = TASK_LINE.exec(raw)
+    if (m) visit(lineOffset + index, statusFromChar(m[2]), m)
+  })
+}
+
 // Task lines in document order, skipping frontmatter and fenced code so the
 // index lines up 1:1 with the checkboxes markdown-it-task-lists renders.
 export function scanTaskLines(content: string): TaskLine[] {
-  const { body, lineOffset: base } = splitFrontmatter(content)
-
-  const lines = body.split('\n')
   const out: TaskLine[] = []
-  let fence = ''
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    const f = FENCE.exec(line)
-    if (f) {
-      if (!fence) fence = f[1]
-      else if (line.trimStart().startsWith(fence)) fence = ''
-      continue
-    }
-    if (fence) continue
-    const m = TASK_LINE.exec(line)
-    if (m)
-      out.push({
-        line: base + i,
-        checked: m[2].toLowerCase() === 'x',
-        status: statusFromChar(m[2]),
-      })
-  }
+  visitTaskLines(content, (line, status) => out.push({ line, checked: status === 'done', status }))
   return out
 }
 
@@ -178,47 +168,62 @@ export interface TaskMeta {
 
 // Parse the Obsidian-Tasks emoji metadata out of a task's text-after-checkbox.
 export function parseTaskMeta(raw: string): TaskMeta {
+  const masked = maskInlineCode(raw)
   let priority: TaskPriority = 'none'
   for (const [emoji, level] of PRIORITIES) {
-    if (raw.includes(emoji)) {
+    if (masked.includes(emoji)) {
       priority = level
       break
     }
   }
   const tags: string[] = []
   TAG_RE.lastIndex = 0
-  for (let m = TAG_RE.exec(raw); m; m = TAG_RE.exec(raw)) {
-    if (/[A-Za-z_/-]/.test(m[1])) tags.push(m[1])
+  for (let m = TAG_RE.exec(masked); m; m = TAG_RE.exec(masked)) {
+    if (/[\p{L}_/-]/u.test(m[1])) tags.push(m[1])
   }
-  const text = raw
-    .replace(/[📅✅⏳🛫➕]\s*\d{4}-\d{2}-\d{2}/gu, '')
-    .replace(/🔁\s*[^📅✅⏳🛫➕🔺⏫🔼🔽⏬\n]*/gu, '')
-    .replace(/[🔺⏫🔼🔽⏬]/gu, '')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim()
+  const text = transformInlineCode(
+    raw,
+    (plain) =>
+      plain
+        .replace(/[📅✅⏳🛫➕]\s*\d{4}-\d{2}-\d{2}/gu, '')
+        .replace(/🔁\s*[^📅✅⏳🛫➕🔺⏫🔼🔽⏬\n]*/gu, '')
+        .replace(/[🔺⏫🔼🔽⏬]/gu, '')
+        .replace(/[ \t]{2,}/g, ' '),
+    (code) => code,
+  ).trim()
   return {
     text,
-    due: DUE_RE.exec(raw)?.[1],
-    done: DONE_RE.exec(raw)?.[1],
-    scheduled: SCHEDULED_RE.exec(raw)?.[1],
-    start: START_RE.exec(raw)?.[1],
-    created: CREATED_RE.exec(raw)?.[1],
-    recurring: RECUR_RE.exec(raw)?.[1]?.trim(),
+    due: DUE_RE.exec(masked)?.[1],
+    done: DONE_RE.exec(masked)?.[1],
+    scheduled: SCHEDULED_RE.exec(masked)?.[1],
+    start: START_RE.exec(masked)?.[1],
+    created: CREATED_RE.exec(masked)?.[1],
+    recurring: RECUR_RE.exec(masked)?.[1]?.trim(),
     priority,
     tags,
   }
 }
 
+function taskItem(
+  path: string,
+  line: number,
+  status: TaskStatus,
+  match: RegExpExecArray,
+): TaskItem {
+  const raw = match[3].slice(2)
+  return { path, line, checked: status === 'done', status, raw, ...parseTaskMeta(raw) }
+}
+
+// For metadata indexes which already walk non-fenced lines with absolute positions.
+export function parseTaskLine(path: string, line: number, text: string): TaskItem | undefined {
+  const match = TASK_LINE.exec(text)
+  if (match) return taskItem(path, line, statusFromChar(match[2]), match)
+}
+
 // Every task in a file, with parsed metadata, aligned to scanTaskLines indices.
 export function parseTasks(path: string, content: string): TaskItem[] {
-  const lines = content.split('\n')
   const out: TaskItem[] = []
-  for (const { line, checked, status } of scanTaskLines(content)) {
-    const m = TASK_LINE.exec(lines[line])
-    if (!m) continue
-    const raw = m[3].slice(2)
-    out.push({ path, line, checked, status, raw, ...parseTaskMeta(raw) })
-  }
+  visitTaskLines(content, (line, status, m) => out.push(taskItem(path, line, status, m)))
   return out
 }
 

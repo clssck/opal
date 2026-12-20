@@ -13,6 +13,12 @@ export const modules = [
       'Navigate Markdown tables with Tab and Enter, format cells and calculate formulas.',
   },
   {
+    id: 'dataview',
+    name: 'Dataview',
+    description:
+      'Run inline queries and show live tables, lists, tasks and calendars. Note JavaScript stays off.',
+  },
+  {
     id: 'toc',
     name: 'Table of contents',
     description: 'Build linked outlines from note headings.',

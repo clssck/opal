@@ -71,6 +71,9 @@ export function markdownExtension(codeLanguages: readonly LanguageDescription[] 
 // live preview can re-resolve links without a document or selection change.
 export const vaultTreeChanged = StateEffect.define<null>()
 
+// Invalidates Dataview decorations when the module or vault index availability changes.
+export const dataviewConfigurationChanged = StateEffect.define<null>()
+
 export const autoClosingBrackets: Extension = [
   Prec.highest(
     EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '<'] } }]),

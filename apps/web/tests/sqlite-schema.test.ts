@@ -38,8 +38,8 @@ class FakeDb {
 }
 
 describe('ensureSchemaVersion', () => {
-  it('rebuilds an old cache before schema statements can use new columns', () => {
-    const db = new FakeDb('3')
+  it.each(['3', '4', '5'])('rebuilds a cache with stale metadata (schema %s)', (version) => {
+    const db = new FakeDb(version)
 
     ensureSchemaVersion(db as unknown as Database)
 

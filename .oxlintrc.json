@@ -45,6 +45,7 @@
   "ignorePatterns": [
     "**/dist/**",
     "**/node_modules/**",
+    "packages/core/src/dataview/vendor/**",
     "assets/**",
     "fixtures/**",
     "**/*.generated.ts"

@@ -1,7 +1,8 @@
-import { parseTasks } from '@opal/core/tasks'
+import { localCsvPaths, parseDataviewPage } from '@opal/core/metadata'
 import sqlite3InitModule, { type Database } from '@sqlite.org/sqlite-wasm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseMarkdown } from '../src/metadata/parse'
+import { csvSnapshots } from '../src/metadata/sqlite/csv'
 import { SCHEMA_SQL } from '../src/metadata/sqlite/schema'
 import {
   finalizeWriteStatements,
@@ -25,14 +26,15 @@ afterEach(() => {
   db.close()
 })
 
-function index(path: string, content: string): void {
+function index(path: string, content: string, mtime = 1): void {
+  const meta = parseMarkdown(path, content)
   refreshNote(stmts, {
     path,
-    mtime: 1,
-    size: content.length,
+    mtime,
+    size: new Blob([content]).size,
     content,
-    meta: parseMarkdown(path, content),
-    tasks: parseTasks(path, content),
+    meta,
+    tasks: meta.tasks,
   })
 }
 
@@ -96,6 +98,114 @@ describe('index writes', () => {
         tags: '[]',
       },
     ])
+  })
+
+  it('stores the same query fields, tags and task locations as direct Dataview parsing', () => {
+    const path = 'Demos/Types.Md'
+    const content = [
+      '---',
+      'Rate: 1',
+      'active: true',
+      'nested: {list: [1, null, .nan, true]}',
+      'tags: ["#project"]',
+      '---',
+      'Rate:: 5',
+      '__proto__:: independent',
+      '~~~~',
+      '~~~',
+      '- [ ] hidden #hidden',
+      '~~~~',
+      '# Tasks',
+      '- [x] visible #kept ✅ 2026-10-01 [effort:: 3] ^block',
+      '  continued with [[Other#^anchor|label]]',
+      '  - [!] nested',
+    ].join('\n')
+    index(path, content)
+
+    const page = parseDataviewPage(path, content)
+    const [{ fields, frontmatter, dv_meta }] = rows(
+      'SELECT fields, frontmatter, dv_meta FROM notes',
+    )
+    expect(JSON.parse(String(fields))).toEqual(page.fields)
+    expect(JSON.parse(String(frontmatter))).toEqual(page.frontmatter)
+    expect(JSON.parse(String(dv_meta))).toEqual(
+      JSON.parse(
+        JSON.stringify({
+          outlinks: page.outlinks,
+          lists: page.lists,
+          inline: page.inline,
+        }),
+      ),
+    )
+    expect(rows('SELECT tag FROM tags ORDER BY rowid').map(({ tag }) => tag)).toEqual(page.tags)
+    expect(rows('SELECT path, line, status, done FROM tasks')).toEqual(
+      page.tasks.map(({ path, line, status, done }) => ({ path, line, status, done })),
+    )
+  })
+
+  it('preserves the first observed timestamp and stores byte size across edits', () => {
+    index('É.md', 'prior', 100)
+    index('É.md', '📚', 200)
+    expect(rows('SELECT ctime, mtime, size FROM notes')).toEqual([
+      { ctime: 100, mtime: 200, size: 4 },
+    ])
+  })
+
+  it('reads only requested CSV content, reuses unchanged content and evicts deleted rows', async () => {
+    const files = new Map([
+      ['Data/List.CSV', { content: 'name,rank\nlocal,1', mtime: 10 }],
+      ['List.CSV', { content: 'name,rank\nfallback,3', mtime: 20 }],
+      ['Unrelated.csv', { content: 'name,rank\nignore,9', mtime: 10 }],
+    ])
+    const reads: string[] = []
+    function directory(prefix = ''): FileSystemDirectoryHandle {
+      return {
+        async getDirectoryHandle(name: string) {
+          return directory(`${prefix}${name}/`)
+        },
+        async getFileHandle(name: string) {
+          const path = prefix + name
+          const record = files.get(path)
+          if (!record) throw new DOMException('missing', 'NotFoundError')
+          const { content, mtime } = record
+          return {
+            async getFile() {
+              return {
+                lastModified: mtime,
+                size: content.length,
+                async text() {
+                  reads.push(path)
+                  return content
+                },
+              }
+            },
+          }
+        },
+      } as unknown as FileSystemDirectoryHandle
+    }
+    const root = directory()
+    const sources = [
+      localCsvPaths('List.CSV', 'Data/Source.md'),
+      localCsvPaths('https://remote/List.CSV', 'Other.md'),
+    ]
+    const snapshots = () => csvSnapshots(db, root, sources, () => true)
+
+    expect(await snapshots()).toMatchObject([
+      { path: 'Data/List.CSV', csv: [{ name: 'local', rank: '1' }] },
+    ])
+    expect(await snapshots()).toHaveLength(1)
+    expect(reads).toEqual(['Data/List.CSV'])
+
+    files.set('Data/List.CSV', { content: 'name,rank\nnewer,2', mtime: 11 })
+    expect(await snapshots()).toMatchObject([{ csv: [{ name: 'newer', rank: '2' }] }])
+    files.delete('Data/List.CSV')
+    expect(await snapshots()).toMatchObject([
+      { path: 'List.CSV', csv: [{ name: 'fallback', rank: '3' }] },
+    ])
+    expect(rows('SELECT path FROM csv_snapshots')).toEqual([{ path: 'List.CSV' }])
+    expect(reads).toEqual(['Data/List.CSV', 'Data/List.CSV', 'List.CSV'])
+    expect(rows('SELECT path FROM notes')).toEqual([])
+    expect(rows('SELECT src FROM links')).toEqual([])
   })
 
   it('replaces a note’s rows on re-index instead of accumulating them', () => {

@@ -1,0 +1,129 @@
+import type { DvPage } from '@opal/core/dataview'
+import {
+  dataviewNote,
+  dataviewPath,
+  localCsvPaths,
+  parseCsvPage,
+  parseMetadata,
+} from '@opal/core/metadata'
+import type { TFile, Vault } from 'obsidian'
+import { VaultIndex } from './vaultIndex'
+
+const pathOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const BATCH_MS = 32
+
+// Parsed metadata contains JSON-safe values. Compare without retaining the source
+// or allocating serialized copies on every edit.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a)) {
+    return (
+      Array.isArray(b) && a.length === b.length && a.every((value, i) => sameValue(value, b[i]))
+    )
+  }
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(b)) return false
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  let count = 0
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue
+    if (!Object.hasOwn(right, key) || !sameValue(left[key], right[key])) return false
+    count++
+  }
+  for (const key in right) {
+    if (Object.hasOwn(right, key) && --count < 0) return false
+  }
+  return true
+}
+
+export class DataviewIndex extends VaultIndex<DvPage> {
+  private readonly sources = new Map<string, string[]>()
+  private readonly candidates = new Set<string>()
+
+  constructor(
+    vault: Vault,
+    private readonly onUpdate: (pages: readonly DvPage[]) => void,
+  ) {
+    super(vault, BATCH_MS)
+  }
+
+  stop(): void {
+    super.stop()
+    this.sources.clear()
+    this.candidates.clear()
+  }
+
+  protected parse(file: TFile, text: string, previous?: DvPage): DvPage {
+    const { path } = file
+    if (previous && previous.path !== path) this.remove(previous)
+    let page: DvPage
+    if (file.extension.toLowerCase() === 'csv') {
+      page = parseCsvPage(path, text)
+    } else {
+      const metadata = parseMetadata(text, undefined, path)
+      const sources = this.sources.get(path)
+      if (metadata.csvSources.length) {
+        if (!sameValue(sources, metadata.csvSources)) {
+          this.sources.set(path, metadata.csvSources)
+          this.refreshExtras()
+        }
+      } else if (this.sources.delete(path)) {
+        this.refreshExtras()
+      }
+      page = dataviewNote(path, metadata)
+    }
+    if (file.stat) {
+      const { ctime, mtime, size } = file.stat
+      Object.assign(page, { ctime, mtime, size })
+    }
+    return previous && sameValue(previous, page) ? previous : page
+  }
+
+  protected move(page: DvPage, file: TFile): DvPage {
+    const { path } = file
+    if (page.path === path) return page
+    const sources = this.sources.get(page.path)
+    if (sources) {
+      this.sources.delete(page.path)
+      this.sources.set(path, sources)
+      this.refreshExtras()
+    }
+    return {
+      ...page,
+      ...dataviewPath(path),
+      tasks: page.tasks.length ? page.tasks.map((task) => ({ ...task, path })) : page.tasks,
+    }
+  }
+
+  protected remove(page: DvPage): void {
+    if (this.sources.delete(page.path)) this.refreshExtras()
+  }
+
+  protected tracksExtra(path: string): boolean {
+    return this.candidates.has(path)
+  }
+
+  protected extraFiles(vault: Vault): Set<TFile> {
+    this.candidates.clear()
+    const files = new Set<TFile>()
+    for (const [origin, sources] of this.sources) {
+      for (const source of sources) {
+        let found = false
+        for (const path of localCsvPaths(source, origin)) {
+          this.candidates.add(path)
+          if (found) continue
+          const file = vault.getFileByPath(path)
+          if (file) {
+            files.add(file)
+            found = true
+          }
+        }
+      }
+    }
+    return files
+  }
+
+  protected publish(entries: IterableIterator<DvPage>): void {
+    this.onUpdate([...entries].sort((a, b) => pathOrder.compare(a.path, b.path)))
+  }
+}

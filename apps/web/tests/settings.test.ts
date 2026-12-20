@@ -20,7 +20,14 @@ type NumericSetting =
 type StringSetting = 'snippetsPath' | 'fontUi' | 'fontText' | 'fontMono'
 
 const validStoredSettings: OpalSettings = {
-  modules: { canvas: true, diagrams: false, tables: false, toolbar: false, toc: false },
+  modules: {
+    canvas: true,
+    diagrams: false,
+    tables: false,
+    toolbar: false,
+    dataview: false,
+    toc: false,
+  },
   accent: 'lavender',
   iconTheme: 'vscode-icons',
   snippetsPath: 'config/snippets.yaml',
@@ -70,6 +77,7 @@ describe('parseStoredSettings', () => {
       diagrams: true,
       tables: true,
       toolbar: true,
+      dataview: true,
       toc: true,
     })
     const parsed = parseStoredSettings({
@@ -82,6 +90,7 @@ describe('parseStoredSettings', () => {
       diagrams: true,
       tables: true,
       toolbar: true,
+      dataview: true,
       toc: true,
     })
   })

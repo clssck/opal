@@ -1,0 +1,231 @@
+.dv-calendar {
+  --dv-cal-bg: var(--background-primary, var(--bg, Canvas));
+  --dv-cal-panel: var(--background-secondary, var(--bg-alt, Canvas));
+  --dv-cal-text: var(--text-normal, var(--text, CanvasText));
+  --dv-cal-muted: var(--text-muted, GrayText);
+  --dv-cal-line: var(--background-modifier-border, var(--border, GrayText));
+  --dv-cal-hover: var(--background-modifier-hover, var(--surface-hover, ButtonFace));
+  --dv-cal-accent: var(--interactive-accent, var(--accent, Highlight));
+  --dv-cal-on-accent: var(--text-on-accent, var(--on-accent, HighlightText));
+  --dv-cal-link: var(--link-color, var(--link, LinkText));
+  --dv-cal-radius: var(--radius-m, var(--radius, 6px));
+  display: grid;
+  gap: 0.6em;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-block: 0.6em;
+  color: var(--dv-cal-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.dv-calendar.dv-calendar-live {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-items: start;
+}
+
+.dv-calendar .dv-cal-picker,
+.dv-calendar .dv-cal-agenda {
+  min-inline-size: 0;
+  border: 1px solid var(--dv-cal-line);
+  border-radius: var(--dv-cal-radius);
+  background: var(--dv-cal-bg);
+}
+
+.dv-calendar .dv-cal-picker {
+  padding: 0.45em;
+  background: var(--dv-cal-panel);
+}
+
+.dv-calendar .dv-cal-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25em 0.5em;
+  margin-block-end: 0.4em;
+  padding-inline: 0.3em;
+}
+
+.dv-calendar .dv-cal-heading > strong {
+  font-size: 1.05em;
+}
+
+.dv-calendar .dv-cal-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25em;
+}
+
+.dv-calendar .dv-cal-grid {
+  inline-size: 100%;
+  margin: 0;
+  border: 0;
+  border-collapse: separate;
+  border-spacing: 1px;
+  table-layout: fixed;
+}
+
+.dv-calendar .dv-cal-grid :is(th, td),
+.dv-calendar .dv-cal-grid tbody tr:nth-child(even) td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.dv-calendar .dv-cal-grid th {
+  padding-block-end: 0.2em;
+  color: var(--dv-cal-muted);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+.dv-calendar .dv-cal-nav button,
+.dv-calendar .dv-cal-grid .dv-cal-day {
+  box-sizing: border-box;
+  min-block-size: 2.45em;
+  block-size: auto;
+  border: 1px solid transparent;
+  border-radius: var(--dv-cal-radius);
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.dv-calendar .dv-cal-nav button {
+  min-inline-size: 2.3em;
+  padding: 0.1em 0.45em;
+  border-color: var(--dv-cal-line);
+  background: var(--dv-cal-bg);
+}
+
+.dv-calendar .dv-cal-nav button:disabled {
+  color: var(--dv-cal-muted);
+  cursor: default;
+}
+
+.dv-calendar .dv-cal-grid .dv-cal-day {
+  display: grid;
+  inline-size: 100%;
+  place-items: center;
+  align-content: center;
+  padding: 0.1em 0;
+  line-height: 1.1;
+}
+
+.dv-calendar .dv-cal-grid time.dv-cal-day {
+  cursor: inherit;
+}
+
+.dv-calendar .dv-cal-day > span {
+  color: var(--dv-cal-accent);
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  line-height: 0.8;
+}
+
+.dv-calendar .dv-cal-day[aria-current='date'] {
+  border-color: var(--dv-cal-accent);
+  font-weight: 700;
+}
+
+.dv-calendar .dv-cal-nav button:not(:disabled):hover,
+.dv-calendar button.dv-cal-day:not([aria-pressed='true']):hover,
+.dv-calendar .dv-cal-agenda .internal-link:hover {
+  background: var(--dv-cal-hover);
+}
+
+.dv-calendar button.dv-cal-day[aria-pressed='true'] {
+  background: var(--dv-cal-accent);
+  color: var(--dv-cal-on-accent);
+  font-weight: 700;
+}
+
+.dv-calendar .dv-cal-day[aria-pressed='true'] > span {
+  color: inherit;
+}
+
+.dv-calendar :is(button, a):focus-visible {
+  outline: 2px solid var(--dv-cal-text);
+  outline-offset: -2px;
+}
+
+.dv-calendar button.dv-cal-day[aria-pressed='true']:focus-visible {
+  outline-color: var(--dv-cal-on-accent);
+}
+
+.dv-calendar-live .dv-cal-agenda {
+  max-block-size: 19em;
+  overflow: auto;
+  scroll-padding-block: 0.35em;
+}
+
+.dv-calendar .dv-cal-group {
+  display: grid;
+  gap: 0.15em;
+  padding: 0.55em;
+}
+
+.dv-calendar .dv-cal-group + .dv-cal-group {
+  border-block-start: 1px solid var(--dv-cal-line);
+}
+
+.dv-calendar .dv-cal-group > time {
+  padding: 0.2em 0.35em;
+  color: var(--dv-cal-muted);
+  font-size: 0.86em;
+  font-weight: 600;
+}
+
+.dv-calendar .dv-cal-agenda .internal-link {
+  display: block;
+  padding: 0.2em 0.35em;
+  border-radius: var(--dv-cal-radius);
+  color: var(--dv-cal-link);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.dv-calendar .dv-cal-empty {
+  padding: 0.4em;
+  color: var(--dv-cal-muted);
+}
+
+.dv-calendar .dv-cal-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media print {
+  .dv-calendar,
+  .dv-calendar.dv-calendar-live {
+    display: block;
+  }
+
+  .dv-calendar .dv-cal-picker {
+    margin-block-end: 0.6em;
+    break-inside: avoid;
+  }
+
+  .dv-calendar .dv-cal-nav {
+    display: none;
+  }
+
+  .dv-calendar-live .dv-cal-agenda {
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .dv-calendar .dv-cal-group > time {
+    break-after: avoid;
+  }
+}

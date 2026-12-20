@@ -1,5 +1,6 @@
+import { frontmatterTags, parseFrontmatter } from '@opal/core/metadata'
 import { describe, expect, it } from 'vitest'
-import { frontmatterTags, parseFrontmatter, parseMarkdown, slugify } from '../src/metadata/parse'
+import { parseMarkdown, slugify } from '../src/metadata/parse'
 
 describe('parseFrontmatter', () => {
   it('parses a YAML mapping and reports the body line offset', () => {
@@ -58,6 +59,32 @@ describe('parseMarkdown links and tags', () => {
     expect(meta.links.find((l) => l.target === 'notalink')).toBeUndefined()
     expect(meta.links.some((l) => l.target.includes('example.com'))).toBe(false)
     expect(meta.links.some((l) => l.target === './Other.md')).toBe(true)
+  })
+
+  it('keeps headings, link targets and line offsets after excluding code examples', () => {
+    const parsed = parseMarkdown(
+      'folder/Example.MD',
+      [
+        '---',
+        'tags: ["#one"]',
+        '---',
+        '````md',
+        '```',
+        '# Hidden',
+        '[[Hidden]] #hidden',
+        '````',
+        '# Shown',
+        '`` ` [[Not a link]] #code `` followed by ![[Pic.png|Caption]] #two',
+        '[A note](./A%20note.md#Title)',
+      ].join('\n'),
+    )
+    expect(parsed.title).toBe('Shown')
+    expect(parsed.tags).toEqual(['one', 'two'])
+    expect(parsed.headings).toEqual([{ level: 1, line: 8, slug: 'shown', text: 'Shown' }])
+    expect(parsed.links).toEqual([
+      { target: 'Pic.png', display: 'Caption', embed: true, line: 9 },
+      { target: './A note.md', display: 'A note', embed: false, line: 10 },
+    ])
   })
 })
 

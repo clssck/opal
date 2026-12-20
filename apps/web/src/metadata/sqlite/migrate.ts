@@ -21,6 +21,7 @@ export function ensureSchemaVersion(db: Database): void {
     DROP TABLE IF EXISTS tasks;
     DROP TABLE IF EXISTS notes_fts;
     DROP TABLE IF EXISTS notes;
+    DROP TABLE IF EXISTS csv_snapshots;
     DROP TABLE IF EXISTS meta_kv;
   `)
   db.exec(SCHEMA_SQL)

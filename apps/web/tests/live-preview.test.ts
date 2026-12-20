@@ -17,7 +17,7 @@ vi.mock('../src/store', () => ({
   openFile: vi.fn(),
   openFileAtHeading: vi.fn(),
   setOverlay: vi.fn(),
-  state: { indexVersion: 0, snippets: [] },
+  state: { indexVersion: 0, snippets: [], settings: { modules: { dataview: true, tables: true } } },
   vaultTree: () => tree.current,
 }))
 

@@ -1,0 +1,265 @@
+/// <reference types="bun" />
+import type { DvPage } from '@opal/core/dataview'
+import { afterEach, expect, test, vi } from 'bun:test'
+import type { Vault } from 'obsidian'
+import { DataviewIndex } from '../src/dataviewIndex'
+import { FakeVault } from './fakeVault'
+
+const indexes: DataviewIndex[] = []
+
+afterEach(() => {
+  for (const index of indexes.splice(0)) index.stop()
+  vi.useRealTimers()
+})
+
+function fixture() {
+  vi.useFakeTimers()
+  const vault = new FakeVault()
+  const snapshots: (readonly DvPage[])[] = []
+  const index = new DataviewIndex(vault as unknown as Vault, (pages) => {
+    snapshots.push(pages)
+  })
+  indexes.push(index)
+  return { vault, index, snapshots }
+}
+
+test('publishes the initial snapshot once all Markdown has loaded, in natural path order', async () => {
+  const { vault, index, snapshots } = fixture()
+  vault.create('Note 10.md', '---\nrating: 10\n---\n')
+  vault.create('note 2.MD', '---\nrating: 2\n---\n')
+  vault.create('ignored.txt', '---\nrating: 1\n---\n')
+  const slow = vault.holdRead('note 2.MD')
+
+  index.start()
+  index.start()
+  expect(vault.reads).toEqual([])
+  await vi.runAllTimersAsync()
+  expect(vault.reads).toEqual(['Note 10.md', 'note 2.MD'])
+  expect(snapshots).toEqual([])
+
+  slow()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(1)
+  expect(snapshots[0].map((page) => [page.path, page.fields.rating])).toEqual([
+    ['note 2.MD', 2],
+    ['Note 10.md', 10],
+  ])
+})
+
+test('publishes an empty initial vault without notifications for irrelevant files', async () => {
+  const { vault, index, snapshots } = fixture()
+  index.start()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toEqual([[]])
+
+  const image = vault.create('asset.png', '')
+  vault.rename(image, 'pic.png')
+  vault.delete(image)
+  await vi.runAllTimersAsync()
+  expect(vault.reads).toEqual([])
+  expect(snapshots).toEqual([[]])
+})
+
+test('batches edits, skips unchanged metadata, and does not reread neighboring notes', async () => {
+  const { vault, index, snapshots } = fixture()
+  const file = vault.create('book.md', '---\nrating: 1\n---\n')
+  const neighbor = vault.create('other.md', 'untouched')
+  index.start()
+  await vi.runAllTimersAsync()
+
+  vault.modify(file, '---\nrating: 2\n---\n')
+  vault.modify(file, '---\nrating: 3\nauthor: {names: [Ada, Grace]}\n---\n')
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(2)
+  expect(snapshots[1][0].fields).toEqual({ rating: 3, author: { names: ['Ada', 'Grace'] } })
+  expect(snapshots[1][1]).toBe(snapshots[0][1])
+  expect(vault.reads).toEqual(['book.md', 'other.md', 'book.md'])
+
+  vault.modify(file, '---\nauthor: {names: [Ada, Grace]}\nrating: 3\n---\nOther prose.')
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(2)
+  vault.delete(file)
+  vault.delete(neighbor)
+  await vi.runAllTimersAsync()
+  expect(snapshots.slice(2)).toEqual([[]])
+  expect(vault.reads).toEqual(['book.md', 'other.md', 'book.md', 'book.md'])
+})
+
+test('remaps descendants and task paths on folder moves without rereading them', async () => {
+  const { vault, index, snapshots } = fixture()
+  vault.create('Moved-sibling/keep.md', 'untouched')
+  index.start()
+  await vi.runAllTimersAsync()
+  const file = vault.createFolder('Old', 'Nested/Note.md', '- [ ] Follow up')
+  await vi.runAllTimersAsync()
+  const original = snapshots[1].find((page) => page.path === file.path)
+
+  vault.renameFolder('Old', 'Moved')
+  await vi.runAllTimersAsync()
+  const moved = snapshots[2].find((page) => page.path === file.path)
+  expect(moved).toMatchObject({
+    path: 'Moved/Nested/Note.md',
+    name: 'Note',
+    folder: 'Moved/Nested',
+    link: 'Moved/Nested/Note',
+    tasks: [{ path: 'Moved/Nested/Note.md', text: 'Follow up' }],
+  })
+  expect(original?.path).toBe('Old/Nested/Note.md')
+  expect(original?.tasks[0].path).toBe('Old/Nested/Note.md')
+
+  vault.deleteFolder('Moved')
+  await vi.runAllTimersAsync()
+  expect(snapshots[3].map((page) => page.path)).toEqual(['Moved-sibling/keep.md'])
+  expect(vault.reads).toEqual(['Moved-sibling/keep.md', 'Old/Nested/Note.md'])
+})
+
+test('indexes native file stats and updates changed list data without rereading other notes', async () => {
+  const { vault, index, snapshots } = fixture()
+  const file = Object.assign(vault.create('Book.md', '# Part\n- [!] Review [age:: 3] ^item'), {
+    stat: { ctime: 10, mtime: 20, size: 33 },
+  })
+  vault.create('Other.md', 'untouched')
+  index.start()
+  await vi.runAllTimersAsync()
+  expect(snapshots.at(-1)?.[0]).toMatchObject({
+    ctime: 10,
+    mtime: 20,
+    size: 33,
+    lists: [{ line: 1, section: 'Part', status: '!', inline: { age: ['3'] }, blockId: 'item' }],
+  })
+  file.stat.mtime = 30
+  vault.modify(file, '# Part\n- [!] Review [age:: 4] ^item')
+  await vi.runAllTimersAsync()
+  expect(snapshots.at(-1)?.[0]).toMatchObject({
+    ctime: 10,
+    mtime: 30,
+    lists: [{ inline: { age: ['4'] } }],
+  })
+  expect(snapshots[0][0].mtime).toBe(20)
+  expect(vault.reads).toEqual(['Book.md', 'Other.md', 'Book.md'])
+})
+
+test('loads only the nearest requested CSV and replaces or discards its snapshot on changes', async () => {
+  const { vault, index, snapshots } = fixture()
+  vault.create('Notes/Source.md', '```dataview\nTABLE FROM csv("Data.CSV")\n```')
+  const fallback = vault.create('Data.CSV', 'name,value\nfallback,3')
+  const preferred = vault.create('Notes/Data.CSV', 'name,value\npreferred,1')
+  vault.create('Never read.csv', 'unused,data')
+  index.start()
+  await vi.runAllTimersAsync()
+
+  expect(snapshots.at(-1)?.filter((page) => page.csv)).toMatchObject([
+    { path: 'Notes/Data.CSV', csv: [{ name: 'preferred', value: '1' }] },
+  ])
+  expect(vault.reads).toEqual(['Notes/Source.md', 'Notes/Data.CSV'])
+
+  vault.modify(preferred, 'name,value\nchanged,2')
+  await vi.runAllTimersAsync()
+  expect(snapshots.at(-1)?.find((page) => page.csv)?.csv).toEqual([{ name: 'changed', value: '2' }])
+
+  vault.delete(preferred)
+  await vi.runAllTimersAsync()
+  expect(snapshots.at(-1)?.find((page) => page.csv)).toMatchObject({
+    path: 'Data.CSV',
+    csv: [{ name: 'fallback', value: '3' }],
+  })
+
+  vault.rename(fallback, 'Moved.CSV')
+  await vi.runAllTimersAsync()
+  expect(snapshots.at(-1)?.map((page) => page.path)).toEqual(['Notes/Source.md'])
+  expect(vault.reads).toEqual(['Notes/Source.md', 'Notes/Data.CSV', 'Notes/Data.CSV', 'Data.CSV'])
+})
+
+test('indexes notes moved across extensions without retaining stale pages', async () => {
+  const { vault, index, snapshots } = fixture()
+  const file = vault.create('draft.txt', '---\nscore: 1\n---\n')
+  index.start()
+  await vi.runAllTimersAsync()
+
+  vault.rename(file, 'draft.md')
+  await vi.runAllTimersAsync()
+  vault.rename(file, 'sub/renamed.md')
+  await vi.runAllTimersAsync()
+  vault.rename(file, 'shared.txt')
+  await vi.runAllTimersAsync()
+
+  expect(snapshots.map((pages) => pages.map((page) => page.link))).toEqual([
+    [],
+    ['draft'],
+    ['sub/renamed'],
+    [],
+  ])
+  expect(vault.reads).toEqual(['draft.md'])
+})
+
+test('does not publish the slow revision of a note renamed and edited during its read', async () => {
+  const { vault, index, snapshots } = fixture()
+  const file = vault.create('Note.md', '---\nrevision: original\n---\n')
+  index.start()
+  await vi.runAllTimersAsync()
+
+  const slow = vault.holdRead(file.path)
+  vault.modify(file, '---\nrevision: stale\n---\n')
+  await vi.runAllTimersAsync()
+  const recent = vault.holdRead('Renamed.md')
+  vault.rename(file, 'Renamed.md')
+  vault.modify(file, '---\nrevision: latest\n---\n')
+  slow()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(1)
+
+  recent()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(2)
+  expect(snapshots[1]).toHaveLength(1)
+  expect(snapshots[1][0]).toMatchObject({ path: 'Renamed.md', fields: { revision: 'latest' } })
+})
+
+test('drops a pending read when its file is deleted and replaced at the same path', async () => {
+  const { vault, index, snapshots } = fixture()
+  const file = vault.create('Note.md', '- [ ] Removed')
+  const slow = vault.holdRead(file.path)
+  index.start()
+  await vi.runAllTimersAsync()
+
+  vault.delete(file)
+  vault.create('Note.md', '- [ ] Replacement')
+  slow()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(1)
+  expect(snapshots[0]).toHaveLength(1)
+  expect(snapshots[0][0].tasks.map((task) => task.text)).toEqual(['Replacement'])
+  expect(vault.reads).toEqual(['Note.md', 'Note.md'])
+})
+
+test('cancels scheduled work and ignores stopped reads while a restarted scan is pending', async () => {
+  const { vault, index, snapshots } = fixture()
+  const file = vault.create('Note.md', '---\nversion: old\n---\n')
+  index.start()
+  index.stop()
+  await vi.runAllTimersAsync()
+  expect(vault.reads).toEqual([])
+
+  const old = vault.holdRead(file.path)
+  index.start()
+  await vi.runAllTimersAsync()
+  index.stop()
+  index.stop()
+  vault.modify(file, '---\nversion: new\n---\n')
+  await vi.runAllTimersAsync()
+  expect(vault.reads).toEqual(['Note.md'])
+  expect(snapshots).toEqual([])
+
+  const newest = vault.holdRead(file.path)
+  index.start()
+  await vi.runAllTimersAsync()
+  old()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toEqual([])
+
+  newest()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(1)
+  expect(snapshots[0][0].fields.version).toBe('new')
+  expect(vault.reads).toEqual(['Note.md', 'Note.md'])
+})

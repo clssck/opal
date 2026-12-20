@@ -1,8 +1,10 @@
 import type { DvPage } from '@opal/core/dataview'
+import { dataviewPage, localCsvPaths } from '@opal/core/metadata'
 import { NgramModel } from '@opal/core/ngram'
-import { parseTasks, type TaskItem, type TaskPriority, type TaskStatus } from '@opal/core/tasks'
+import type { TaskItem, TaskPriority, TaskStatus } from '@opal/core/tasks'
 import type { BindingSpec, Database, PreparedStatement } from '@sqlite.org/sqlite-wasm'
-import { basenameOf, extOf, nameOf, parentPath, walkFiles } from '../vault/walk'
+import { DEMO_VAULT_DIR } from '../vault/demo'
+import { basenameOf, extOf, nameOf, walkFiles } from '../vault/walk'
 import { GRAPH_BUDGET, selectGraph } from './graph'
 import { parseMarkdown } from './parse'
 import {
@@ -12,6 +14,7 @@ import {
   type WorkerResponseError,
 } from './protocol'
 import { buildResolveIndex, keyOf, type ResolveIndex, resolveLink } from './resolve'
+import { csvSnapshots } from './sqlite/csv'
 import {
   closeOpenedDb,
   type OpenedDb,
@@ -23,22 +26,11 @@ import { ftsMatchQuery, ftsQueryTerms } from './sqlite/fts'
 import { ensureSchemaVersion } from './sqlite/migrate'
 import {
   finalizeWriteStatements,
-  insertNoteRows,
   makeWriteStatements,
   type ParsedNote,
   refreshNote,
-  stringifyJson,
-  type WriteStatements,
 } from './sqlite/writes'
-import type {
-  Backlink,
-  FileMeta,
-  GraphData,
-  GraphMode,
-  IndexProgress,
-  SearchHit,
-  TagCount,
-} from './types'
+import type { Backlink, GraphData, GraphMode, IndexProgress, SearchHit, TagCount } from './types'
 
 // `self` is DOM-typed because tsconfig pulls in both DOM and WebWorker libs;
 // narrow it to the worker scope so postMessage has the single-arg signature.
@@ -48,6 +40,8 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope
 let indexToken = 0
 let purgeCutoffToken = 0
 let currentVaultId = ''
+let currentRoot: FileSystemDirectoryHandle | undefined
+let indexRevision = 0
 let opened: OpenedDb | null = null
 let paused = false
 
@@ -98,10 +92,6 @@ interface DeleteStatements {
   deleteTags: PreparedStatement
   deleteTasks: PreparedStatement
   deleteNote: PreparedStatement
-}
-
-interface RenameStatements extends WriteStatements {
-  updateNotePath: PreparedStatement
 }
 
 interface CachedResolveIndex {
@@ -193,7 +183,9 @@ async function handleResume(req: RequestOf<'resume'>): Promise<void> {
 }
 
 async function handleUpdate(req: RequestOf<'update'>): Promise<void> {
-  await mutateDb(req.id, (db) => updateNote(db, req.path, req.content))
+  await mutateDb(req.id, (db) => {
+    if (extOf(req.path) === 'md') updateNote(db, req.path, req.content, req.stat)
+  })
 }
 
 async function handleRemove(req: RequestOf<'remove'>): Promise<void> {
@@ -225,7 +217,26 @@ async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
 }
 
 async function handlePages(req: RequestOf<'pages'>): Promise<void> {
-  await respondFromDb(req.id, [], pages)
+  const db = await dbReady
+  const root = currentRoot
+  if (!db?.isOpen() || !root) return respond(req.id, [])
+
+  const token = indexToken
+  const revision = indexRevision
+  const sameVault = () => indexToken === token && db.isOpen()
+  const current = () => sameVault() && indexRevision === revision
+  const notes = pages(db)
+  const sources: string[][] = []
+  for (const row of db.selectObjects(
+    'SELECT path, csv_sources FROM notes WHERE csv_sources IS NOT NULL',
+  )) {
+    for (const source of jsonStringArray(row.csv_sources)) {
+      const paths = localCsvPaths(source, stringValue(row.path))
+      if (paths.length) sources.push(paths)
+    }
+  }
+  const csv = await csvSnapshots(db, root, sources, current)
+  respond(req.id, sameVault() ? [...notes, ...csv] : [])
 }
 
 async function handleComplete(req: RequestOf<'complete'>): Promise<void> {
@@ -261,6 +272,7 @@ async function purgeLocalIndexData(): Promise<void> {
   const staleOpened = opened
   opened = null
   currentVaultId = ''
+  currentRoot = undefined
   invalidateResolveIndex()
   wordModel = null
   dbReady = Promise.resolve(null)
@@ -297,7 +309,7 @@ async function resumeDb(): Promise<void> {
 
 async function reindexAll(
   id: number,
-  root: FileSystemDirectoryHandle,
+  root: RequestOf<'init'>['root'],
   vaultId: string,
   onReady: (db: Database) => void,
 ): Promise<void> {
@@ -306,8 +318,13 @@ async function reindexAll(
   const db = await openReindexDb(vaultId, token)
   if (cancelInitIfStale(id, token)) return
   if (!db) throw new Error('Metadata database did not open.')
-  onReady(db)
 
+  if (root === 'demo') {
+    root = await (await navigator.storage.getDirectory()).getDirectoryHandle(DEMO_VAULT_DIR)
+    if (cancelInitIfStale(id, token)) return
+  }
+  currentRoot = root
+  onReady(db)
   const entries = await collectMarkdownEntries(root)
   if (cancelInitIfStale(id, token)) return
 
@@ -321,6 +338,7 @@ async function reindexAll(
   const plan = planReindex(walkedFiles, loadNoteKeys(db), total)
   if (cancelInitIfStale(id, token)) return
   deleteNotePaths(db, plan.evict)
+  if (plan.evict.length) emitChanged()
 
   const indexed = await parseAndApplyChangedNotes(db, plan, total, token)
   if (cancelInitIfStale(id, token)) return
@@ -442,14 +460,13 @@ async function parseWalkedFile(entry: WalkedFile): Promise<ParsedNote | null> {
   try {
     const text = await entry.file.text()
     const meta = parseMarkdown(entry.path, text)
-    const tasks = parseTasks(entry.path, text)
     return {
       path: entry.path,
       mtime: entry.mtime,
       size: entry.size,
       content: text,
       meta,
-      tasks,
+      tasks: meta.tasks,
     }
   } catch {
     return null
@@ -464,6 +481,7 @@ function flushParsedNotes(db: Database, pending: ParsedNote[], newPaths: Set<str
     pending.some((note) => newPaths.has(note.path)),
   )
   pending.length = 0
+  emitChanged()
 }
 
 async function ensureVaultDb(vaultId: string, token: number): Promise<Database | null> {
@@ -529,22 +547,31 @@ function loadNoteKeys(db: Database): Map<string, NoteKey> {
   return out
 }
 
-function updateNote(db: Database, path: string, content: string): void {
+function updateNote(
+  db: Database,
+  path: string,
+  content: string,
+  stat: RequestOf<'update'>['stat'],
+): void {
+  const [previous] = db.selectObjects('SELECT mtime, size FROM notes WHERE path = ?', [path])
+  if (
+    stat &&
+    previous?.mtime === stat.mtimeMs &&
+    previous.size === stat.size &&
+    db.selectValue('SELECT content = ? FROM notes WHERE path = ?', [content, path]) === 1
+  )
+    return
+
+  const meta = parseMarkdown(path, content)
   const note: ParsedNote = {
     path,
-    mtime: Date.now(),
-    size: content.length,
+    mtime: stat?.mtimeMs ?? Date.now(),
+    size: stat?.size ?? new Blob([content]).size,
     content,
-    meta: parseMarkdown(path, content),
-    tasks: parseTasks(path, content),
+    meta,
+    tasks: meta.tasks,
   }
-  const insertsNewPath =
-    (
-      db.selectObjects('SELECT 1 AS ok FROM notes WHERE path = ? LIMIT 1', [
-        path,
-      ] as BindingSpec) as Row[]
-    ).length === 0
-  applyParsedNotes(db, [note], insertsNewPath)
+  applyParsedNotes(db, [note], previous === undefined)
 }
 
 function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = false): void {
@@ -633,75 +660,39 @@ function makeDeleteStatements(db: Database): DeleteStatements {
 function renameInDb(db: Database, from: string, to: string): void {
   const prefix = `${from}/`
   const rows = db.selectObjects(
-    'SELECT path, mtime, size, content FROM notes WHERE path = ? OR substr(path, 1, ?) = ? ORDER BY length(path) DESC',
+    'SELECT path FROM notes WHERE path = ? OR substr(path, 1, ?) = ? ORDER BY length(path) DESC',
     [from, prefix.length, prefix] as BindingSpec,
-  ) as Row[]
-  if (rows.length === 0) return
+  )
+  if (!rows.length) return
 
-  const stmts = makeRenameStatements(db)
+  const renameNote = db.prepare(
+    'UPDATE notes SET path = ?, title = CASE WHEN title_from_path THEN ? ELSE title END WHERE path = ?',
+  )
+  const related = [
+    db.prepare('UPDATE links SET src = ? WHERE src = ?'),
+    db.prepare('UPDATE tags SET path = ? WHERE path = ?'),
+    db.prepare('UPDATE tasks SET path = ? WHERE path = ?'),
+  ]
+  const removed: string[] = []
   try {
-    runTransaction(db, () => renameRows(stmts, rows, from, to))
+    runTransaction(db, () => {
+      for (const row of rows) {
+        const oldPath = stringValue(row.path)
+        const newPath = to + oldPath.slice(from.length)
+        if (extOf(newPath) !== 'md') {
+          removed.push(oldPath)
+          continue
+        }
+        renameNote.bind([newPath, basenameOf(nameOf(newPath)), oldPath]).stepReset()
+        for (const stmt of related) stmt.bind([newPath, oldPath]).stepReset()
+      }
+    })
   } finally {
-    finalizeRenameStatements(stmts)
+    renameNote.finalize()
+    for (const stmt of related) stmt.finalize()
   }
+  deleteNotePaths(db, removed)
   invalidateResolveIndex()
-}
-
-function renameRows(stmts: RenameStatements, rows: Row[], from: string, to: string): void {
-  for (const row of rows) {
-    const oldPath = stringValue(row.path)
-    const newPath = oldPath === from ? to : to + oldPath.slice(from.length)
-    const text = stringValue(row.content)
-    const meta = parseMarkdown(newPath, text)
-    const tasks = parseTasks(newPath, text)
-    updateRenamedNote(stmts, oldPath, newPath, meta)
-    replaceRenamedMetadata(stmts, oldPath, newPath, meta, tasks)
-  }
-}
-
-function updateRenamedNote(
-  stmts: RenameStatements,
-  oldPath: string,
-  newPath: string,
-  meta: FileMeta,
-): void {
-  stmts.updateNotePath
-    .bind([
-      newPath,
-      meta.title,
-      meta.frontmatter === null ? null : stringifyJson(meta.frontmatter, null),
-      stringifyJson(meta.fields, '{}'),
-      oldPath,
-    ])
-    .stepReset()
-}
-
-function replaceRenamedMetadata(
-  stmts: RenameStatements,
-  oldPath: string,
-  newPath: string,
-  meta: FileMeta,
-  tasks: TaskItem[],
-): void {
-  stmts.deleteLinks.bind([oldPath]).stepReset()
-  stmts.deleteTags.bind([oldPath]).stepReset()
-  stmts.deleteTasks.bind([oldPath]).stepReset()
-  insertNoteRows(stmts, newPath, meta.links, meta.tags, tasks)
-}
-
-function makeRenameStatements(db: Database): RenameStatements {
-  const write = makeWriteStatements(db)
-  const updateNotePath = db.prepare(`
-    UPDATE notes
-    SET path = ?, title = ?, frontmatter = ?, fields = ?
-    WHERE path = ?
-  `)
-  return { ...write, updateNotePath }
-}
-
-function finalizeRenameStatements(stmts: RenameStatements): void {
-  finalizeWriteStatements(stmts)
-  stmts.updateNotePath.finalize()
 }
 
 function runTransaction(db: Database, write: () => void): void {
@@ -956,26 +947,25 @@ function pages(db: Database): DvPage[] {
 
   const tags = loadTagsByPath(db)
   const tasks = loadTasksByPath(db)
-  const rows = db.selectObjects('SELECT path, fields FROM notes') as Row[]
+  const rows = db.selectObjects(
+    'SELECT path, fields, frontmatter, ctime, mtime, size, dv_meta FROM notes',
+  )
   return rows
     .map((row) => {
       const path = stringValue(row.path)
+      const metadata = jsonObject(row.dv_meta)
       return {
-        path,
-        name: basenameOf(nameOf(path)),
-        folder: parentPath(path),
-        link: markdownLinkTarget(path),
-        tags: tags.get(path) ?? [],
-        fields: jsonObject(row.fields),
-        tasks: tasks.get(path) ?? [],
+        ...dataviewPage(path, jsonObject(row.fields), tags.get(path) ?? [], tasks.get(path) ?? []),
+        ctime: numberValue(row.ctime),
+        mtime: numberValue(row.mtime),
+        size: numberValue(row.size),
+        frontmatter: row.frontmatter === null ? undefined : jsonObject(row.frontmatter),
+        outlinks: metadata.outlinks as DvPage['outlinks'],
+        lists: metadata.lists as DvPage['lists'],
+        inline: metadata.inline as DvPage['inline'],
       }
     })
     .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }))
-}
-
-function markdownLinkTarget(path: string): string {
-  if (path.toLowerCase().endsWith('.md')) return path.slice(0, -3)
-  return path
 }
 
 function notePaths(db: Database): string[] {
@@ -1115,6 +1105,7 @@ function respondError(id: number, error: WorkerResponseError): void {
   ctx.postMessage(message)
 }
 function emitChanged(): void {
+  indexRevision++
   const message = { type: 'changed' }
   ctx.postMessage(message)
 }

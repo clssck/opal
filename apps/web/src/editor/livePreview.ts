@@ -1,7 +1,15 @@
 import './livePreview.css'
+import '../dataview/table.css'
 import { syntaxTree } from '@codemirror/language'
-import type { EditorState, Extension, Line, Range, Text } from '@codemirror/state'
-import { StateEffect, StateField } from '@codemirror/state'
+import {
+  EditorState,
+  type Extension,
+  type Line,
+  type Range,
+  StateEffect,
+  StateField,
+  type Text,
+} from '@codemirror/state'
 import {
   Decoration,
   type DecorationSet,
@@ -10,19 +18,37 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
+import type { DvPage } from '@opal/core/dataview'
+import { captureCalendarState, mountCalendars } from '@opal/core/dataview/calendar'
+import { DataviewTable, focusedDataviewHeader } from '@opal/core/dataview/table'
+import {
+  frontmatterTags,
+  type InlineFieldRange,
+  inlineFieldRanges,
+  parseFrontmatter,
+} from '@opal/core/metadata'
 import { cellOffset } from '@opal/core/tables'
 import { statusFromChar, type TaskStatus } from '@opal/core/tasks'
 import DOMPurify from 'dompurify'
 import katex from 'katex'
-import { runQuery } from '../dataview'
-import { renderDocument } from '../markdown'
+import {
+  DATAVIEW_INFO_RE,
+  inlineExpression,
+  renderInlineExpression,
+  renderInlineField,
+  renderQuery,
+} from '../dataview'
+import { DataviewEmbeds } from '../dataview/embeds'
+import type { EmbedMarker } from '../dataview/render'
+import { DataviewTaskControls } from '../dataview/taskControls'
+import { hasInlineDataviewCandidate, renderDocument } from '../markdown'
 import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from '../markdown/util'
-import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
+import type { MetadataClient } from '../metadata'
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import {
+  activePath,
   getAdapter,
   getMetadata,
-  openFile,
   openFileAtHeading,
   setOverlay,
   state,
@@ -37,13 +63,14 @@ import {
 } from './blockMath'
 import { docText } from './docText'
 import { type CommentLine, revealedCommentLines } from './livePreviewComments'
-import { vaultTreeChanged } from './setup'
+import { dataviewConfigurationChanged, vaultTreeChanged } from './setup'
 
 type SyntaxNodeRef = Parameters<Parameters<ReturnType<typeof syntaxTree>['iterate']>[0]['enter']>[0]
 
 export interface LivePreviewOwner {
   groupId: string
   path: string
+  vaultId?: string | null
 }
 
 export type LivePreviewOwnerResolver = () => LivePreviewOwner | null
@@ -269,6 +296,112 @@ class MathWidget extends WidgetType {
   }
 }
 
+type DataviewIndex = Pick<MetadataClient, 'pages' | 'onChange'>
+
+// CodeMirror can reuse DOM across equivalent WidgetType instances. Tie the
+// subscription and request cancellation to the DOM, not the widget instance.
+const dataviewTeardown = new WeakMap<HTMLElement, () => void>()
+
+function watchDataviewPages(
+  root: HTMLElement,
+  view: EditorView,
+  metadata: DataviewIndex | null,
+  resolve: ResolveIndex,
+  origin: string,
+  render: (pages: readonly DvPage[] | null, markEmbed: EmbedMarker) => boolean,
+): void {
+  const adapter = getAdapter()
+  let revision = 0
+  let embeds: DataviewEmbeds | undefined
+  const refresh = async (): Promise<void> => {
+    const current = ++revision
+    const pages = (await metadata?.pages().catch(() => null)) ?? null
+    if (revision !== current || adapter !== getAdapter()) return
+    const next = new DataviewEmbeds(adapter, resolve, origin)
+    if (!render(pages, next.mark)) return
+    embeds?.dispose()
+    embeds = next.pending ? next : undefined
+    view.requestMeasure()
+    if (embeds) {
+      await next.mount(root, () => embeds === next && adapter === getAdapter())
+      if (embeds === next) view.requestMeasure()
+    }
+  }
+  const unsubscribe = metadata?.onChange(() => void refresh())
+  dataviewTeardown.set(root, () => {
+    ++revision
+    unsubscribe?.()
+    embeds?.dispose()
+    embeds = undefined
+  })
+  void refresh()
+}
+
+function unwatchDataviewPages(root: HTMLElement): void {
+  dataviewTeardown.get(root)?.()
+  dataviewTeardown.delete(root)
+}
+
+function openDataviewLink(event: MouseEvent, groupId: string): void {
+  const target = event.target
+  const link = target instanceof Element ? target.closest('a.internal-link') : null
+  if (!link) return
+  event.preventDefault()
+  const path = link.getAttribute('data-path')
+  const targetText = link.getAttribute('data-target') ?? ''
+  const hash = targetText.indexOf('#')
+  const anchor = hash < 0 ? null : targetText.slice(hash + 1).trim() || null
+  if (path) void openFileAtHeading(path, anchor, groupId)
+}
+
+class InlineDataviewWidget extends WidgetType {
+  constructor(
+    readonly source: string | InlineFieldRange,
+    readonly text: string,
+    readonly owner: LivePreviewOwner,
+    readonly metadata: DataviewIndex | null,
+    readonly resolve: ResolveIndex,
+  ) {
+    super()
+  }
+  eq(other: InlineDataviewWidget): boolean {
+    return (
+      other.text === this.text &&
+      other.owner.path === this.owner.path &&
+      other.owner.groupId === this.owner.groupId &&
+      other.owner.vaultId === this.owner.vaultId &&
+      other.metadata === this.metadata &&
+      other.resolve === this.resolve
+    )
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const span = document.createElement('span')
+    span.className = 'cm-lp-dataview-inline'
+    span.textContent = this.text
+    span.addEventListener('click', (event) => openDataviewLink(event, this.owner.groupId))
+    let previous: string | undefined
+    const origin = this.owner.path
+    watchDataviewPages(span, view, this.metadata, this.resolve, origin, (pages, markEmbed) => {
+      const field = this.source
+      const html =
+        typeof field === 'string'
+          ? renderInlineExpression(field, pages, origin, markEmbed)
+          : renderInlineField(field.key, field.value, field.hidden, pages, origin, markEmbed)
+      if (html === previous) return false
+      span.innerHTML = DOMPurify.sanitize(html)
+      previous = html
+      return true
+    })
+    return span
+  }
+  destroy(dom: HTMLElement): void {
+    unwatchDataviewPages(dom)
+  }
+  ignoreEvent(event: Event): boolean {
+    return event.target instanceof Element && Boolean(event.target.closest('a, .dv-embed-preview'))
+  }
+}
+
 // A rendered GFM table. renderDocument() returns sanitized HTML identical to the
 // reading view; the caret entering the table reveals the raw source (tableRender
 // skips it). fromPath, indexVersion, and the resolve index are part of the widget
@@ -281,6 +414,8 @@ class TableWidget extends WidgetType {
     readonly groupId: string,
     readonly indexVersion: number,
     readonly resolve: ResolveIndex,
+    // undefined means this table does not need Dataview at all.
+    readonly metadata?: DataviewIndex | null,
   ) {
     super()
   }
@@ -290,31 +425,44 @@ class TableWidget extends WidgetType {
       other.fromPath === this.fromPath &&
       other.groupId === this.groupId &&
       other.indexVersion === this.indexVersion &&
-      other.resolve === this.resolve
+      other.resolve === this.resolve &&
+      other.metadata === this.metadata
     )
   }
   toDOM(view: EditorView): HTMLElement {
     const div = document.createElement('div')
     div.className = 'cm-lp-table'
-    const resolve = this.resolve
-    div.innerHTML = renderDocument(this.src, {
-      resolve,
+    const deps = {
+      resolve: this.resolve,
       fromPath: this.fromPath,
       images: new Map<string, string>(),
       lineOffset: 0,
-    })
+    }
+    let html = renderDocument(this.src, deps)
+    div.innerHTML = html
+    if (this.metadata !== undefined) {
+      watchDataviewPages(
+        div,
+        view,
+        this.metadata,
+        this.resolve,
+        this.fromPath,
+        (pages, markEmbed) => {
+          const next = renderDocument(this.src, { ...deps, markEmbed }, pages)
+          if (next === html) return false
+          div.innerHTML = next
+          html = next
+          return true
+        },
+      )
+    }
     div.addEventListener('click', (e) => {
       const tgt = e.target
-      if (!(tgt instanceof Element)) return
+      if (!(tgt instanceof Element) || tgt.closest('.dv-embed-preview')) return
       const link = tgt.closest('a')
       if (link && !link.matches('.internal-link')) return
       if (link) {
-        e.preventDefault()
-        const path = link.getAttribute('data-path')
-        const full = link.getAttribute('data-target') ?? ''
-        const hash = full.indexOf('#')
-        const anchor = hash >= 0 ? full.slice(hash + 1).trim() || null : null
-        if (path) void openFileAtHeading(path, anchor, this.groupId)
+        openDataviewLink(e, this.groupId)
         return
       }
       const tag = tgt.closest('.tag[data-tag]')
@@ -348,8 +496,14 @@ class TableWidget extends WidgetType {
     return div
   }
 
-  ignoreEvent(): boolean {
-    return state.settings.modules.tables
+  destroy(dom: HTMLElement): void {
+    unwatchDataviewPages(dom)
+  }
+  ignoreEvent(event: Event): boolean {
+    return (
+      state.settings.modules.tables ||
+      (event.target instanceof Element && Boolean(event.target.closest('a, .dv-embed-preview')))
+    )
   }
 }
 
@@ -461,6 +615,8 @@ interface CodeFenceRange extends TextRange {
   openTo: number
   closeFrom?: number
   closeTo?: number
+  query?: string
+  hideDelimiters: boolean
 }
 
 let frontmatterRangeCache: { doc: Text; value: FrontmatterRange } | null = null
@@ -470,7 +626,6 @@ let blockMathRangesCache: {
   value: BlockMathRange[]
 } | null = null
 let commentLinesCache: { doc: Text; tree: SyntaxTreeSnapshot; value: CommentLine[] } | null = null
-let dataviewBlocksCache: { doc: Text; value: DataviewBlock[] } | null = null
 let tableRangesCache: { doc: Text; value: TextRange[] } | null = null
 let codeFenceRangesCache: {
   doc: Text
@@ -842,7 +997,8 @@ function scanTasks(
 function buildDecorations(
   view: EditorView,
   resolveOwner: LivePreviewOwnerResolver,
-  active = activeLines(view),
+  active: ReadonlySet<number>,
+  inlineDataview: TextRange[],
 ): DecorationSet {
   const { state } = view
   const owner = resolveOwner()
@@ -860,6 +1016,9 @@ function buildDecorations(
   }
   const blockMathRanges = rangesTouching(collectBlockMathRanges(state), windowFrom, windowTo)
   const protectedRanges: TextRange[] = [...blockMathRanges]
+  const dataviewEnabled = appDataviewEnabled() && owner !== null
+  let metadata: DataviewIndex | null | undefined
+  const dataviewExamples: TextRange[] = []
   const calloutLines = new Set<number>()
   const isActive = (pos: number): boolean => active.has(state.doc.lineAt(pos).number)
 
@@ -931,8 +1090,52 @@ function buildDecorations(
     return false
   }
 
-  const handleInlineCode = (node: SyntaxNodeRef, name: string): void => {
-    if (name === 'InlineCode') protectedRanges.push({ from: node.from, to: node.to })
+  const addDataviewInline = (from: number, to: number, source: string | InlineFieldRange): void => {
+    if (!owner) return
+    inlineDataview.push({ from, to })
+    if (selectionIntersectsRange(state, from, to)) return
+    const text = state.doc.sliceString(from, to)
+    if (metadata === undefined) metadata = dataviewMetadata()
+    const widget = new InlineDataviewWidget(
+      source,
+      text,
+      owner,
+      metadata,
+      resolveIndexForTree(vaultTree()),
+    )
+    replaces.push({ from, to, deco: Decoration.replace({ widget }) })
+  }
+
+  const handleInlineCode = (node: SyntaxNodeRef): boolean => {
+    protectedRanges.push({ from: node.from, to: node.to })
+    if (!dataviewEnabled || rangesOverlap(node.from, node.to, dataviewExamples)) return false
+    const raw = state.doc.sliceString(node.from, node.to)
+    const prefix = /^`+/.exec(raw)?.[0].length ?? 0
+    // A view plugin cannot replace across line breaks. Inline code on the
+    // active range stays fully literal, including its delimiter backticks.
+    if (!prefix || raw.includes('\n')) return false
+    const expression = inlineExpression(raw.slice(prefix, -prefix))
+    if (expression === undefined) return false
+    addDataviewInline(node.from, node.to, expression)
+    return true
+  }
+
+  const scanDataviewFields = (from: number, to: number): void => {
+    const last = state.doc.lineAt(to).number
+    for (let n = state.doc.lineAt(from).number; n <= last; n++) {
+      const line = state.doc.line(n)
+      if (!line.text.includes('::')) continue
+      for (const field of inlineFieldRanges(line.text)) {
+        const start = line.from + field.from
+        const end = line.from + field.to
+        if (start < from || end > to) continue
+        if (rangesOverlap(start, end, protectedRanges)) continue
+        if (rangesOverlap(start, end, dataviewExamples)) continue
+        if (line.text[field.from] === '[' && /[([]/.test(line.text[field.to] ?? '')) continue
+        addDataviewInline(start, end, field)
+        protectedRanges.push({ from: start, to: end })
+      }
+    }
   }
 
   const handleBlockquote = (node: SyntaxNodeRef, name: string): void => {
@@ -1026,7 +1229,24 @@ function buildDecorations(
       return false
     }
     if (handleCodeBlock(node, name) === false) return false
-    handleInlineCode(node, name)
+    if (dataviewEnabled) {
+      if (
+        name === 'HTMLBlock' ||
+        name === 'Image' ||
+        (name === 'Link' && (node.node.getChild('URL') || node.node.getChild('LinkLabel')))
+      ) {
+        dataviewExamples.push({ from: node.from, to: node.to })
+      } else if (name === 'HTMLTag') {
+        const tag = /^<(code|pre|a)(?:\s|>)/i.exec(state.doc.sliceString(node.from, node.to))
+        if (tag) {
+          const close = new RegExp(`</${tag[1]}\\s*>`, 'gi')
+          close.lastIndex = node.to
+          const end = close.exec(docText(state.doc))
+          dataviewExamples.push({ from: node.from, to: end ? end.index + end[0].length : node.to })
+        }
+      }
+    }
+    if (name === 'InlineCode' && handleInlineCode(node)) return false
     handleBlockquote(node, name)
     // Headings: size/weight live on a line decoration (kept even when raw).
     if (handleHeading(node, name)) return
@@ -1045,6 +1265,7 @@ function buildDecorations(
       enter: handleTreeNode,
     })
     scanInlineMath(view, from, to, isActive, replaces, protectedRanges)
+    if (dataviewEnabled) scanDataviewFields(from, to)
     scanInline(view, from, to, isActive, replaces, marks, protectedRanges, owner)
     scanTasks(view, from, to, isActive, replaces, marks, protectedRanges, owner)
   }
@@ -1066,20 +1287,26 @@ function livePreviewPlugin(resolveOwner: LivePreviewOwnerResolver): Extension {
       decorations: DecorationSet
       private active: Set<number>
       private tree: SyntaxTreeSnapshot
+      private readonly inlineDataview: TextRange[] = []
       constructor(view: EditorView) {
         this.active = activeLines(view)
         this.tree = syntaxTree(view.state)
-        this.decorations = buildDecorations(view, resolveOwner, this.active)
+        this.decorations = this.rebuild(view)
+      }
+      private rebuild(view: EditorView): DecorationSet {
+        this.inlineDataview.length = 0
+        return buildDecorations(view, resolveOwner, this.active, this.inlineDataview)
       }
       update(update: ViewUpdate): void {
         if (
           update.docChanged ||
           update.viewportChanged ||
-          update.startState.field(vaultTreeRevision) !== update.state.field(vaultTreeRevision)
+          update.startState.field(vaultTreeRevision) !== update.state.field(vaultTreeRevision) ||
+          update.startState.field(dataviewRevision) !== update.state.field(dataviewRevision)
         ) {
           this.active = activeLines(update.view)
           this.tree = syntaxTree(update.state)
-          this.decorations = buildDecorations(update.view, resolveOwner, this.active)
+          this.decorations = this.rebuild(update.view)
           return
         }
         if (!update.selectionSet) return
@@ -1088,14 +1315,18 @@ function livePreviewPlugin(resolveOwner: LivePreviewOwnerResolver): Extension {
         const tree = syntaxTree(update.state)
         const shouldRebuild =
           tree !== this.tree ||
+          this.inlineDataview.some(
+            ({ from, to }) =>
+              selectionIntersectsRange(update.startState, from, to) !==
+              selectionIntersectsRange(update.state, from, to),
+          ) ||
           !sameNumberSet(
             visibleActiveLines(update.view, active),
             visibleActiveLines(update.view, this.active),
           )
         this.tree = tree
         this.active = active
-        if (shouldRebuild)
-          this.decorations = buildDecorations(update.view, resolveOwner, this.active)
+        if (shouldRebuild) this.decorations = this.rebuild(update.view)
       }
     },
     { decorations: (plugin) => plugin.decorations },
@@ -1222,51 +1453,6 @@ const blockMathRender = EditorView.decorations.compute(['doc', 'selection'], (st
   return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
 })
 
-interface DataviewBlock {
-  from: number
-  to: number
-  query: string
-}
-
-// Find dataview fenced blocks (``` or ~~~ fences, up to 3-space indent, case-
-// insensitive info string) and capture their query text. A case-insensitive
-// search over the flat note finds the candidate opener lines.
-const DATAVIEW_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*dataview[ \t]*$/i
-const DATAVIEW_WORD = /dataview/gi
-
-function collectDataviewBlocks(state: EditorState): DataviewBlock[] {
-  const doc = state.doc
-  if (dataviewBlocksCache?.doc === doc) return dataviewBlocksCache.value
-
-  const blocks: DataviewBlock[] = []
-  const text = docText(doc)
-  DATAVIEW_WORD.lastIndex = 0
-  for (let m = DATAVIEW_WORD.exec(text); m; m = DATAVIEW_WORD.exec(text)) {
-    const open = doc.lineAt(m.index)
-    DATAVIEW_WORD.lastIndex = open.to + 1
-    const fence = DATAVIEW_OPEN.exec(open.text)?.[1]
-    if (!fence) continue
-    const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`)
-    const parts: string[] = []
-    let lineTo = open.to
-    let closed = false
-    for (const lines = doc.iterLines(open.number + 1); !lines.next().done;) {
-      lineTo += 1 + lines.value.length
-      if (close.test(lines.value)) {
-        closed = true
-        break
-      }
-      parts.push(lines.value)
-    }
-    // An unterminated block swallows the rest of the note, as in the parser.
-    if (!closed) break
-    blocks.push({ from: open.from, to: lineTo, query: parts.join('\n') })
-    DATAVIEW_WORD.lastIndex = lineTo + 1
-  }
-  dataviewBlocksCache = { doc, value: blocks }
-  return blocks
-}
-
 // GFM Table nodes (the Table Lezer extension is enabled in setup.ts). The widget
 // range is line-aligned (line start .. last line end) so the block replace is
 // valid even for 0-3 space indented tables. Skipped: frontmatter pseudo-tables
@@ -1291,127 +1477,181 @@ function collectTableRanges(state: EditorState): TextRange[] {
   return ranges
 }
 
-// A rendered ```dataview block. The result loads async and is injected
-// (sanitized — it embeds note-controlled field values); the caret entering the
-// block reveals the raw query. Re-renders on index change (other notes edited),
-// with a render token so a stale async result can't clobber a newer render.
-const dataviewRenderedHtml = new WeakMap<HTMLElement, string>()
+function appDataviewEnabled(): boolean {
+  return state.settings.modules?.dataview === true
+}
 
+function dataviewMetadata(): DataviewIndex | null {
+  return state.metadataHealth?.status === 'ready' ? getMetadata() : null
+}
+
+// The caret entering the block reveals its source. Its async subscription
+// belongs to the mounted DOM and never updates a replaced source widget.
 class DataviewWidget extends WidgetType {
-  private unsub?: () => void
-  private token = 0
   constructor(
     readonly query: string,
-    readonly groupId: string,
+    readonly owner: LivePreviewOwner,
+    readonly from: number,
+    readonly metadata: DataviewIndex | null,
+    readonly editable: boolean,
+    readonly resolve: ResolveIndex,
   ) {
     super()
   }
   eq(other: DataviewWidget): boolean {
-    return other.query === this.query && other.groupId === this.groupId
+    return (
+      other.query === this.query &&
+      other.owner.path === this.owner.path &&
+      other.owner.groupId === this.owner.groupId &&
+      other.owner.vaultId === this.owner.vaultId &&
+      other.from === this.from &&
+      other.metadata === this.metadata &&
+      other.editable === this.editable &&
+      other.resolve === this.resolve
+    )
   }
-  private async render(div: HTMLElement): Promise<void> {
-    const t = ++this.token
-    div.className = 'cm-lp-dataview'
-    if (!div.hasChildNodes()) div.textContent = '\u2026'
-    const md = getMetadata()
-    if (!md) {
-      div.textContent = 'Dataview: index unavailable'
-      return
-    }
-    try {
-      const result = runQuery(this.query, await md.pages())
-      if (t !== this.token) return
-      if (result.ok) {
-        const html = DOMPurify.sanitize(result.html, { ADD_TAGS: ['eq', 'eqn'] })
-        if (html !== dataviewRenderedHtml.get(div)) {
-          dataviewRenderedHtml.set(div, html)
-          div.innerHTML = html
-        }
-      } else {
-        dataviewRenderedHtml.delete(div)
-        div.classList.add('cm-lp-dataview-error')
-        div.textContent = result.error
-      }
-    } catch {
-      if (t === this.token) {
-        dataviewRenderedHtml.delete(div)
-        div.classList.add('cm-lp-dataview-error')
-        div.textContent = 'Dataview query failed'
-      }
-    }
-  }
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const div = document.createElement('div')
-    div.addEventListener('click', (e) => {
-      const tgt = e.target
-      if (!(tgt instanceof HTMLElement)) return
-      const a = tgt.closest('a.internal-link')
-      if (!a) return
-      e.preventDefault()
-      const path = a.getAttribute('data-path')
-      if (path) void openFile(path, { groupId: this.groupId })
+    div.className = 'cm-lp-dataview'
+    div.textContent = 'Running Dataview query…'
+    // WebKit can put the caret at the edge of a contenteditable=false
+    // widget even when CodeMirror ignores the event. Keep the fence closed.
+    div.addEventListener('mousedown', (event) => {
+      if (!(event.target instanceof Element) || event.button !== 0) return
+      const control = event.target.closest<HTMLElement>('button, input, a, .dv-task .task-text')
+      if (!control) return
+      event.preventDefault()
+      control.focus({ preventScroll: true })
     })
-    void this.render(div)
-    this.unsub = getMetadata()?.onChange(() => void this.render(div))
+    div.addEventListener('click', (event) => openDataviewLink(event, this.owner.groupId))
+
+    const canWrite = () =>
+      this.editable &&
+      !view.state.readOnly &&
+      view.state.facet(EditorView.editable) &&
+      !state.editorMutationFrozen &&
+      appDataviewEnabled() &&
+      dataviewTeardown.has(div) &&
+      // The pane can switch notes or vaults before CodeMirror replaces the DOM.
+      (this.owner.vaultId === undefined ||
+        (this.owner.vaultId === (state.session?.vaultId ?? null) &&
+          this.owner.path === activePath(this.owner.groupId)))
+
+    let rendered = ''
+    let sort: DataviewTable | undefined
+    const origin = this.owner.path
+    watchDataviewPages(div, view, this.metadata, this.resolve, origin, (pages, markEmbed) => {
+      const tasks = new DataviewTaskControls(!canWrite())
+      const html = DOMPurify.sanitize(renderQuery(this.query, pages, origin, tasks.mark, markEmbed))
+      if (html === rendered) return false
+      rendered = html
+      const focused = sort ? focusedDataviewHeader(div)?.cellIndex : undefined
+      const calendar = captureCalendarState(div)
+      div.innerHTML = html
+      tasks.mount(div, canWrite, this.owner.groupId)
+      mountCalendars(div, calendar)
+      const table = div.querySelector<HTMLTableElement>('.dv-table-scroll > table.dv-table')
+      if (table) {
+        sort ??= new DataviewTable()
+        sort.attach(table, focused)?.focus({ preventScroll: true })
+      }
+      return true
+    })
     return div
   }
-  destroy(): void {
-    this.unsub?.()
-    this.unsub = undefined
+  destroy(dom: HTMLElement): void {
+    unwatchDataviewPages(dom)
   }
-  ignoreEvent(): boolean {
-    return false
+  ignoreEvent(event: Event): boolean {
+    const target = event.target
+    return (
+      target instanceof Element &&
+      (Boolean(
+        target.closest(
+          'a, button.dv-sort, .dv-calendar button, .dv-task input, .dv-task .task-text, .dv-embed-preview',
+        ),
+      ) ||
+        target.matches('.dv-table-scroll'))
+    )
   }
 }
 
 function dataviewRender(resolveOwner: LivePreviewOwnerResolver): Extension {
-  return EditorView.decorations.compute(['doc', 'selection'], (state) => {
-    const owner = resolveOwner()
-    if (!owner) return Decoration.none
-    const blocks = collectDataviewBlocks(state)
-    if (blocks.length === 0) return Decoration.none
-    const decorations: Range<Decoration>[] = []
-    for (const b of blocks) {
-      if (selectionIntersectsRange(state, b.from, b.to)) continue
-      decorations.push(
-        Decoration.replace({
-          widget: new DataviewWidget(b.query, owner.groupId),
-          block: true,
-        }).range(b.from, b.to),
-      )
-    }
-    return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
-  })
+  return EditorView.decorations.compute(
+    [
+      'doc',
+      'selection',
+      vaultTreeRevision,
+      dataviewRevision,
+      EditorState.readOnly,
+      EditorView.editable,
+    ],
+    (editor) => {
+      if (!appDataviewEnabled()) return Decoration.none
+      const owner = resolveOwner()
+      if (!owner) return Decoration.none
+      const editable = !editor.readOnly && editor.facet(EditorView.editable)
+      const decorations: Range<Decoration>[] = []
+      for (const range of collectCodeFenceRanges(editor)) {
+        if (range.query === undefined || range.closeFrom === undefined) continue
+        const to = editor.doc.lineAt(range.closeFrom).to
+        if (selectionIntersectsRange(editor, range.openFrom, to)) continue
+        decorations.push(
+          Decoration.replace({
+            widget: new DataviewWidget(
+              range.query,
+              owner,
+              range.openFrom,
+              dataviewMetadata(),
+              editable,
+              resolveIndexForTree(vaultTree()),
+            ),
+            block: true,
+          }).range(range.openFrom, to),
+        )
+      }
+      return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
+    },
+  )
 }
 
 // Replace each GFM table with a rendered widget; the caret inside reveals raw
 // source.
 function tableRender(resolveOwner: LivePreviewOwnerResolver): Extension {
-  return EditorView.decorations.compute(['doc', 'selection', vaultTreeRevision], (edState) => {
-    const owner = resolveOwner()
-    if (!owner) return Decoration.none
-    const ranges = collectTableRanges(edState)
-    if (ranges.length === 0) return Decoration.none
-    const { indexVersion } = state
-    const resolve = resolveIndexForTree(vaultTree())
-    const decorations: Range<Decoration>[] = []
-    for (const r of ranges) {
-      if (selectionIntersectsRange(edState, r.from, r.to)) continue
-      decorations.push(
-        Decoration.replace({
-          widget: new TableWidget(
-            edState.doc.sliceString(r.from, r.to),
-            owner.path,
-            owner.groupId,
-            indexVersion,
-            resolve,
-          ),
-          block: true,
-        }).range(r.from, r.to),
-      )
-    }
-    return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
-  })
+  return EditorView.decorations.compute(
+    ['doc', 'selection', vaultTreeRevision, dataviewRevision],
+    (edState) => {
+      const owner = resolveOwner()
+      if (!owner) return Decoration.none
+      const ranges = collectTableRanges(edState)
+      if (ranges.length === 0) return Decoration.none
+      const { indexVersion } = state
+      const resolve = resolveIndexForTree(vaultTree())
+      const decorations: Range<Decoration>[] = []
+      for (const r of ranges) {
+        if (selectionIntersectsRange(edState, r.from, r.to)) continue
+        const source = edState.doc.sliceString(r.from, r.to)
+        const metadata =
+          appDataviewEnabled() && hasInlineDataviewCandidate(source)
+            ? dataviewMetadata()
+            : undefined
+        decorations.push(
+          Decoration.replace({
+            widget: new TableWidget(
+              source,
+              owner.path,
+              owner.groupId,
+              indexVersion,
+              resolve,
+              metadata,
+            ),
+            block: true,
+          }).range(r.from, r.to),
+        )
+      }
+      return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
+    },
+  )
 }
 
 // Collapse a fenced block's ``` lines so live mode shows just the highlighted code
@@ -1436,29 +1676,37 @@ function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
   }
 
   const ranges: CodeFenceRange[] = []
+  const fm = frontmatterRange(state)
   tree.iterate({
     enter: (node) => {
       if (node.name !== 'FencedCode') return Object.hasOwn(FENCE_CONTAINERS, node.name)
       const startLine = doc.lineAt(node.from).number
       const open = doc.line(startLine)
-      if (/^\s*(`{3,}|~{3,})\s*dataview\b/i.test(open.text)) return false
-      const opener = /^\s*(`{3,}|~{3,})/.exec(open.text)
-      if (!opener) return false
+      if (fm && open.from < fm.to) return false
+      const info = node.node.getChild('CodeInfo')
+      const dataview = info !== null && DATAVIEW_INFO_RE.test(doc.sliceString(info.from, info.to))
+      const hideDelimiters = /^\s*(`{3,}|~{3,})/.test(open.text)
+      if (!hideDelimiters && !dataview) return false
 
       const range: CodeFenceRange = {
         from: node.from,
         to: node.to,
         openFrom: open.from,
         openTo: Math.min(open.to + 1, doc.length),
+        hideDelimiters,
       }
-      const endLine = lineNumberAtEnd(state, node.from, node.to)
-      const close = doc.line(endLine)
-      if (
-        endLine !== startLine &&
-        new RegExp(`^\\s*${opener[1][0]}{${opener[1].length},}\\s*$`).test(close.text)
-      ) {
+      const closingMark = node.node.lastChild
+      if (closingMark?.name === 'CodeMark' && closingMark.from !== node.from) {
+        const close = doc.lineAt(closingMark.from)
         range.closeFrom = close.from
         range.closeTo = Math.min(close.to + 1, doc.length)
+        if (dataview) {
+          // CodeText excludes container markers while keeping block newlines.
+          range.query = node.node
+            .getChildren('CodeText')
+            .map(({ from, to }) => doc.sliceString(from, to))
+            .join('')
+        }
       }
       ranges.push(range)
       return false
@@ -1468,24 +1716,44 @@ function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
   return ranges
 }
 
-const codeFenceHide = EditorView.decorations.compute(['doc', 'selection'], (state) => {
-  const decorations: Range<Decoration>[] = []
-  for (const range of collectCodeFenceRanges(state)) {
-    if (state.selection.ranges.some((r) => r.from <= range.to && r.to >= range.from)) continue
-    decorations.push(
-      Decoration.replace({ block: true, inclusiveEnd: false }).range(range.openFrom, range.openTo),
+const dataviewRevision = StateField.define<number>({
+  create: () => 0,
+  update(revision, tr) {
+    if (
+      tr.effects.some((effect) => effect.is(dataviewConfigurationChanged)) ||
+      // The background parser extends the tree when scrolling in long notes.
+      (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state))
     )
-    if (range.closeFrom !== undefined && range.closeTo !== undefined) {
+      return revision + 1
+    return revision
+  },
+})
+
+const codeFenceHide = EditorView.decorations.compute(
+  ['doc', 'selection', dataviewRevision],
+  (editor) => {
+    const decorations: Range<Decoration>[] = []
+    for (const range of collectCodeFenceRanges(editor)) {
+      if (!range.hideDelimiters || (range.query !== undefined && appDataviewEnabled())) continue
+      if (editor.selection.ranges.some((r) => r.from <= range.to && r.to >= range.from)) continue
       decorations.push(
-        Decoration.replace({ block: true, inclusiveStart: false }).range(
-          range.closeFrom,
-          range.closeTo,
+        Decoration.replace({ block: true, inclusiveEnd: false }).range(
+          range.openFrom,
+          range.openTo,
         ),
       )
+      if (range.closeFrom !== undefined && range.closeTo !== undefined) {
+        decorations.push(
+          Decoration.replace({ block: true, inclusiveStart: false }).range(
+            range.closeFrom,
+            range.closeTo,
+          ),
+        )
+      }
     }
-  }
-  return decorations.length > 0 ? Decoration.set(decorations, true) : Decoration.none
-})
+    return decorations.length > 0 ? Decoration.set(decorations, true) : Decoration.none
+  },
+)
 
 // Bumped by EditorPane when a new vault tree snapshot is published, so decorations
 // that resolve links recompute even when the document and selection are unchanged
@@ -1502,6 +1770,7 @@ export function livePreview(resolveOwner: LivePreviewOwnerResolver): Extension {
   return [
     EditorView.editorAttributes.of({ class: 'cm-live-preview' }),
     vaultTreeRevision,
+    dataviewRevision,
     livePreviewPlugin(resolveOwner),
     editorFocused,
     trackFocus,

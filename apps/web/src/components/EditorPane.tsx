@@ -14,11 +14,18 @@ import {
   untrack,
 } from 'solid-js'
 import { docText } from '../editor/docText'
-import { baseExtensions, markdownExtension, vaultTreeChanged } from '../editor/setup'
+import type { livePreview as createLivePreview } from '../editor/livePreview'
+import {
+  baseExtensions,
+  dataviewConfigurationChanged,
+  markdownExtension,
+  vaultTreeChanged,
+} from '../editor/setup'
 import { EditorStateCache, reconfigureCachedEditorState } from '../editor/stateCache'
 import { editorFont, editorThemeCompartment, editorThemeForFlavor } from '../editor/theme'
 import { type ScrollToLineDetail, scrollTargetsPane } from '../paneGeometry'
 import { registerPlugin } from '../plugins/api'
+import { dataviewPlugin } from '../plugins/editor'
 import { tablesPlugin } from '../plugins/tables'
 import {
   activeDocument,
@@ -47,14 +54,7 @@ interface EditorConfiguration {
   flavor: typeof state.flavor
 }
 
-interface LivePreviewOwner {
-  groupId: string
-  path: string
-}
-
-type LivePreviewLoader = () => Promise<{
-  livePreview: (resolveOwner: () => LivePreviewOwner | null) => Extension
-}>
+type LivePreviewLoader = () => Promise<{ livePreview: typeof createLivePreview }>
 type LanguageDataLoader = () => Promise<{ languages: readonly LanguageDescription[] }>
 
 const languageDataLoaders = import.meta.glob<{ languages: readonly LanguageDescription[] }>(
@@ -141,8 +141,9 @@ async function savePastedImages(adapter: VaultAdapter, files: readonly File[]): 
 
 const editorStateCache = new EditorStateCache<EditorState>(12)
 
-// Keep table command registration with the lazily loaded Markdown editor.
+// Keep editor commands with the lazily loaded Markdown editor.
 registerPlugin(tablesPlugin)
+registerPlugin(dataviewPlugin)
 
 // The editor state cache is a module-global keyed by `${vaultId}\0${tabId}`.
 // Forgetting or switching a vault nulls the session before any pane unmounts, so
@@ -237,7 +238,9 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     const requestVersion = ++livePreviewLoadVersion
     void loadLivePreviewModule().then(({ livePreview }) => {
       const extension = livePreview(() =>
-        currentGroupId && currentPath ? { groupId: currentGroupId, path: currentPath } : null,
+        currentGroupId && currentPath
+          ? { groupId: currentGroupId, path: currentPath, vaultId: currentVaultId }
+          : null,
       )
       livePreviewExtension = extension
       const v = view
@@ -496,6 +499,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
             liveCompartment.reconfigure(
               config.live && livePreviewExtension ? livePreviewExtension : [],
             ),
+            dataviewConfigurationChanged.of(null),
             fontCompartment.reconfigure(editorFont(config.live)),
             editableCompartment.reconfigure(EditorView.editable.of(config.editable)),
             listenerCompartment.reconfigure(paneListener),
@@ -576,6 +580,12 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
       })
       if (mode === 'live') loadLivePreviewForPath(currentPath)
     },
+    { defer: true },
+  )
+
+  createEffect(
+    () => (state.settings.modules.dataview ? state.metadataHealth.status : false),
+    () => view?.dispatch({ effects: dataviewConfigurationChanged.of(null) }),
     { defer: true },
   )
 

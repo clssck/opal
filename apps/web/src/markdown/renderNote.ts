@@ -1,15 +1,16 @@
-import type { DvPage } from '@opal/core/dataview'
+import { frontmatterTags, parseFrontmatter } from '@opal/core/metadata'
 import { parseTasks, type TaskItem, type TaskPriority } from '@opal/core/tasks'
 import DOMPurify from 'dompurify'
-import { runQuery } from '../dataview'
-import { renderError } from '../dataview/render'
-import { frontmatterTags, parseFrontmatter } from '../metadata/parse'
+import type { DataviewPages } from '../dataview'
+import { DataviewEmbeds } from '../dataview/embeds'
+import type { TaskMarker } from '../dataview/render'
 import { getMarkdownPostProcessors } from '../plugins/api'
+import { getAdapter } from '../store'
 import { resolveIndexForTree } from '../tree'
 import type { TFolder } from '../types'
 import { highlightCodeBlock } from './codeBlock'
 import { loadEmbeddedImages } from './embeds'
-import { renderNoteDocument } from './renderer'
+import { type DataviewMarker, renderNoteDocument } from './renderer'
 import { escapeHtml, isYamlPath } from './util'
 
 export interface RenderNoteSource {
@@ -17,6 +18,7 @@ export interface RenderNoteSource {
   path: string
   tree: TFolder | null
   diagrams?: boolean
+  dataview?: boolean
   /** Optional reactive marker for callers that need to invalidate a cached render. */
   version?: number
 }
@@ -38,10 +40,13 @@ export interface DecorateRenderedTasksOptions {
   today?: string
 }
 
-// Matches a ```dataview (or ~~~dataview) fenced block; gates the per-render
-// whole-vault pages() fetch (only dataview queries need the page set) and the
-// indexVersion dependency in ReadingView.
-export const DATAVIEW_FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*dataview[ \t]*$/im
+// Cheap candidate check for ReadingView's reactive index dependency, including
+// quoted/list fences. Only actual Markdown fence tokens can request pages.
+export const DATAVIEW_FENCE_RE = /(`{3,}|~{3,})[ \t]*(?:opal-)?dataview[ \t]*$/im
+
+export function hasInlineDataviewCandidate(content: string): boolean {
+  return /`[ \t]*=/.test(content) || (content.includes('::') && /[([]/.test(content))
+}
 
 // Catppuccin-styled chips for the Obsidian-Tasks priority emoji. Export uses the
 // same semantic classes but supplies its own non-themed color variables.
@@ -92,32 +97,14 @@ function renderFrontmatterTags(tags: string[]): string {
   return `<div class="frontmatter-tags">${pills}</div>`
 }
 
-function renderDataviewBlocks(html: string, pages: readonly DvPage[]): string {
-  if (!html.includes('language-dataview')) return html
-  const template = document.createElement('template')
-  template.innerHTML = html
-  for (const code of template.content.querySelectorAll('pre > code.language-dataview')) {
-    const pre = code.parentElement
-    if (!pre) continue
-    const result = runQuery(code.textContent ?? '', pages)
-    const safe = DOMPurify.sanitize(result.ok ? result.html : renderError(result.error), {
-      ADD_TAGS: ['eq', 'eqn'],
-    })
-    const container = document.createElement('div')
-    container.innerHTML = safe
-    const fragment = document.createDocumentFragment()
-    while (container.firstChild) fragment.appendChild(container.firstChild)
-    pre.replaceWith(fragment)
-  }
-  return template.innerHTML
-}
-
 // Body/frontmatter -> sanitized HTML. Synchronous DOM postprocessing stays
 // separate so ReadingView can wire interactive tasks while PDF export remains
 // static/noisy-handler-free.
 export async function renderNoteHtml(
   source: RenderNoteSource,
-  pages: readonly DvPage[] | Promise<readonly DvPage[]> = [],
+  pages: DataviewPages = [],
+  markDataview?: DataviewMarker,
+  markTask?: TaskMarker,
 ): Promise<RenderedNote> {
   // YAML files are standalone code documents, not Markdown notes: render before
   // frontmatter stripping or embed/dataview/page processing can reinterpret them.
@@ -132,21 +119,36 @@ export async function renderNoteHtml(
 
   const { data, body, lineOffset } = parseFrontmatter(source.content)
   const resolve = resolveIndexForTree(source.tree)
-  const [{ images, blobs }, pageList] = await Promise.all([
-    loadEmbeddedImages(body, resolve, source.path),
-    pages,
-  ])
-  const html =
-    renderFrontmatterTags(frontmatterTags(data)) +
-    renderDataviewBlocks(
-      await renderNoteDocument(
+  const adapter = source.dataview === false ? null : getAdapter()
+  const embeds =
+    source.dataview === false ? undefined : new DataviewEmbeds(adapter, resolve, source.path)
+  const { images, blobs } = await loadEmbeddedImages(body, resolve, source.path)
+  try {
+    let html =
+      renderFrontmatterTags(frontmatterTags(data)) +
+      (await renderNoteDocument(
         body,
-        { resolve, fromPath: source.path, images, lineOffset },
+        { resolve, fromPath: source.path, images, lineOffset, markEmbed: embeds?.mark },
         source.diagrams,
-      ),
-      pageList,
-    )
-  return { html, blobs, path: source.path, content: source.content }
+        source.dataview === false ? undefined : pages,
+        markDataview,
+        markTask,
+      ))
+    if (embeds?.pending) {
+      // Materialize the same inert HTML for Reading and PDF. Never scan HTML
+      // for paths, and keep it outside the document until hydration finishes.
+      const template = document.createElement('template')
+      template.innerHTML = html
+      await embeds.mount(template.content, () => adapter === getAdapter())
+      html = template.innerHTML
+      blobs.push(...embeds.blobs)
+    }
+    return { html, blobs, path: source.path, content: source.content }
+  } catch (error) {
+    embeds?.dispose()
+    for (const url of blobs) URL.revokeObjectURL(url)
+    throw error
+  }
 }
 
 // Cross-realm-safe element check: the PDF export decorates nodes living in a
@@ -161,11 +163,13 @@ function isListElement(node: Node): boolean {
 
 // Move the task's own inline content into a .task-text span (so completion
 // strike-through never bleeds into nested sub-tasks) and strip raw emoji metadata.
-function buildTaskText(li: Element, box: Element): HTMLSpanElement {
-  const doc = li.ownerDocument
+function buildTaskText(box: Element): HTMLSpanElement {
+  const doc = box.ownerDocument
   const textSpan = doc.createElement('span')
   textSpan.className = 'task-text'
-  for (const child of [...li.childNodes]) {
+  // Loose list items wrap the checkbox in a paragraph. Moving that ancestor
+  // inside the span would make box.after(span) insert a node into itself.
+  for (const child of [...box.parentElement!.childNodes]) {
     if (child === box) continue
     if (isListElement(child)) continue
     textSpan.appendChild(child)
@@ -246,7 +250,7 @@ export function decorateRenderedTasks(
       item.due < today
     li.classList.toggle('is-overdue', overdue)
 
-    const textSpan = buildTaskText(li, box)
+    const textSpan = buildTaskText(box)
     appendTaskMeta(textSpan, item)
   })
 }

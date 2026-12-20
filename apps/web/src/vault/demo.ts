@@ -207,22 +207,50 @@ author:: Dan Simmons
     path: 'Dataview.md',
     content: `# Dataview
 
+Edit the rating or author in a book note to update these results. Click a heading to sort, then click twice more to restore query order.
+
+This dashboard has \`= length(this.file.inlinks)\` incoming links.
+
 Books, highest-rated first:
 
 \`\`\`dataview
-TABLE rating, author FROM #book SORT rating desc
+TABLE rating AS "Rating", author AS "Author"
+FROM #book
+SORT rating DESC
 \`\`\`
 
-All books as a list:
+Books and their authors:
 
 \`\`\`dataview
-LIST FROM #book
+LIST author FROM #book
+SORT file.name ASC
 \`\`\`
 
 Open tasks in Projects:
 
 \`\`\`dataview
 TASK FROM "Projects"
+WHERE !completed
+SORT due ASC
+GROUP BY file.link
+\`\`\`
+
+Books grouped by rating:
+
+\`\`\`dataview
+TABLE WITHOUT ID key AS "Rating", rows.file.link AS "Books", length(rows) AS "Count"
+FROM #book
+GROUP BY rating
+SORT key DESC
+\`\`\`
+
+Upcoming project deadlines:
+
+\`\`\`dataview
+CALENDAR task.due
+FROM "Projects"
+FLATTEN file.tasks AS task
+WHERE !task.completed AND task.due
 \`\`\`
 `,
   },

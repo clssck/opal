@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MetadataClient, type MetadataClientError, MetadataDisposedError } from '../src/metadata'
 import { cancelledInitError } from '../src/metadata/protocol'
+import { DEMO_VAULT_ID } from '../src/vault/demo'
 
 class FakeWorker {
   readonly posts: unknown[] = []
@@ -49,6 +50,20 @@ function requestId(worker: FakeWorker, index = worker.posts.length - 1): number 
 }
 
 describe('MetadataClient lifecycle', () => {
+  it('initializes the demo without cloning its handle but keeps the selected local root', async () => {
+    const { client, worker } = setup()
+    const root = { getDirectoryHandle() {} } as unknown as FileSystemDirectoryHandle
+    const demo = client.init(root, DEMO_VAULT_ID)
+    expect(structuredClone(worker.posts[0])).toMatchObject({ root: 'demo' })
+    worker.emit({ type: 'response', id: requestId(worker), ok: true, result: { count: 2 } })
+    await expect(demo).resolves.toEqual({ count: 2 })
+    const local = client.init(root, 'fsa:demo')
+    expect(worker.posts[1]).toMatchObject({ root })
+    worker.emit({ type: 'response', id: requestId(worker), ok: true, result: { count: 3 } })
+    await expect(local).resolves.toEqual({ count: 3 })
+    client.dispose()
+  })
+
   it('resolves successful responses through the existing query API', async () => {
     const { client, worker } = setup()
     const result = client.search('opal', 12)
@@ -62,6 +77,41 @@ describe('MetadataClient lifecycle', () => {
     })
 
     await expect(result).resolves.toEqual([{ path: 'opal.md', title: 'Opal' }])
+  })
+
+  it('shares in-flight Dataview pages without letting an old snapshot replace a new one', async () => {
+    const { client, worker } = setup()
+    const old = client.pages()
+    expect(client.pages()).toBe(old)
+
+    const updates: Promise<unknown>[] = []
+    const unsubscribe = client.onChange(() => updates.push(client.pages()))
+    worker.emit({ type: 'changed' })
+    const fresh = client.pages()
+    expect(updates).toEqual([fresh])
+    expect(worker.posts).toEqual([
+      { type: 'pages', id: 1 },
+      { type: 'pages', id: 2 },
+    ])
+
+    worker.emit({ type: 'response', id: 1, ok: true, result: [] })
+    await old
+    expect(client.pages()).toBe(fresh)
+
+    const rejection = expect(fresh).rejects.toMatchObject({ code: 'request-failed' })
+    worker.emit({
+      type: 'response',
+      id: 2,
+      ok: false,
+      error: { code: 'request-failed', message: 'index unavailable' },
+    })
+    await rejection
+    const retry = client.pages()
+    expect(worker.posts[2]).toEqual({ type: 'pages', id: 3 })
+    worker.emit({ type: 'response', id: 3, ok: true, result: [] })
+    await expect(retry).resolves.toEqual([])
+    unsubscribe()
+    client.dispose()
   })
 
   it('transports sampled and full graph modes explicitly', async () => {

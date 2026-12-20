@@ -8,7 +8,7 @@
 // OLD row's text on delete/update so the right terms are removed. links/tags/
 // tasks are normalized so backlinks/tags/graph/tasks are plain SQL, not RAM scans.
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 7
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS notes (
@@ -19,7 +19,11 @@ CREATE TABLE IF NOT EXISTS notes (
   title       TEXT NOT NULL DEFAULT '',
   content     TEXT NOT NULL DEFAULT '',
   frontmatter TEXT,
-  fields      TEXT NOT NULL DEFAULT '{}'
+  fields      TEXT NOT NULL DEFAULT '{}',
+  ctime       INTEGER NOT NULL DEFAULT 0,
+  title_from_path INTEGER NOT NULL DEFAULT 1,
+  dv_meta     TEXT NOT NULL DEFAULT '{}',
+  csv_sources TEXT
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5 (
@@ -34,7 +38,8 @@ END;
 CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
   INSERT INTO notes_fts(notes_fts, rowid, title, content) VALUES ('delete', old.id, old.title, old.content);
 END;
-CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN
+CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE OF title, content ON notes
+WHEN new.title <> old.title OR new.content <> old.content BEGIN
   INSERT INTO notes_fts(notes_fts, rowid, title, content) VALUES ('delete', old.id, old.title, old.content);
   INSERT INTO notes_fts(rowid, title, content) VALUES (new.id, new.title, new.content);
 END;
@@ -74,6 +79,13 @@ CREATE TABLE IF NOT EXISTS tasks (
   tags      TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS tasks_path ON tasks(path);
+
+CREATE TABLE IF NOT EXISTS csv_snapshots (
+  path TEXT PRIMARY KEY,
+  mtime INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS meta_kv (
   key   TEXT PRIMARY KEY,
