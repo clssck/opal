@@ -1,9 +1,10 @@
-import { Command, PanelLeft, PanelRight, Search, Settings } from '~/icons/lucide'
+import { Command, PanelLeft, PanelRight, Search, Settings, Target } from '~/icons/lucide'
 import { type Component, Show } from 'solid-js'
 import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import {
   activeDocument,
+  getTaskPlanner,
   setOverlay,
   state,
   toggleLeft,
@@ -31,7 +32,8 @@ export const Topbar: Component = () => (
     </div>
 
     <div class='topbar-title'>
-      <Show when={activeDocument()}>
+      <Show when={state.ui.planner}>Tasks &amp; Calendar</Show>
+      <Show when={!state.ui.planner && activeDocument()}>
         {(doc) => (
           <>
             {basenameOf(nameOf(doc().path))}
@@ -64,6 +66,19 @@ export const Topbar: Component = () => (
         </TooltipTrigger>
         <TooltipContent>Search all notes (Ctrl/⌘+Shift+F)</TooltipContent>
       </Tooltip>
+      <Show when={state.status === 'ready' && getTaskPlanner()}>
+        <Tooltip>
+          <TooltipTrigger
+            class={buttonVariants({ variant: 'ghost', size: 'icon' })}
+            aria-label='Tasks & Calendar'
+            aria-pressed={state.ui.planner ? 'true' : 'false'}
+            onClick={() => setOverlay('planner', !state.ui.planner)}
+          >
+            <Target size={18} />
+          </TooltipTrigger>
+          <TooltipContent>Tasks &amp; Calendar</TooltipContent>
+        </Tooltip>
+      </Show>
       <FlavorMenu />
       <Tooltip>
         <TooltipTrigger

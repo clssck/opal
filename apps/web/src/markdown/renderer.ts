@@ -12,28 +12,9 @@ import type { EmbedMarker, TaskMarker } from '../dataview/render'
 import type { ResolveIndex } from '../metadata/resolve'
 import { highlightCodeBlock } from './codeBlock'
 import { applyInlineDataview, collectInlineDataview, dataviewInlinePlugin } from './dataviewInline'
+import { type NoteTasks, noteTasksPlugin, TASKS_INFO_RE } from './noteTasks'
 import { obsidianPlugin, type RenderContext } from './obsidian'
 import { escapeHtml } from './util'
-
-const TASK_FENCE = /^\s*(```|~~~)/
-const TASK_ALT_STATUS = /^([ \t>]*(?:[-*+]|\d+[.)])[ \t]+\[)[/-](\] )/
-// markdown-it-task-lists only knows [ ]/[x]; rewrite [/]/[-] to [ ] so they render
-// as checkboxes too. decorateTasks restores the real status from parseTasks.
-function normalizeTaskStatus(src: string): string {
-  const lines = src.split('\n')
-  let fence = ''
-  for (let i = 0; i < lines.length; i++) {
-    const f = TASK_FENCE.exec(lines[i])
-    if (f) {
-      if (!fence) fence = f[1]
-      else if (lines[i].trimStart().startsWith(fence)) fence = ''
-      continue
-    }
-    if (fence) continue
-    lines[i] = lines[i].replace(TASK_ALT_STATUS, '$1 $2')
-  }
-  return lines.join('\n')
-}
 
 const md = new MarkdownIt({
   html: true,
@@ -44,13 +25,14 @@ const md = new MarkdownIt({
 
 md.use(dataviewInlinePlugin)
 md.use(footnote)
-md.use(taskLists, { enabled: true, label: false })
+md.use(taskLists, { enabled: false, label: false })
 md.use(texmath, {
   engine: katex,
   delimiters: 'dollars',
   katexOptions: { throwOnError: false, strict: false },
 })
 md.use(obsidianPlugin)
+md.use(noteTasksPlugin)
 
 // Force external links to open safely in a new tab so a note can't navigate the
 // app away or leak a referrer. Internal links carry no href and are skipped.
@@ -85,9 +67,14 @@ interface ParsedDocument {
   env: RenderContext
 }
 
-function parseDocument(body: string, deps: RenderDeps, dataviewInline = false): ParsedDocument {
-  const env: RenderContext = { ...deps, dataviewInline }
-  const tokens = md.parse(normalizeTaskStatus(body), env)
+function parseDocument(
+  body: string,
+  deps: RenderDeps,
+  dataviewInline = false,
+  noteTasks?: NoteTasks,
+): ParsedDocument {
+  const env: RenderContext = { ...deps, dataviewInline, noteTasks }
+  const tokens = md.parse(body, env)
   return { tokens, env }
 }
 
@@ -123,9 +110,10 @@ export async function renderNoteDocument(
   pages?: DataviewPages,
   markDataview?: DataviewMarker,
   markTask?: TaskMarker,
+  noteTasks?: NoteTasks,
 ): Promise<string> {
   const enabled = pages !== undefined
-  const parsed = parseDocument(body, deps, enabled)
+  const parsed = parseDocument(body, deps, enabled, noteTasks)
   const inline = enabled ? collectInlineDataview(parsed.tokens) : []
   let pageList: readonly DvPage[] | null = null
   if (
@@ -147,7 +135,16 @@ export async function renderNoteDocument(
   let diagramEngine: typeof renderDiagram | null | undefined
   for (const token of parsed.tokens) {
     if (token.type !== 'fence') continue
-    if (enabled && DATAVIEW_INFO_RE.test(token.info.trim())) {
+    const info = token.info.trim()
+    if (noteTasks?.options && noteTasks.options.planner && TASKS_INFO_RE.test(info)) {
+      const line = token.attrGet('data-line')
+      const stamp = line === null ? '' : ` data-line="${escapeHtml(String(line))}"`
+      const marker = noteTasks.markQuery(token.content)
+      token.content = `<div data-opal-query="${marker}"${stamp}></div>\n`
+      token.type = 'html_block'
+      continue
+    }
+    if (enabled && DATAVIEW_INFO_RE.test(info)) {
       const line = token.attrGet('data-line')?.toString() ?? null
       const stamp = line === null ? '' : ` data-line="${escapeHtml(line)}"`
       const marker = markDataview

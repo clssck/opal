@@ -30,7 +30,9 @@ describe('OPFS demo vault lifecycle', () => {
 
     expect((await adapter.read('Welcome.md')).content).toContain('[[Wikilinks & Backlinks]]')
     expect((await adapter.read('Tasks.md')).content).toContain('- [ ]')
-    expect((await adapter.read('Planner.md')).content).toContain('📅 2026-06-20')
+    const planner = (await adapter.read('Planner.md')).content
+    expect(planner).toMatch(/🔁 every weekday 📅 \d{4}-\d{2}-\d{2}/)
+    expect(planner).toContain('```tasks\nnot done')
     expect((await adapter.read('Callouts.md')).content).toContain('$$\\int_0^1')
     expect((await adapter.read('Dataview.md')).content).toContain('```dataview')
     expect((await adapter.read('Projects/Projects.md')).content).toContain('%% Waypoint %%')

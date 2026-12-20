@@ -35,6 +35,7 @@ import {
   parentPath,
   readNoteForExport,
   renameEntry,
+  setOverlay,
   state,
   toggleFolder,
   vaultTree,
@@ -275,7 +276,7 @@ export const Explorer: Component = () => {
             { label: 'Delete', icon: Trash2, danger: true, onSelect: () => confirmDelete(entry) },
           ]
         : [
-            { label: 'Open', icon: FileText, onSelect: () => void openFile(entry.path) },
+            { label: 'Open', icon: FileText, onSelect: () => openExplorerFile(entry.path) },
             ...(entry.ext === 'md' ? pdfItems(entry.path) : []),
             { separator: true },
             { label: 'Rename', icon: Pencil, onSelect: () => startRename(entry) },
@@ -284,14 +285,19 @@ export const Explorer: Component = () => {
     setMenu({ x: e.clientX, y: e.clientY, items })
   }
 
+  const openExplorerFile = (file: string): void => {
+    if (state.ui.planner) setOverlay('planner', false)
+    void openFile(file)
+  }
+
   const onRowClick = (entry: TAbstractFile): void => {
     if (currentRename?.path === entry.path) return
     if (entry.kind === 'folder') {
       const note = folderNoteOf(entry)
-      if (note) void openFile(note)
+      if (note) openExplorerFile(note)
       else toggleFolder(entry.path)
     } else {
-      void openFile(entry.path)
+      openExplorerFile(entry.path)
     }
   }
 

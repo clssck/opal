@@ -1,4 +1,5 @@
-import { focusGroups, type TaskItem, type TaskPriority } from '@opal/core/tasks'
+import { localDay } from '@opal/core/planner/model'
+import { focusGroups, isTaskDay, type TaskItem, type TaskPriority } from '@opal/core/tasks'
 import {
   ChevronDown,
   ChevronUp,
@@ -26,13 +27,14 @@ import { parseMarkdown } from '../metadata/parse'
 import type { Backlink, Heading, TagCount } from '../metadata/types'
 import {
   activePath,
+  completeFocusTask,
   getMetadata,
-  localToday,
   openFile,
+  openTaskSource,
+  plannerSnapshot,
   type RightTab,
   setOverlay,
   setRightTab,
-  setTaskStatusAt,
   state,
 } from '../store'
 import { createDebouncedDocument } from './debouncedDocument'
@@ -87,6 +89,7 @@ function sameTasks(previous: readonly TaskItem[], next: readonly TaskItem[]): bo
       before.status !== after.status ||
       before.text !== after.text ||
       before.raw !== after.raw ||
+      before.marker !== after.marker ||
       before.due !== after.due ||
       before.done !== after.done ||
       before.scheduled !== after.scheduled ||
@@ -312,11 +315,16 @@ export const RightSidebar: Component = () => {
     () => getMetadata()?.tags(),
     sameTags,
   )
-  const { rows: tasks, apply: applyTasks } = createSidebarQuery(
-    () => (tab() === 'focus' ? state.indexVersion : null),
-    () => getMetadata()?.tasks(),
+  const { rows: legacyTasks, apply: applyTasks } = createSidebarQuery(
+    () => (tab() === 'focus' && !state.settings.modules.tasks ? state.indexVersion : null),
+    () =>
+      getMetadata()
+        ?.tasks()
+        .then((items) => items.filter(({ marker }) => !marker || /^[ xX/-]$/.test(marker))),
     sameTasks,
   )
+  const planned = () => (state.settings.modules.tasks ? plannerSnapshot() : undefined)
+  const tasks = () => (state.settings.modules.tasks ? planned()?.tasks : legacyTasks())
 
   // Warm inactive metadata tabs once after initial indexing. Later autosaves
   // query only the visible panel, and identical results keep their signal identity.
@@ -334,7 +342,11 @@ export const RightSidebar: Component = () => {
       void Promise.all([
         active === 'backlinks' ? null : notePath ? metadata.backlinks(notePath) : [],
         active === 'tags' ? null : metadata.tags(),
-        active === 'focus' ? null : metadata.tasks(),
+        active === 'focus' || state.settings.modules.tasks
+          ? null
+          : metadata
+              .tasks()
+              .then((items) => items.filter(({ marker }) => !marker || /^[ xX/-]$/.test(marker))),
       ]).then(
         ([nextBacklinks, nextTags, nextTasks]) => {
           if (!current || state.indexVersion !== version) return
@@ -352,17 +364,14 @@ export const RightSidebar: Component = () => {
       }
     },
   )
-  const today = localToday()
-  const groups = createMemo(() => focusGroups(tasks() ?? [], today))
-  const [focusFilter, setFocusFilter] = createSignal<'today' | 'overdue' | 'unplanned'>('today')
-  const selectedTasks = createMemo(() => {
-    const g = groups()
-    if (focusFilter() === 'today') return [...g.today, ...g.upcoming]
-    if (focusFilter() === 'overdue') return g.overdue
-    return g.unplanned
-  })
+  const today = () => planned()?.today ?? localDay()
+  const groups = createMemo(() => focusGroups(tasks() ?? [], today()))
+  const [focusFilter, setFocusFilter] = createSignal<
+    'today' | 'upcoming' | 'overdue' | 'unplanned'
+  >('today')
+  const selectedTasks = createMemo(() => groups()[focusFilter()])
   const dateHeading = createMemo(() => {
-    const [y, m, d] = today.split('-').map(Number)
+    const [y, m, d] = today().split('-').map(Number)
     const date = new Date(y, m - 1, d)
     return `${y}, ${MONTH_FMT.format(date)} ${d} - ${WEEKDAY_FMT.format(date)}`
   })
@@ -479,14 +488,29 @@ export const RightSidebar: Component = () => {
             <div class='focus-head'>
               <h3 class='focus-title'>Focus On Today</h3>
               <div class='focus-date'>{dateHeading()}</div>
+              <Show when={state.settings.modules.tasks}>
+                <button
+                  type='button'
+                  class='focus-planner'
+                  onClick={() => setOverlay('planner', true)}
+                >
+                  Open Tasks &amp; Calendar
+                </button>
+              </Show>
             </div>
 
             <div class='focus-cards'>
               <FocusCard
-                n={groups().today.length + groups().upcoming.length}
-                label='Todo'
+                n={groups().today.length}
+                label='Today'
                 active={focusFilter() === 'today'}
                 onClick={() => setFocusFilter('today')}
+              />
+              <FocusCard
+                n={groups().upcoming.length}
+                label='Upcoming'
+                active={focusFilter() === 'upcoming'}
+                onClick={() => setFocusFilter('upcoming')}
               />
               <FocusCard
                 n={groups().overdue.length}
@@ -503,10 +527,12 @@ export const RightSidebar: Component = () => {
               />
             </div>
 
-            <Show when={tasks() !== undefined} fallback={<p class='rsb-empty'>Loading…</p>}>
-              <For each={selectedTasks()} fallback={<p class='rsb-empty'>Nothing here.</p>}>
-                {(task) => <FocusRow task={task} today={today} />}
-              </For>
+            <Show when={!planned()?.error} fallback={<p class='rsb-empty'>{planned()?.error}</p>}>
+              <Show when={tasks() !== undefined} fallback={<p class='rsb-empty'>Loading…</p>}>
+                <For each={selectedTasks()} fallback={<p class='rsb-empty'>Nothing here.</p>}>
+                  {(task) => <FocusRow task={task} today={today()} />}
+                </For>
+              </Show>
             </Show>
           </Show>
         </SidebarPanel>
@@ -525,9 +551,10 @@ const FocusCard: Component<{
   <button
     type='button'
     class={['focus-card', { alert: props.alert, active: props.active }]}
+    aria-pressed={props.active ? 'true' : 'false'}
     onClick={() => props.onClick?.()}
   >
-    <div class='focus-card-n'>{props.n}</div>
+    <div class='focus-card-n'>{String(props.n)}</div>
     <div class='focus-card-l'>{props.label}</div>
   </button>
 )
@@ -542,30 +569,10 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
       onClick={(e) => {
         e.preventDefault()
         e.stopPropagation()
-        void setTaskStatusAt(props.task.path, props.task.line, 'done')
+        void completeFocusTask(props.task)
       }}
     />
-    <button
-      type='button'
-      class='focus-task-body'
-      onClick={() => {
-        // Capture the target pane at click time: openFile lands in it, and the
-        // deferred scroll stays bound to it even if the active pane changes before
-        // the frame fires (two split panes can show the same task path).
-        const groupId = state.activePaneId
-        void openFile(props.task.path, { groupId }).then((opened) => {
-          if (!opened) return
-          requestAnimationFrame(() => {
-            if (activePath(groupId) !== props.task.path) return
-            window.dispatchEvent(
-              new CustomEvent('opal:scroll-to-line', {
-                detail: { line: props.task.line, path: props.task.path, groupId },
-              }),
-            )
-          })
-        })
-      }}
-    >
+    <button type='button' class='focus-task-body' onClick={() => openTaskSource(props.task)}>
       <div class='focus-task-top'>
         <Show when={PRIORITY_ICONS[props.task.priority]} keyed>
           {(Icon) => (
@@ -580,17 +587,29 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
         <span class='focus-task-text' title={props.task.text}>
           {props.task.text}
         </span>
-        <Show when={props.task.due ?? props.task.scheduled}>
-          {(when) => (
-            <span class='focus-due' title={when()}>
-              {relativeDue(when(), props.today)}
-            </span>
-          )}
-        </Show>
       </div>
       <div class='focus-task-meta'>
         <span class='focus-crumb'>{breadcrumb(props.task.path)}</span>
       </div>
+      <Show when={props.task.due || props.task.scheduled || props.task.start}>
+        <div class='focus-dates'>
+          <Show when={props.task.due}>
+            {(when) => <span title={`Due ${when()}`}>Due {relativeDue(when(), props.today)}</span>}
+          </Show>
+          <Show when={props.task.scheduled}>
+            {(when) => (
+              <span title={`Scheduled ${when()}`}>
+                Scheduled {relativeDue(when(), props.today)}
+              </span>
+            )}
+          </Show>
+          <Show when={props.task.start}>
+            {(when) => (
+              <span title={`Start ${when()}`}>Start {relativeDue(when(), props.today)}</span>
+            )}
+          </Show>
+        </div>
+      </Show>
     </button>
   </div>
 )
@@ -598,6 +617,7 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
 // "in 3 days" / "today" / "2 months ago". Both args are local YYYY-MM-DD; the
 // diff is computed in UTC to dodge DST drift, then bucketed into the widest unit.
 function relativeDue(due: string, today: string): string {
+  if (!isTaskDay(due)) return 'invalid date'
   const [ay, am, ad] = due.split('-').map(Number)
   const [by, bm, bd] = today.split('-').map(Number)
   const days = Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / 86_400_000)

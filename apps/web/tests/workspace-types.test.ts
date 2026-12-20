@@ -33,6 +33,36 @@ describe('vault session boundary', () => {
     })
   })
 
+  it('keeps saved planner filters when an old or corrupted status graph is repaired', () => {
+    const session = createEmptyVaultSession('vault-a')
+    const restored = parseVaultSession(
+      {
+        ...session,
+        preferences: {
+          ...session.preferences,
+          planner: {
+            statuses: [{ marker: '!', next: '?', name: 'Blocked', status: 'on-hold' }],
+            filters: [
+              { name: 'Review', query: 'tag includes #review', view: 'calendar' },
+              { name: 'Invalid view', query: '', view: 'unexpected' },
+            ],
+          },
+        },
+      },
+      'vault-a',
+    )
+    expect(restored.preferences.planner?.statuses.map(({ marker }) => marker)).toEqual([
+      ' ',
+      'x',
+      '/',
+      '-',
+    ])
+    expect(restored.preferences.planner?.filters).toEqual([
+      { name: 'Review', query: 'tag includes #review', view: 'calendar' },
+    ])
+    expect(restored.preferences.sidebar).toEqual(session.preferences.sidebar)
+  })
+
   it('migrates the legacy single-group session into the main pane group', () => {
     const migrated = parseVaultSession(
       {

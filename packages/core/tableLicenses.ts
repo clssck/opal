@@ -13,7 +13,13 @@ for (const name of [calculator, 'decimal.js', 'ebnf', 'lodash', 'meaw']) {
 notices.push(
   `Dataview 0.5.70 (blacksmithgu/obsidian-dataview)\n\n${await Bun.file(join(import.meta.dir, 'src/dataview/vendor/LICENSE.txt')).text()}`,
 )
-for (const [name, file] of [
+for (const [name, file, parent] of [
+  ['chrono-node', 'LICENSE.txt'],
+  ['dayjs', 'LICENSE', 'chrono-node'],
+  ['rrule', 'LICENCE'],
+  ['tslib', 'LICENSE.txt', 'rrule'],
+  ['safe-regex2', 'LICENSE'],
+  ['ret', 'LICENSE', 'safe-regex2'],
   ['emoji-regex', 'LICENSE-MIT.txt'],
   ['luxon', 'LICENSE.md'],
   ['markdown-it', 'LICENSE'],
@@ -21,7 +27,10 @@ for (const [name, file] of [
   ['parsimmon', 'LICENSE'],
   ['remove-markdown', 'LICENSE'],
 ]) {
-  const root = dirname(Bun.resolveSync(`${name}/package.json`, import.meta.dir))
+  const from = parent
+    ? dirname(Bun.resolveSync(`${parent}/package.json`, import.meta.dir))
+    : import.meta.dir
+  const root = dirname(Bun.resolveSync(`${name}/package.json`, from))
   notices.push(`${name}\n\n${await Bun.file(join(root, file)).text()}`)
 }
 await Bun.write('dist/table-licenses.txt', notices.join('\n\n'))

@@ -288,6 +288,9 @@
 .markdown .task-list-item-checkbox[data-task-status='cancelled']::after {
   content: '✕';
 }
+.markdown .task-list-item-checkbox[data-task-marker]::after {
+  content: attr(data-task-marker);
+}
 .markdown .task-list-item[data-task-status='cancelled'] > .task-text {
   text-decoration: line-through;
   color: var(--text-faint);
@@ -303,74 +306,6 @@
   color: color-mix(in srgb, var(--green) 42%, var(--text-muted));
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--green) 70%, transparent);
-}
-
-/* date / priority chips that replace the raw emoji metadata runs */
-.markdown .task-meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  margin-left: 8px;
-  vertical-align: baseline;
-}
-.markdown .task-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 1.45em;
-  padding: 0 0.5em;
-  border-radius: 999px;
-  font-size: 0.74em;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--chip-color, var(--accent));
-  background: color-mix(in srgb, var(--chip-color, var(--accent)) 15%, transparent);
-  border: 1px solid color-mix(in srgb, var(--chip-color, var(--accent)) 30%, transparent);
-}
-.markdown .task-chip-icon {
-  font-size: 0.92em;
-  line-height: 1;
-}
-.markdown .task-chip-label {
-  font-variant-numeric: tabular-nums;
-}
-.markdown .task-chip-prio {
-  padding: 0 0.35em;
-}
-.markdown .task-chip-due {
-  --chip-color: var(--ctp-peach);
-}
-.markdown .task-chip-scheduled {
-  --chip-color: var(--ctp-blue);
-}
-.markdown .task-chip-start {
-  --chip-color: var(--ctp-sky);
-}
-.markdown .task-chip-recur {
-  --chip-color: var(--ctp-mauve);
-}
-.markdown .task-chip-created {
-  --chip-color: var(--text-faint);
-}
-.markdown .task-chip-done {
-  --chip-color: var(--green);
-}
-.markdown .task-chip-prio-highest {
-  --chip-color: var(--ctp-red);
-}
-.markdown .task-chip-prio-high {
-  --chip-color: var(--ctp-peach);
-}
-.markdown .task-chip-prio-medium {
-  --chip-color: var(--ctp-yellow);
-}
-.markdown .task-chip-prio-low {
-  --chip-color: var(--ctp-blue);
-}
-.markdown .task-chip-prio-lowest {
-  --chip-color: var(--text-faint);
 }
 
 /* --- callouts -------------------------------------------------------- */

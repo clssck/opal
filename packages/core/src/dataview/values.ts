@@ -149,7 +149,10 @@ function listData(
       line: task.line,
       lineCount: 1,
       tags: task.tags,
-      status: statusToChar(task.status),
+      status: task.marker ?? statusToChar(task.status),
+      section: task.heading,
+      parent: task.parent,
+      blockId: task.blockLink?.slice(1),
     }))
   let first = 0
   let previous = -2
@@ -204,8 +207,11 @@ function listData(
       ...parseTaskMeta(raw),
     }
     // Dataview checks every nonblank status; only x/X means completed.
-    const snapshot: DvTaskResult['task'] = { ...task, checked: marker !== ' ' && marker !== '' }
-    if (marker !== statusToChar(task.status)) snapshot.marker = marker
+    const snapshot: DvTaskResult['task'] = {
+      ...task,
+      marker,
+      checked: marker !== ' ' && marker !== '',
+    }
     if (item.lineCount > 1) snapshot.text = parseTaskMeta(item.text).text
     data.status = marker
     data.checked = snapshot.checked
@@ -214,10 +220,21 @@ function listData(
     data.priority ??= task.priority
     data.raw = raw
     data.recurring ??= task.recurring ?? null
-    for (const key of ['created', 'due', 'done', 'start', 'scheduled'] as const) {
+    for (const key of [
+      'created',
+      'due',
+      'done',
+      'start',
+      'scheduled',
+      'cancelled',
+      'reminder',
+    ] as const) {
       const date = task[key]
       if (date) data[key] ??= fromYaml(date, resolve)
     }
+    data.id ??= task.id ?? null
+    data.dependsOn ??= task.dependsOn ?? null
+    data.onCompletion ??= task.onCompletion ?? null
     data.completion ??= attributes.completed ?? data.done ?? data.comptime ?? data.compday ?? null
     data.created ??= data.ctime ?? data.cday ?? null
     data.due ??= data.duetime ?? data.dueday ?? null

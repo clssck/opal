@@ -8,7 +8,7 @@
 // OLD row's text on delete/update so the right terms are removed. links/tags/
 // tasks are normalized so backlinks/tags/graph/tasks are plain SQL, not RAM scans.
 
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS notes (
@@ -76,7 +76,19 @@ CREATE TABLE IF NOT EXISTS tasks (
   created   TEXT,
   recurring TEXT,
   priority  TEXT NOT NULL DEFAULT 'none',
-  tags      TEXT NOT NULL DEFAULT '[]'
+  tags      TEXT NOT NULL DEFAULT '[]',
+  marker    TEXT,
+  cancelled TEXT,
+  reminder  TEXT,
+  task_id   TEXT,
+  depends_on TEXT,
+  on_completion TEXT,
+  heading   TEXT,
+  block_link TEXT,
+  source    TEXT,
+  parent_line INTEGER,
+  is_sub_item INTEGER,
+  bullets   TEXT
 );
 CREATE INDEX IF NOT EXISTS tasks_path ON tasks(path);
 

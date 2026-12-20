@@ -1,4 +1,5 @@
 import {
+  cloneSessionPreferences,
   type CrashDraft,
   DEFAULT_TAB_VIEW_STATE,
   type DocumentSession,
@@ -610,11 +611,7 @@ function cloneEnvelope(envelope: VaultSessionEnvelope): VaultSessionEnvelope {
     drafts: Object.fromEntries(
       Object.entries(envelope.drafts).map(([path, draft]) => [path, cloneDraft(draft)]),
     ),
-    preferences: {
-      expandedFolders: [...envelope.preferences.expandedFolders],
-      sidebar: { ...envelope.preferences.sidebar },
-      viewMode: envelope.preferences.viewMode,
-    },
+    preferences: cloneSessionPreferences(envelope.preferences),
   }
 }
 

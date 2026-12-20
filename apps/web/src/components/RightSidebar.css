@@ -205,8 +205,23 @@
   color: var(--text-muted);
 }
 
+.focus-planner {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.focus-planner:hover {
+  text-decoration: underline;
+}
+
 .focus-cards {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -289,7 +304,7 @@
   gap: 8px;
   width: 100%;
   box-sizing: border-box;
-  height: 48px;
+  min-height: 48px;
   text-align: left;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
@@ -370,12 +385,13 @@
   text-overflow: ellipsis;
 }
 
-.focus-due {
-  flex: 0 0 auto;
+.focus-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .focus-task-meta {

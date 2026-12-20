@@ -1,5 +1,6 @@
 import './livePreview.css'
 import '../dataview/table.css'
+import '../markdown/taskChips.css'
 import { syntaxTree } from '@codemirror/language'
 import {
   EditorState,
@@ -27,8 +28,10 @@ import {
   inlineFieldRanges,
   parseFrontmatter,
 } from '@opal/core/metadata'
+import type { TaskPlanner } from '@opal/core/planner'
+import { localDay, statusFor } from '@opal/core/planner/model'
 import { cellOffset } from '@opal/core/tables'
-import { statusFromChar, type TaskStatus } from '@opal/core/tasks'
+import { parseTaskLine, statusToChar, taskFields, type TaskStatus } from '@opal/core/tasks'
 import DOMPurify from 'dompurify'
 import katex from 'katex'
 import {
@@ -41,7 +44,9 @@ import {
 import { DataviewEmbeds } from '../dataview/embeds'
 import type { EmbedMarker } from '../dataview/render'
 import { DataviewTaskControls } from '../dataview/taskControls'
-import { hasInlineDataviewCandidate, renderDocument } from '../markdown'
+import { hasInlineDataviewCandidate, renderDocument, stripComments } from '../markdown'
+import { mountTaskQuery, TASKS_INFO_RE } from '../markdown/noteTasks'
+import { isTaskChipKey, taskChip, type TaskChipKey } from '../markdown/taskChips'
 import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from '../markdown/util'
 import type { MetadataClient } from '../metadata'
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
@@ -49,7 +54,9 @@ import {
   activePath,
   getAdapter,
   getMetadata,
+  getTaskPlanner,
   openFileAtHeading,
+  plannerSettings,
   setOverlay,
   state,
   vaultTree,
@@ -63,7 +70,7 @@ import {
 } from './blockMath'
 import { docText } from './docText'
 import { type CommentLine, revealedCommentLines } from './livePreviewComments'
-import { dataviewConfigurationChanged, vaultTreeChanged } from './setup'
+import { dataviewConfigurationChanged, tasksConfigurationChanged, vaultTreeChanged } from './setup'
 
 type SyntaxNodeRef = Parameters<Parameters<ReturnType<typeof syntaxTree>['iterate']>[0]['enter']>[0]
 
@@ -223,15 +230,18 @@ class BulletWidget extends WidgetType {
   }
 }
 
-// A checkbox standing in for a "[ ]"/"[x]" task marker. Hover/focus opens the
-// shared exact-status palette; direct clicks are consumed so the editor does not
-// move the cursor or reveal the raw task marker.
+// Keep task controls out of the editor's cursor handling, and resolve their
+// current source position when the shared palette or click action runs.
 const taskWidgetDetachers = new WeakMap<HTMLElement, () => void>()
 
 class TaskWidget extends WidgetType {
   constructor(
     readonly status: TaskStatus,
     readonly owner: LivePreviewOwner,
+    readonly marker: string,
+    readonly source: string,
+    readonly text: string,
+    readonly editable: boolean,
   ) {
     super()
   }
@@ -239,22 +249,39 @@ class TaskWidget extends WidgetType {
     return (
       other.status === this.status &&
       other.owner.path === this.owner.path &&
-      other.owner.groupId === this.owner.groupId
+      other.owner.groupId === this.owner.groupId &&
+      other.owner.vaultId === this.owner.vaultId &&
+      other.marker === this.marker &&
+      other.source === this.source &&
+      other.editable === this.editable
     )
   }
-  toDOM(): HTMLElement {
-    const el = document.createElement('span')
+  toDOM(view: EditorView): HTMLElement {
+    const el = view.dom.ownerDocument.createElement('button')
+    el.type = 'button'
     el.className = 'cm-lp-task'
     el.dataset.status = this.status
+    if (!/^[ xX/-]$/.test(this.marker)) el.dataset.taskMarker = this.marker
+    el.disabled = !this.editable
+    el.setAttribute('aria-label', `Set task status: ${this.text}`)
+    if (!this.editable) return el
     const detach = attachTaskStatusMenu(el, () => {
-      if (!el.isConnected) return null
-      const editorView = EditorView.findFromDOM(el)
-      if (!editorView) return null
-      const pos = editorView.posAtDOM(el)
+      if (
+        !el.isConnected ||
+        !taskControlOwnerIsCurrent(this.owner) ||
+        state.editorMutationFrozen ||
+        view.state.readOnly ||
+        !view.state.facet(EditorView.editable)
+      )
+        return null
+      const line = view.state.doc.lineAt(view.posAtDOM(el))
+      if (line.text !== this.source) return null
       return taskStatusMenuTarget(
         this.owner.path,
-        editorView.state.doc.lineAt(pos).number - 1,
+        line.number - 1,
         this.status,
+        this.source,
+        this.marker,
       )
     })
     taskWidgetDetachers.set(el, detach)
@@ -263,6 +290,31 @@ class TaskWidget extends WidgetType {
   destroy(dom: HTMLElement): void {
     taskWidgetDetachers.get(dom)?.()
     taskWidgetDetachers.delete(dom)
+  }
+}
+
+function taskControlOwnerIsCurrent(owner: LivePreviewOwner): boolean {
+  return (
+    owner.vaultId === undefined ||
+    (owner.vaultId === (state.session?.vaultId ?? null) && owner.path === activePath(owner.groupId))
+  )
+}
+
+class TaskChipWidget extends WidgetType {
+  constructor(
+    readonly key: TaskChipKey,
+    readonly value: string,
+  ) {
+    super()
+  }
+  eq(other: TaskChipWidget): boolean {
+    return other.key === this.key && other.value === this.value
+  }
+  toDOM(view: EditorView): HTMLElement {
+    return taskChip(view.dom.ownerDocument, this.key, this.value)
+  }
+  ignoreEvent(): boolean {
+    return false
   }
 }
 
@@ -596,9 +648,7 @@ const delimited: { re: RegExp; mark: Decoration }[] = [
 // the tag stays editable; same boundary + letter rules as the reading view.
 const TAG = /#[\w/-]+/g
 
-// Task item: indent, list marker, then a "[ ]"/"[x]" checkbox followed by space.
-const TASK_RE = /^([ \t>]*)((?:[-*+]|\d+[.)])\s+)\[([ xX/-])\]\s/
-const TASK_DUE = /📅\s*(\d{4}-\d{2}-\d{2})/u
+const TASK_MARK = /^[ \t]+\[([^\]\r\n])\](?=[ \t]|$)/u
 const CALLOUT_RE = /^(\s*)>\s*\[!([\w-]+)\]([+-]?)\s*(.*)$/
 
 // A pending replace (hide or widget). Collected separately from mark/line
@@ -615,7 +665,7 @@ interface CodeFenceRange extends TextRange {
   openTo: number
   closeFrom?: number
   closeTo?: number
-  query?: string
+  query?: { kind: 'dataview' | 'tasks'; source: string }
   hideDelimiters: boolean
 }
 
@@ -632,6 +682,16 @@ let codeFenceRangesCache: {
   tree: SyntaxTreeSnapshot
   value: CodeFenceRange[]
 } | null = null
+let uncommentedLinesCache: { doc: Text; lines: string[] | null } | null = null
+
+function uncommentedLines(doc: Text): string[] | null {
+  if (uncommentedLinesCache?.doc !== doc) {
+    const source = docText(doc)
+    const lines = source.includes('%%') ? stripComments(source).split('\n') : null
+    uncommentedLinesCache = { doc, lines }
+  }
+  return uncommentedLinesCache.lines
+}
 
 // Line numbers (1-based) touched by any selection range; their marks stay raw.
 function activeLines(view: EditorView): Set<number> {
@@ -686,16 +746,17 @@ function frontmatterRange(state: EditorState): FrontmatterRange {
   return value
 }
 
-let frontmatterTagsCache: { text: string; value: string[] } | null = null
+let frontmatterCache: { text: string; properties: Record<string, unknown>; tags: string[] } | null =
+  null
 
-// Tags from the leading frontmatter block, cached by its source text so cursor
-// moves (selection-only updates) don't reparse the YAML.
-function frontmatterTagsFor(state: EditorState, fm: NonNullable<FrontmatterRange>): string[] {
+// Tags and task query defaults use the same parsed YAML. Cursor moves do not reparse it.
+function frontmatterFor(state: EditorState, fm: NonNullable<FrontmatterRange>) {
   const text = state.doc.sliceString(0, fm.to)
-  if (frontmatterTagsCache?.text === text) return frontmatterTagsCache.value
-  const value = frontmatterTags(parseFrontmatter(text).data)
-  frontmatterTagsCache = { text, value }
-  return value
+  if (frontmatterCache?.text !== text) {
+    const properties = parseFrontmatter(text).data ?? {}
+    frontmatterCache = { text, properties, tags: frontmatterTags(properties) }
+  }
+  return frontmatterCache
 }
 
 function rangesOverlap(from: number, to: number, ranges: readonly TextRange[]): boolean {
@@ -952,48 +1013,6 @@ function scanInlineMath(
     }
   }
 }
-// Per-line pass for task items: hide the list marker, swap "[ ]"/"[x]" for a
-// checkbox widget, and strike a checked line. Active lines and checkboxes inside
-// code spans are left raw.
-function scanTasks(
-  view: EditorView,
-  from: number,
-  to: number,
-  isActive: (pos: number) => boolean,
-  replaces: PendingReplace[],
-  marks: Range<Decoration>[],
-  protectedRanges: TextRange[],
-  owner: LivePreviewOwner | null,
-): void {
-  if (!owner) return
-  const { doc } = view.state
-  const overlapsCode = (s: number, e: number): boolean => rangesOverlap(s, e, protectedRanges)
-  const lastLine = doc.lineAt(to).number
-  for (let n = doc.lineAt(from).number; n <= lastLine; n++) {
-    const line = doc.line(n)
-    const m = TASK_RE.exec(line.text)
-    if (!m) continue
-    const indentLen = (m[1] ?? '').length
-    const markerFrom = line.from + indentLen + (m[2] ?? '').length
-    const markerTo = markerFrom + 3
-    if (isActive(line.from) || overlapsCode(markerFrom, markerTo)) continue
-    const status = statusFromChar(m[3])
-    replaces.push({ from: line.from + indentLen, to: markerFrom, deco: HIDE })
-    replaces.push({
-      from: markerFrom,
-      to: markerTo,
-      deco: Decoration.replace({ widget: new TaskWidget(status, owner) }),
-    })
-    if (status === 'done') marks.push(taskDoneLine.range(line.from))
-    else if (status === 'cancelled') marks.push(taskCancelledLine.range(line.from))
-    else {
-      const due = TASK_DUE.exec(line.text)
-      if (due && due[1] < new Date().toLocaleDateString('en-CA'))
-        marks.push(taskOverdueLine.range(line.from))
-    }
-  }
-}
-
 function buildDecorations(
   view: EditorView,
   resolveOwner: LivePreviewOwnerResolver,
@@ -1002,6 +1021,9 @@ function buildDecorations(
 ): DecorationSet {
   const { state } = view
   const owner = resolveOwner()
+  const taskStatuses = appTasksEnabled() ? plannerSettings().statuses : undefined
+  const editable = !state.readOnly && state.facet(EditorView.editable)
+  let today: string | undefined
   const replaces: PendingReplace[] = []
   const marks: Range<Decoration>[] = []
   const fm = frontmatterRange(state)
@@ -1193,12 +1215,58 @@ function buildDecorations(
   }
 
   const handleListMark = (node: SyntaxNodeRef): void => {
-    const mark = state.doc.sliceString(node.from, node.to)
-    if (mark !== '-' && mark !== '*' && mark !== '+') return
     if (isActive(node.from)) return
-    // Leave task items ("- [ ]") raw so the checkbox text is preserved.
-    if (/^\s\[[ xX/-]\]/.test(state.doc.sliceString(node.to, node.to + 4))) return
-    replaces.push({ from: node.from, to: node.to, deco: BULLET })
+    const line = state.doc.lineAt(node.from)
+    const match = owner && TASK_MARK.exec(line.text.slice(node.to - line.from))
+    if (owner && match && (taskStatuses || /^[ xX/-]$/.test(match[1]))) {
+      const markerTo = node.to + match[0].length
+      const uncommented = uncommentedLines(state.doc)?.[line.number - 1]
+      const item =
+        uncommented === undefined ||
+        uncommented.startsWith(line.text.slice(0, markerTo - line.from))
+          ? parseTaskLine(owner.path, line.number - 1, line.text)
+          : undefined
+      if (item) {
+        const status = taskStatuses ? statusFor(item, taskStatuses).status : item.status
+        if (status !== 'non-task') {
+          const marker = item.marker ?? statusToChar(item.status)
+          const widget = new TaskWidget(
+            status === 'on-hold' ? 'todo' : status,
+            owner,
+            marker,
+            line.text,
+            item.text,
+            editable,
+          )
+          replaces.push({
+            from: node.from,
+            to: markerTo,
+            deco: Decoration.replace({ widget }),
+          })
+          if (status === 'done') marks.push(taskDoneLine.range(line.from))
+          else if (status === 'cancelled') marks.push(taskCancelledLine.range(line.from))
+          else if (item.due && item.due < (today ??= localDay()))
+            marks.push(taskOverdueLine.range(line.from))
+
+          if (taskStatuses) {
+            const start = line.to - item.raw.length
+            for (const { key, from, to, value } of taskFields(item.raw)) {
+              if (!isTaskChipKey(key)) continue
+              const range = { from: start + from, to: start + to }
+              replaces.push({
+                ...range,
+                deco: Decoration.replace({ widget: new TaskChipWidget(key, value) }),
+              })
+              protectedRanges.push(range)
+            }
+          }
+          return
+        }
+      }
+    }
+    const mark = state.doc.sliceString(node.from, node.to)
+    if (mark === '-' || mark === '*' || mark === '+')
+      replaces.push({ from: node.from, to: node.to, deco: BULLET })
   }
 
   const handleMarkdownMark = (node: SyntaxNodeRef, name: string): void => {
@@ -1267,7 +1335,6 @@ function buildDecorations(
     scanInlineMath(view, from, to, isActive, replaces, protectedRanges)
     if (dataviewEnabled) scanDataviewFields(from, to)
     scanInline(view, from, to, isActive, replaces, marks, protectedRanges, owner)
-    scanTasks(view, from, to, isActive, replaces, marks, protectedRanges, owner)
   }
 
   // Replace decorations cannot overlap; keep the earliest in document order and
@@ -1302,7 +1369,10 @@ function livePreviewPlugin(resolveOwner: LivePreviewOwnerResolver): Extension {
           update.docChanged ||
           update.viewportChanged ||
           update.startState.field(vaultTreeRevision) !== update.state.field(vaultTreeRevision) ||
-          update.startState.field(dataviewRevision) !== update.state.field(dataviewRevision)
+          update.startState.field(dataviewRevision) !== update.state.field(dataviewRevision) ||
+          update.startState.field(taskRevision) !== update.state.field(taskRevision) ||
+          update.startState.readOnly !== update.state.readOnly ||
+          update.startState.facet(EditorView.editable) !== update.state.facet(EditorView.editable)
         ) {
           this.active = activeLines(update.view)
           this.tree = syntaxTree(update.state)
@@ -1361,7 +1431,7 @@ const frontmatterHide = EditorView.decorations.compute(
     const editing =
       state.field(editorFocused) && state.selection.ranges.some((r) => r.from <= fm.closeTo)
     if (editing) return Decoration.none
-    const tags = frontmatterTagsFor(state, fm)
+    const { tags } = frontmatterFor(state, fm)
     const spec = tags.length
       ? { block: true, widget: new FrontmatterTagsWidget(tags.join('\n')) }
       : { block: true }
@@ -1481,6 +1551,10 @@ function appDataviewEnabled(): boolean {
   return state.settings.modules?.dataview === true
 }
 
+function appTasksEnabled(): boolean {
+  return state.settings.modules?.tasks === true
+}
+
 function dataviewMetadata(): DataviewIndex | null {
   return state.metadataHealth?.status === 'ready' ? getMetadata() : null
 }
@@ -1576,39 +1650,109 @@ class DataviewWidget extends WidgetType {
   }
 }
 
-function dataviewRender(resolveOwner: LivePreviewOwnerResolver): Extension {
+const taskQueryTeardown = new WeakMap<HTMLElement, () => void>()
+
+class TaskQueryWidget extends WidgetType {
+  constructor(
+    readonly query: string,
+    readonly owner: LivePreviewOwner,
+    readonly planner: TaskPlanner,
+    readonly properties: Record<string, unknown> | undefined,
+  ) {
+    super()
+  }
+  eq(other: TaskQueryWidget): boolean {
+    return (
+      other.query === this.query &&
+      other.owner.path === this.owner.path &&
+      other.owner.groupId === this.owner.groupId &&
+      other.owner.vaultId === this.owner.vaultId &&
+      other.planner === this.planner &&
+      other.properties === this.properties
+    )
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const div = view.dom.ownerDocument.createElement('div')
+    div.className = 'cm-lp-task-query'
+    const dispose = mountTaskQuery(
+      div,
+      this.planner,
+      this.query,
+      this.owner.path,
+      this.properties,
+      false,
+      () =>
+        div.isConnected &&
+        taskControlOwnerIsCurrent(this.owner) &&
+        appTasksEnabled() &&
+        !state.editorMutationFrozen &&
+        !view.state.readOnly &&
+        view.state.facet(EditorView.editable),
+    )
+    // Results can resize in response to vault edits without a CM transaction.
+    const resize =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(() => view.requestMeasure())
+    resize?.observe(div)
+    taskQueryTeardown.set(div, () => {
+      resize?.disconnect()
+      dispose()
+    })
+    return div
+  }
+  destroy(dom: HTMLElement): void {
+    taskQueryTeardown.get(dom)?.()
+    taskQueryTeardown.delete(dom)
+  }
+  ignoreEvent(event: Event): boolean {
+    return (
+      event.target instanceof Element &&
+      Boolean(event.target.closest('button, a, input, select, textarea'))
+    )
+  }
+}
+
+function codeQueryRender(resolveOwner: LivePreviewOwnerResolver): Extension {
   return EditorView.decorations.compute(
     [
       'doc',
       'selection',
       vaultTreeRevision,
       dataviewRevision,
+      taskRevision,
       EditorState.readOnly,
       EditorView.editable,
     ],
     (editor) => {
-      if (!appDataviewEnabled()) return Decoration.none
+      const dataview = appDataviewEnabled()
+      const planner = appTasksEnabled() ? getTaskPlanner() : null
+      if (!dataview && !planner) return Decoration.none
       const owner = resolveOwner()
       if (!owner) return Decoration.none
       const editable = !editor.readOnly && editor.facet(EditorView.editable)
+      const fm = planner ? frontmatterRange(editor) : null
       const decorations: Range<Decoration>[] = []
       for (const range of collectCodeFenceRanges(editor)) {
-        if (range.query === undefined || range.closeFrom === undefined) continue
+        if (!range.query || range.closeFrom === undefined) continue
+        const { kind, source } = range.query
         const to = editor.doc.lineAt(range.closeFrom).to
         if (selectionIntersectsRange(editor, range.openFrom, to)) continue
-        decorations.push(
-          Decoration.replace({
-            widget: new DataviewWidget(
-              range.query,
-              owner,
-              range.openFrom,
-              dataviewMetadata(),
-              editable,
-              resolveIndexForTree(vaultTree()),
-            ),
-            block: true,
-          }).range(range.openFrom, to),
-        )
+        let widget: WidgetType
+        if (kind === 'dataview' && dataview) {
+          widget = new DataviewWidget(
+            source,
+            owner,
+            range.openFrom,
+            dataviewMetadata(),
+            editable,
+            resolveIndexForTree(vaultTree()),
+          )
+        } else if (kind === 'tasks' && planner) {
+          const properties = fm ? frontmatterFor(editor, fm).properties : undefined
+          widget = new TaskQueryWidget(source, owner, planner, properties)
+        } else continue
+        decorations.push(Decoration.replace({ widget, block: true }).range(range.openFrom, to))
       }
       return decorations.length === 0 ? Decoration.none : Decoration.set(decorations, true)
     },
@@ -1684,9 +1828,17 @@ function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
       const open = doc.line(startLine)
       if (fm && open.from < fm.to) return false
       const info = node.node.getChild('CodeInfo')
-      const dataview = info !== null && DATAVIEW_INFO_RE.test(doc.sliceString(info.from, info.to))
+      const language = info ? doc.sliceString(info.from, info.to).trim() : ''
+      let kind: 'dataview' | 'tasks' | undefined
+      if (DATAVIEW_INFO_RE.test(language)) kind = 'dataview'
+      else if (TASKS_INFO_RE.test(language)) {
+        // Lezer doesn't recognize Obsidian comments. A commented example must
+        // never mount an interactive block, even if it is a valid Lezer fence.
+        const uncommented = uncommentedLines(doc)
+        if (!uncommented || uncommented[startLine - 1] === open.text) kind = 'tasks'
+      }
       const hideDelimiters = /^\s*(`{3,}|~{3,})/.test(open.text)
-      if (!hideDelimiters && !dataview) return false
+      if (!hideDelimiters && !kind) return false
 
       const range: CodeFenceRange = {
         from: node.from,
@@ -1700,12 +1852,13 @@ function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
         const close = doc.lineAt(closingMark.from)
         range.closeFrom = close.from
         range.closeTo = Math.min(close.to + 1, doc.length)
-        if (dataview) {
+        if (kind) {
           // CodeText excludes container markers while keeping block newlines.
-          range.query = node.node
+          const source = node.node
             .getChildren('CodeText')
             .map(({ from, to }) => doc.sliceString(from, to))
             .join('')
+          range.query = { kind, source }
         }
       }
       ranges.push(range)
@@ -1729,12 +1882,23 @@ const dataviewRevision = StateField.define<number>({
   },
 })
 
+const taskRevision = StateField.define<number>({
+  create: () => 0,
+  update(revision, tr) {
+    return tr.effects.some((effect) => effect.is(tasksConfigurationChanged))
+      ? revision + 1
+      : revision
+  },
+})
+
 const codeFenceHide = EditorView.decorations.compute(
-  ['doc', 'selection', dataviewRevision],
+  ['doc', 'selection', dataviewRevision, taskRevision],
   (editor) => {
     const decorations: Range<Decoration>[] = []
     for (const range of collectCodeFenceRanges(editor)) {
-      if (!range.hideDelimiters || (range.query !== undefined && appDataviewEnabled())) continue
+      if (!range.hideDelimiters) continue
+      if (range.query?.kind === 'dataview' && appDataviewEnabled()) continue
+      if (range.query?.kind === 'tasks' && appTasksEnabled() && getTaskPlanner()) continue
       if (editor.selection.ranges.some((r) => r.from <= range.to && r.to >= range.from)) continue
       decorations.push(
         Decoration.replace({ block: true, inclusiveEnd: false }).range(
@@ -1771,6 +1935,7 @@ export function livePreview(resolveOwner: LivePreviewOwnerResolver): Extension {
     EditorView.editorAttributes.of({ class: 'cm-live-preview' }),
     vaultTreeRevision,
     dataviewRevision,
+    taskRevision,
     livePreviewPlugin(resolveOwner),
     editorFocused,
     trackFocus,
@@ -1778,7 +1943,7 @@ export function livePreview(resolveOwner: LivePreviewOwnerResolver): Extension {
     commentHide,
     codeFenceHide,
     blockMathRender,
-    dataviewRender(resolveOwner),
+    codeQueryRender(resolveOwner),
     tableRender(resolveOwner),
   ]
 }

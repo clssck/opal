@@ -189,7 +189,7 @@ export function appendDataviewCell(parent: HTMLElement, value: unknown, inline =
   }
 }
 
-type ToggleTask = (task: DvTaskResult['task'], checked: boolean) => Promise<void>
+type ToggleTask = (task: DvTaskResult['task'], checked: boolean) => Promise<boolean>
 
 export type TaskControls = Map<string, HTMLInputElement>
 
@@ -252,7 +252,10 @@ function renderCheckbox(
     saving = true
     box.setAttribute('aria-disabled', 'true')
     void toggle(snapshot, next)
-      .then(() => {
+      .then((markerOnly) => {
+        // A planner edit can insert another occurrence or remove the row.
+        // Let the shared index publish the actual next source revision.
+        if (!markerOnly) return
         snapshot = {
           ...snapshot,
           checked: next,

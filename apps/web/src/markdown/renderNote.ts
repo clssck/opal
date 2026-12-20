@@ -1,5 +1,6 @@
 import { frontmatterTags, parseFrontmatter } from '@opal/core/metadata'
-import { parseTasks, type TaskItem, type TaskPriority } from '@opal/core/tasks'
+import { localDay } from '@opal/core/planner/model'
+import type { TaskItem } from '@opal/core/tasks'
 import DOMPurify from 'dompurify'
 import type { DataviewPages } from '../dataview'
 import { DataviewEmbeds } from '../dataview/embeds'
@@ -10,7 +11,9 @@ import { resolveIndexForTree } from '../tree'
 import type { TFolder } from '../types'
 import { highlightCodeBlock } from './codeBlock'
 import { loadEmbeddedImages } from './embeds'
+import { type NoteTaskOptions, NoteTasks } from './noteTasks'
 import { type DataviewMarker, renderNoteDocument } from './renderer'
+import { TASK_CHIP_FIELDS, taskChip } from './taskChips'
 import { escapeHtml, isYamlPath } from './util'
 
 export interface RenderNoteSource {
@@ -19,6 +22,8 @@ export interface RenderNoteSource {
   tree: TFolder | null
   diagrams?: boolean
   dataview?: boolean
+  /** Omit the planner for literal query fences; false also limits note boxes to standard markers. */
+  tasks?: NoteTaskOptions | false
   /** Optional reactive marker for callers that need to invalidate a cached render. */
   version?: number
 }
@@ -29,6 +34,7 @@ export interface RenderedNote {
   blobs: string[]
   path: string
   content: string
+  noteTasks?: NoteTasks
 }
 
 export interface DecorateRenderedTasksOptions {
@@ -46,45 +52,6 @@ export const DATAVIEW_FENCE_RE = /(`{3,}|~{3,})[ \t]*(?:opal-)?dataview[ \t]*$/i
 
 export function hasInlineDataviewCandidate(content: string): boolean {
   return /`[ \t]*=/.test(content) || (content.includes('::') && /[([]/.test(content))
-}
-
-// Catppuccin-styled chips for the Obsidian-Tasks priority emoji. Export uses the
-// same semantic classes but supplies its own non-themed color variables.
-const PRIORITY_ICON: Record<TaskPriority, string> = {
-  highest: '🔺',
-  high: '⏫',
-  medium: '🔼',
-  low: '🔽',
-  lowest: '⏬',
-  none: '',
-}
-
-// The raw emoji-metadata runs to remove from a task's rendered text (chips
-// replace them): dated emoji, the recurring rule, and the priority markers.
-const TASK_EMOJI = /[📅✅⏳🛫➕]\s*\d{4}-\d{2}-\d{2}|🔁\s*[^📅✅⏳🛫➕🔺⏫🔼🔽⏬\n]*|[🔺⏫🔼🔽⏬]/gu
-
-interface ChipSpec {
-  cls: string
-  icon: string
-  label: string
-}
-
-function taskChips(item: TaskItem): ChipSpec[] {
-  const chips: ChipSpec[] = []
-  if (item.priority !== 'none') {
-    chips.push({
-      cls: `task-chip-prio task-chip-prio-${item.priority}`,
-      icon: PRIORITY_ICON[item.priority],
-      label: '',
-    })
-  }
-  if (item.due) chips.push({ cls: 'task-chip-due', icon: '📅', label: item.due })
-  if (item.scheduled) chips.push({ cls: 'task-chip-scheduled', icon: '⏳', label: item.scheduled })
-  if (item.start) chips.push({ cls: 'task-chip-start', icon: '🛫', label: item.start })
-  if (item.recurring) chips.push({ cls: 'task-chip-recur', icon: '🔁', label: item.recurring })
-  if (item.created) chips.push({ cls: 'task-chip-created', icon: '➕', label: item.created })
-  if (item.done) chips.push({ cls: 'task-chip-done', icon: '✅', label: item.done })
-  return chips
 }
 
 // Frontmatter `tags:` rendered as clickable pills at the top of the note,
@@ -118,6 +85,7 @@ export async function renderNoteHtml(
   }
 
   const { data, body, lineOffset } = parseFrontmatter(source.content)
+  const noteTasks = new NoteTasks(source.path, source.content, source.tasks, data ?? {})
   const resolve = resolveIndexForTree(source.tree)
   const adapter = source.dataview === false ? null : getAdapter()
   const embeds =
@@ -133,6 +101,7 @@ export async function renderNoteHtml(
         source.dataview === false ? undefined : pages,
         markDataview,
         markTask,
+        noteTasks,
       ))
     if (embeds?.pending) {
       // Materialize the same inert HTML for Reading and PDF. Never scan HTML
@@ -143,7 +112,7 @@ export async function renderNoteHtml(
       html = template.innerHTML
       blobs.push(...embeds.blobs)
     }
-    return { html, blobs, path: source.path, content: source.content }
+    return { html, blobs, path: source.path, content: source.content, noteTasks }
   } catch (error) {
     embeds?.dispose()
     for (const url of blobs) URL.revokeObjectURL(url)
@@ -161,8 +130,8 @@ function isListElement(node: Node): boolean {
   )
 }
 
-// Move the task's own inline content into a .task-text span (so completion
-// strike-through never bleeds into nested sub-tasks) and strip raw emoji metadata.
+// Move the task's own inline content into a .task-text span so completion
+// strike-through never bleeds into nested sub-tasks.
 function buildTaskText(box: Element): HTMLSpanElement {
   const doc = box.ownerDocument
   const textSpan = doc.createElement('span')
@@ -174,12 +143,6 @@ function buildTaskText(box: Element): HTMLSpanElement {
     if (isListElement(child)) continue
     textSpan.appendChild(child)
   }
-  const walker = doc.createTreeWalker(textSpan, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const value = node.nodeValue ?? ''
-    const cleaned = value.replace(TASK_EMOJI, '').replace(/[ \t]{2,}/g, ' ')
-    if (cleaned !== value) node.nodeValue = cleaned
-  }
   box.after(textSpan)
   return textSpan
 }
@@ -187,51 +150,41 @@ function buildTaskText(box: Element): HTMLSpanElement {
 // Append styled date/priority chips after the task's text span; no-op when the
 // task carries no metadata.
 function appendTaskMeta(textSpan: HTMLSpanElement, item: TaskItem): void {
-  const chips = taskChips(item)
-  if (chips.length === 0) return
+  let meta: HTMLSpanElement | undefined
   const doc = textSpan.ownerDocument
-  const meta = doc.createElement('span')
-  meta.className = 'task-meta'
-  for (const spec of chips) {
-    const chip = doc.createElement('span')
-    chip.className = `task-chip ${spec.cls}`
-    const icon = doc.createElement('span')
-    icon.className = 'task-chip-icon'
-    icon.textContent = spec.icon
-    chip.appendChild(icon)
-    if (spec.label) {
-      const label = doc.createElement('span')
-      label.className = 'task-chip-label'
-      label.textContent = spec.label
-      chip.appendChild(label)
-    }
-    meta.appendChild(chip)
+  for (const key of TASK_CHIP_FIELDS) {
+    const value = item[key]
+    if (!value || value === 'none') continue
+    meta ??= doc.createElement('span')
+    meta.append(taskChip(doc, key, value))
   }
+  if (!meta) return
+  meta.className = 'task-meta'
   textSpan.after(meta)
 }
 
-// Decorate each rendered task <li>: stamp its source line/status, wrap the task's
-// own inline content in a .task-text span, strip raw emoji metadata, and append
-// styled date/priority chips. Static by default for export; ReadingView opts into
-// interactive checkbox/menu behavior through options.
+// Only parser-authenticated checkbox markup can gain menu behavior or date chips.
 export function decorateRenderedTasks(
   root: HTMLElement,
-  path: string,
-  content: string,
+  noteTasks: NoteTasks | undefined,
   options: DecorateRenderedTasksOptions = {},
 ): void {
-  const items = parseTasks(path, content)
-  const today = options.today ?? new Date().toLocaleDateString('en-CA')
-  const interactive = options.interactive === true || options.onTaskBox !== undefined
-  let taskIndex = 0
-  root.querySelectorAll('li.task-list-item').forEach((li) => {
-    if (li.closest('.dv-tasklist')) return
-    const item = items[taskIndex++]
+  if (!noteTasks?.items.size) return
+  const today = options.today ?? localDay()
+  const interactive = options.interactive ?? options.onTaskBox !== undefined
+  root.querySelectorAll<HTMLElement>('li.task-list-item[data-opal-box]').forEach((li) => {
+    const line = Number(li.dataset.line)
+    if (li.dataset.opalBox !== noteTasks.markBox(line)) return
+    li.removeAttribute('data-opal-box')
+    const item = noteTasks.items.get(line)
     if (!item) return
-    const box = li.querySelector<HTMLInputElement>('input.task-list-item-checkbox')
+    const box = li.querySelector<HTMLInputElement>(
+      ':scope > input.task-list-item-checkbox, :scope > p > input.task-list-item-checkbox',
+    )
     if (!box) return
     box.setAttribute('data-task-line', String(item.line))
     box.setAttribute('data-task-status', item.status)
+    if (item.marker && !/^[ xX/-]$/.test(item.marker)) box.dataset.taskMarker = item.marker
     box.toggleAttribute('checked', item.status === 'done')
     box.checked = item.status === 'done'
     box.disabled = !interactive

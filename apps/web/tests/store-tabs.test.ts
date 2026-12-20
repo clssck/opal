@@ -1,7 +1,8 @@
 import { emptyCanvas, parseCanvas, serializeCanvas } from '@opal/canvas-ui/file'
-import { parseTasks } from '@opal/core/tasks'
+import { readPlannerSettings } from '@opal/core/planner/model'
+import { parseTasks, type TaskItem } from '@opal/core/tasks'
 import { createEffect, createRoot, flush } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import { resolveLink } from '../src/metadata/resolve'
 import { taskStatusMenuTarget } from '../src/taskStatusMenu'
 import { openableFilesForTree, resolveIndexForTree } from '../src/tree'
@@ -21,7 +22,7 @@ import type {
 } from '../src/vault/adapter'
 import { DEMO_NOTES, DEMO_VAULT_DIR, DEMO_VAULT_ID } from '../src/vault/demo'
 import { HandleAdapter } from '../src/vault/handleAdapter'
-import type { VaultSessionEnvelope } from '../src/workspace/types'
+import { createEmptyVaultSession, type VaultSessionEnvelope } from '../src/workspace/types'
 import { MemoryFileSystem } from './fixtures/filesystem'
 
 const persistence = vi.hoisted(() => ({
@@ -54,6 +55,7 @@ interface MetadataClientDouble {
   readonly pause: () => Promise<void>
   readonly resume: () => Promise<void>
   readonly search: (query: string) => Promise<Array<{ path: string }>>
+  readonly tasks: Mock<() => Promise<TaskItem[]>>
   readonly dispose: () => void
 }
 
@@ -181,6 +183,7 @@ vi.mock('../src/metadata', () => {
     })
     resume = vi.fn(async () => undefined)
     search = vi.fn(async (_query: string) => (this.initialized ? [{ path: 'note.md' }] : []))
+    tasks = vi.fn<() => Promise<TaskItem[]>>(async () => [])
     update = vi.fn(async () => undefined)
     remove = vi.fn(async () => undefined)
     rename = vi.fn(async () => undefined)
@@ -261,6 +264,7 @@ import {
   forgetVaultOnThisDevice,
   freezeEditorMutations,
   getMetadata,
+  getTaskPlanner,
   MAX_DRAFT_BYTES,
   moveWorkspaceTab,
   openCreator,
@@ -1229,6 +1233,117 @@ describe('persisted workspace continuity store', () => {
     expect(leftLines?.[1]).toMatch(/^- \[x\] left target/)
     expect(state.session?.workspace.documents['right.md']?.content).toBe(right)
     expect(activePath()).toBe('right.md')
+  })
+
+  it('does not edit a replacement task or carry a pending Web write into another vault', async () => {
+    const original = await emptyVault('planner-write-source')
+    const path = 'task.md'
+    const content = '# Plan\r\n- [ ] Original'
+    original.files.set(path, { content, stat: statFor(content, 1) })
+    await openFile(path, { preview: false })
+    const changed = content.replace('Original', 'Replacement')
+    expect(setDocContent(path, changed)).toBe(true)
+    await toggleTaskAt(path, 1, '- [ ] Original')
+    expect(activeDocument()?.content).toBe(changed)
+    expect(await flushPendingSaveAsync()).toBe(true)
+
+    const background = 'background.md'
+    original.files.set(background, { content, stat: statFor(content, 1) })
+    original.deferredReadPaths.add(background)
+    const pending = setTaskStatusAt(background, 1, 'done', '- [ ] Original')
+    await vi.waitFor(() => expect(original.pendingReads.get(background)).toHaveLength(1))
+    await showVaultSelector()
+    const other = await emptyVault('planner-write-target')
+    other.files.set(background, { content, stat: statFor(content, 1) })
+    original.resolveRead(background)
+    await pending
+    expect(original.files.get(background)?.content).toBe(content)
+    expect(other.files.get(background)?.content).toBe(content)
+    expect(original.writes.filter((write) => write.path === background)).toEqual([])
+    expect(other.writes).toEqual([])
+  })
+
+  it('restores isolated status transitions and saves preferences across ordinary tab changes', async () => {
+    const a = createEmptyVaultSession('planner-a')
+    const settings = readPlannerSettings(undefined)
+    settings.statuses.push({ marker: '?', name: 'Waiting', status: 'on-hold', next: '/' })
+    settings.filters.push({
+      name: 'Release tasks',
+      view: 'calendar',
+      query: 'tag includes #release',
+    })
+    a.preferences.planner = settings
+    persistence.sessions.set(a.vaultId, a)
+
+    const adapter = await emptyVault(a.vaultId)
+    const planner = getTaskPlanner()
+    expect(planner?.settings).toEqual(settings)
+    const content = '- [?] Wait'
+    adapter.files.set('work.md', { content, stat: statFor(content, 1) })
+    await openFile('work.md', { preview: false })
+    await toggleTaskAt('work.md', 0, content)
+    expect(activeDocument()?.content).toBe('- [/] Wait')
+    await closeTab(activeTab()!.id)
+    await showVaultSelector()
+    expect(persistence.sessions.get(a.vaultId)?.preferences.planner).toEqual(settings)
+
+    await emptyVault('planner-b')
+    expect(getTaskPlanner()).not.toBe(planner)
+    expect(getTaskPlanner()?.settings).toEqual(readPlannerSettings(undefined))
+    await showVaultSelector()
+    await openVault(adapter)
+    expect(getTaskPlanner()?.settings).toEqual(settings)
+    await showVaultSelector()
+  })
+
+  it('notifies from this vault’s index and ignores a task snapshot after disabling the module', async () => {
+    const modules = { ...state.settings.modules }
+    try {
+      const client = await startHeldMetadata('planner-index')
+      const pending = deferred<TaskItem[]>()
+      client.tasks.mockImplementationOnce(() => pending.promise)
+      client.initAttempts[0].resolve({ count: 1 })
+      await vi.waitFor(() => expect(client.tasks).toHaveBeenCalledTimes(1))
+      const [task] = parseTasks('planner.md', '- [ ] Review ⏰ 2001-01-01 09:00')
+      setSetting('modules', { ...modules, tasks: false })
+      expect(getTaskPlanner()).toBeNull()
+      pending.resolve([task])
+      await pending.promise
+      expect(state.notice ?? '').not.toContain('Reminder:')
+
+      client.tasks.mockResolvedValue([task])
+      setSetting('modules', modules)
+      await vi.waitFor(() => expect(state.notice).toContain('Reminder: Review · planner.md'))
+      expect(getTaskPlanner()?.state.tasks?.[0]?.reminder).toBe('2001-01-01T09:00')
+      await showVaultSelector()
+    } finally {
+      setSetting('modules', modules)
+    }
+  })
+
+  it('reschedules recurring Dataview tasks but preserves marker-only writes with Tasks off', async () => {
+    const adapter = await emptyVault('dataview-recurring')
+    const path = 'recurring.md'
+    const content = '# Routine\r\n- [ ] Water plants 🔁 every day 📅 2026-03-08\r\n'
+    const [task] = parseTasks(path, content)
+    adapter.files.set(path, { content, stat: statFor(content, 1) })
+    const modules = { ...state.settings.modules }
+    try {
+      expect(await toggleDataviewTask(task, true, () => true)).toBe(true)
+      const rescheduled = adapter.files.get(path)!.content
+      expect(rescheduled).toMatch(/^- \[ \] Water plants 🔁 every day 📅 2026-03-09\r?$/m)
+      expect(rescheduled).toMatch(
+        /^- \[x\] Water plants 🔁 every day 📅 2026-03-08 ✅ \d{4}-\d{2}-\d{2}\r?$/m,
+      )
+      expect(rescheduled.replaceAll('\r\n', '')).not.toContain('\n')
+
+      adapter.files.set(path, { content, stat: statFor(content, 3) })
+      setSetting('modules', { ...modules, tasks: false })
+      expect(await toggleDataviewTask(task, true, () => true)).toBe(true)
+      expect(adapter.files.get(path)?.content).toBe(content.replace('[ ]', '[x]'))
+    } finally {
+      setSetting('modules', modules)
+    }
   })
 
   it('writes Dataview tasks to the source draft and rejects stale or detached results', async () => {

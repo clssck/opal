@@ -115,6 +115,7 @@ describe('store boot preferences', () => {
       tables: false,
       toolbar: false,
       dataview: false,
+      tasks: false,
       toc: false,
     }
     store.setSetting('modules', modules)

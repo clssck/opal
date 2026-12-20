@@ -1,3 +1,4 @@
+import { type PlannerSettings, readPlannerSettings } from '@opal/core/planner/model'
 import * as v from 'valibot'
 import type { FileStat } from '../types'
 
@@ -80,6 +81,7 @@ export interface CrashDraft {
 export type WorkspaceViewMode = 'source' | 'live' | 'read'
 
 export interface VaultSessionPreferences {
+  planner?: PlannerSettings
   expandedFolders: string[]
   sidebar: {
     leftOpen: boolean
@@ -218,6 +220,7 @@ const WorkspaceStateSchema = v.object({
   layout: PaneLayoutNodeSchema,
 })
 const VaultSessionPreferencesSchema = v.object({
+  planner: v.optional(v.pipe(v.unknown(), v.transform(readPlannerSettings))),
   expandedFolders: v.array(NonEmptyStringSchema),
   sidebar: v.object({
     leftOpen: v.boolean(),
@@ -290,6 +293,23 @@ export function createDefaultVaultSessionPreferences(): VaultSessionPreferences 
     expandedFolders: [],
     sidebar: { ...DEFAULT_VAULT_SESSION_PREFERENCES.sidebar },
     viewMode: DEFAULT_VAULT_SESSION_PREFERENCES.viewMode,
+  }
+}
+
+export function cloneSessionPreferences(
+  preferences: VaultSessionPreferences,
+): VaultSessionPreferences {
+  const { expandedFolders, sidebar, viewMode, planner } = preferences
+  return {
+    expandedFolders: [...expandedFolders],
+    sidebar: { ...sidebar },
+    viewMode,
+    ...(planner && {
+      planner: {
+        statuses: planner.statuses.map((row) => ({ ...row })),
+        filters: planner.filters.map((row) => ({ ...row })),
+      },
+    }),
   }
 }
 

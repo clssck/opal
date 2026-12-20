@@ -1,19 +1,30 @@
 import { statusToChar, type TaskStatus } from '@opal/core/tasks'
-import { setTaskStatusAt } from './store'
+import {
+  getTaskPlanner,
+  openTaskEditorAt,
+  plannerSettings,
+  setTaskMarkerAt,
+  setTaskStatusAt,
+  toggleTaskAt,
+} from './store'
 import './taskStatusMenu.css'
 
 export interface TaskStatusMenuTarget {
   path: string
   line: number
   status: TaskStatus
+  expectedLine?: string
+  marker?: string
 }
 
 export function taskStatusMenuTarget(
   path: string,
   line: number,
   status: TaskStatus,
+  expectedLine?: string,
+  marker?: string,
 ): TaskStatusMenuTarget {
-  return { path, line, status }
+  return { path, line, status, expectedLine, marker }
 }
 
 type TargetResolver = () => TaskStatusMenuTarget | null
@@ -51,8 +62,16 @@ function cancelRemove(): void {
   }
 }
 
-function markerLabel(status: TaskStatus): string {
-  return `[${statusToChar(status)}]`
+function latestMatchingTarget(target: TaskStatusMenuTarget): TaskStatusMenuTarget | null {
+  const latest = activeAnchor?.isConnected ? activeResolver?.() : null
+  return latest &&
+    latest.path === target.path &&
+    latest.line === target.line &&
+    latest.status === target.status &&
+    latest.marker === target.marker &&
+    latest.expectedLine === target.expectedLine
+    ? latest
+    : null
 }
 
 function ensureMenu(): HTMLDivElement {
@@ -71,19 +90,43 @@ function ensureMenu(): HTMLDivElement {
 function renderMenu(target: TaskStatusMenuTarget): void {
   const el = ensureMenu()
   el.replaceChildren()
-  for (const choice of CHOICES) {
+  const instance = getTaskPlanner()
+  const statuses = instance ? plannerSettings().statuses : undefined
+  const choices = statuses
+    ? statuses.map(({ marker, name, status }) => ({
+        marker,
+        label: name,
+        status,
+        icon: CHOICES.find((choice) => statusToChar(choice.status) === marker)?.icon ?? marker,
+      }))
+    : CHOICES.map((choice) => ({ ...choice, marker: statusToChar(choice.status) }))
+  const rawMarker = target.marker ?? statusToChar(target.status)
+  const displayedMarker =
+    rawMarker === 'X' && !statuses?.some(({ marker }) => marker === 'X') ? 'x' : rawMarker
+  for (const choice of choices) {
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'task-status-menu-option'
     button.dataset.status = choice.status
     button.setAttribute('role', 'menuitemradio')
-    button.setAttribute('aria-checked', String(choice.status === target.status))
-    button.classList.toggle('is-active', choice.status === target.status)
+    const selected = choice.marker === displayedMarker
+    button.setAttribute('aria-checked', String(selected))
+    button.classList.toggle('is-active', selected)
     button.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      const latest = activeResolver?.() ?? target
-      if (latest) void setTaskStatusAt(latest.path, latest.line, choice.status)
+      const latest = latestMatchingTarget(target)
+      if (latest && getTaskPlanner() === instance) {
+        if (instance)
+          void setTaskMarkerAt(latest.path, latest.line, choice.marker, latest.expectedLine)
+        else
+          void setTaskStatusAt(
+            latest.path,
+            latest.line,
+            choice.status as TaskStatus,
+            latest.expectedLine,
+          )
+      }
       hideTaskStatusMenu()
     })
 
@@ -99,17 +142,32 @@ function renderMenu(target: TaskStatusMenuTarget): void {
 
     const marker = document.createElement('span')
     marker.className = 'task-status-menu-marker'
-    marker.textContent = markerLabel(choice.status)
+    marker.textContent = `[${choice.marker}]`
     button.appendChild(marker)
 
     el.appendChild(button)
+  }
+  if (instance) {
+    const details = document.createElement('button')
+    details.type = 'button'
+    details.className = 'task-status-menu-option task-status-menu-edit'
+    details.setAttribute('role', 'menuitem')
+    details.textContent = 'Edit task…'
+    details.addEventListener('click', () => {
+      const latest = latestMatchingTarget(target)
+      hideTaskStatusMenu()
+      if (latest && getTaskPlanner() === instance) {
+        openTaskEditorAt(latest.path, latest.line, latest.expectedLine)
+      }
+    })
+    el.appendChild(details)
   }
 }
 
 function addGlobalListeners(): void {
   if (listening) return
   listening = true
-  window.addEventListener('scroll', hideTaskStatusMenu, true)
+  window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', hideTaskStatusMenu)
   document.addEventListener('keydown', onDocumentKeyDown, true)
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
@@ -118,14 +176,19 @@ function addGlobalListeners(): void {
 function removeGlobalListeners(): void {
   if (!listening) return
   listening = false
-  window.removeEventListener('scroll', hideTaskStatusMenu, true)
+  window.removeEventListener('scroll', onScroll, true)
   window.removeEventListener('resize', hideTaskStatusMenu)
   document.removeEventListener('keydown', onDocumentKeyDown, true)
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
 }
 
+function onScroll(event: Event): void {
+  if (!(event.target instanceof Node) || !menuEl?.contains(event.target)) hideTaskStatusMenu()
+}
+
 function onDocumentKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') hideTaskStatusMenu()
+  if (event.key === 'Escape' && !(event.target instanceof Node && menuEl?.contains(event.target)))
+    hideTaskStatusMenu()
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -139,9 +202,24 @@ function onMenuKeyDown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault()
     const anchor = activeAnchor
-    hideTaskStatusMenu()
     anchor?.focus()
+    hideTaskStatusMenu()
+    return
   }
+  if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+    return
+  const buttons = Array.from(menuEl?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+  if (!buttons.length) return
+  event.preventDefault()
+  const current = buttons.findIndex((button) => button === event.target)
+  const step = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : (current + step + buttons.length) % buttons.length
+  buttons[next]?.focus()
 }
 
 function schedulePosition(): void {
@@ -248,21 +326,31 @@ export function attachTaskStatusMenu(
     if (next instanceof Node && menuEl?.contains(next)) return
     scheduleHide()
   }
-  const press = (event: Event): void => {
+  const stop = (event: Event): void => {
     event.preventDefault()
     event.stopPropagation()
+  }
+  const openMenu = (event: Event): void => {
+    stop(event)
     show()
+    requestAnimationFrame(() => {
+      if (activeAnchor === anchor) menuEl?.querySelector<HTMLButtonElement>('button')?.focus()
+    })
+  }
+  const press = (event: Event): void => {
+    if (!getTaskPlanner()) {
+      openMenu(event)
+      return
+    }
+    stop(event)
+    const latest = resolveTarget()
+    hideTaskStatusMenu()
+    if (latest) void toggleTaskAt(latest.path, latest.line, latest.expectedLine)
   }
   const keydown = (event: KeyboardEvent): void => {
-    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
-      event.preventDefault()
-      event.stopPropagation()
-      show()
-      requestAnimationFrame(() => {
-        const first = menuEl?.querySelector<HTMLButtonElement>('.task-status-menu-option')
-        first?.focus()
-      })
-    } else if (event.key === 'Escape') {
+    if (event.key === 'Enter' || event.key === ' ') press(event)
+    else if (event.key === 'ArrowDown') openMenu(event)
+    else if (event.key === 'Escape') {
       event.preventDefault()
       hideTaskStatusMenu()
     }
@@ -272,8 +360,9 @@ export function attachTaskStatusMenu(
   anchor.addEventListener('pointerleave', leave)
   anchor.addEventListener('focus', show)
   anchor.addEventListener('blur', blur)
-  anchor.addEventListener('pointerdown', press)
+  anchor.addEventListener('pointerdown', stop)
   anchor.addEventListener('click', press)
+  anchor.addEventListener('contextmenu', openMenu)
   anchor.addEventListener('keydown', keydown)
 
   return () => {
@@ -281,8 +370,9 @@ export function attachTaskStatusMenu(
     anchor.removeEventListener('pointerleave', leave)
     anchor.removeEventListener('focus', show)
     anchor.removeEventListener('blur', blur)
-    anchor.removeEventListener('pointerdown', press)
+    anchor.removeEventListener('pointerdown', stop)
     anchor.removeEventListener('click', press)
+    anchor.removeEventListener('contextmenu', openMenu)
     anchor.removeEventListener('keydown', keydown)
     if (activeAnchor === anchor) hideTaskStatusMenu()
   }

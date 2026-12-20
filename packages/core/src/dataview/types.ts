@@ -95,7 +95,7 @@ export interface DvTaskBullet {
 }
 
 export interface DvTaskResult {
-  task: TaskItem & { marker?: string }
+  task: TaskItem
   parts?: DvTaskPart[]
   page: DvLink
   groups?: DvCell[]

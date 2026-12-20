@@ -19,6 +19,7 @@ import {
   baseExtensions,
   dataviewConfigurationChanged,
   markdownExtension,
+  tasksConfigurationChanged,
   vaultTreeChanged,
 } from '../editor/setup'
 import { EditorStateCache, reconfigureCachedEditorState } from '../editor/stateCache'
@@ -36,6 +37,7 @@ import {
   documentForPath,
   getAdapter,
   overwriteConflict,
+  plannerSettings,
   reloadFromDisk,
   setDocContent,
   state,
@@ -500,6 +502,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
               config.live && livePreviewExtension ? livePreviewExtension : [],
             ),
             dataviewConfigurationChanged.of(null),
+            tasksConfigurationChanged.of(null),
             fontCompartment.reconfigure(editorFont(config.live)),
             editableCompartment.reconfigure(EditorView.editable.of(config.editable)),
             listenerCompartment.reconfigure(paneListener),
@@ -586,6 +589,12 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
   createEffect(
     () => (state.settings.modules.dataview ? state.metadataHealth.status : false),
     () => view?.dispatch({ effects: dataviewConfigurationChanged.of(null) }),
+    { defer: true },
+  )
+
+  createEffect(
+    () => (state.settings.modules.tasks ? plannerSettings().statuses : false),
+    () => view?.dispatch({ effects: tasksConfigurationChanged.of(null) }),
     { defer: true },
   )
 

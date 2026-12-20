@@ -2,8 +2,13 @@ import { load as parseYaml } from 'js-yaml'
 import Papa from 'papaparse'
 import type { DvListItem, DvPage } from './dataview'
 import { splitFrontmatter } from './frontmatter'
-import { forEachMarkdownLine, maskInlineCode } from './markdownLines'
-import { parseTaskLine, type TaskItem } from './tasks'
+import { maskInlineCode } from './markdownLines'
+import { BLOCK_ID } from './task-fields'
+import { FULL_FIELD, wrappedFields, type InlineFieldRange } from './task-inline-fields'
+import { forEachListLine } from './task-lines'
+import { collectTaskLines, type TaskItem } from './tasks'
+
+export type { InlineFieldRange } from './task-inline-fields'
 
 export interface Frontmatter {
   data: Record<string, unknown> | null
@@ -78,56 +83,16 @@ export function frontmatterTags(fm: Record<string, unknown> | null): string[] {
 }
 
 const TAG_RE = /(?<=^|[\s(>])#([\p{L}\p{N}\p{M}_/-]+)/gu
-const FIELD_KEY = String.raw`[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\w](?:[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\w /-]*[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\w/-])?`
-const WRAPPED_FIELD = new RegExp(String.raw`([\[(])[ \t]*(${FIELD_KEY})[ \t]*::`, 'gu')
-const FULL_FIELD = new RegExp(String.raw`^[ \t]*([*~]{1,3})?(${FIELD_KEY})\1[ \t]*::`, 'u')
-const ESCAPES_OR_BRACKETS = /\\.|[[\]()]/gu
-
-export interface InlineFieldRange {
-  from: number
-  to: number
-  key: string
-  value: string
-  hidden: boolean
-}
-
 export function inlineFieldRanges(line: string): InlineFieldRange[] {
-  return line.includes('::') ? wrappedFields(line, maskInlineCode(line)) : []
-}
-
-// Offsets are measured in masked Markdown, but field values come from the
-// source so that code spans and nested wikilinks in a value survive verbatim.
-function wrappedFields(raw: string, masked: string): InlineFieldRange[] {
-  const result: InlineFieldRange[] = []
-  let pairs: Map<number, number> | undefined
-  WRAPPED_FIELD.lastIndex = 0
-  for (let match = WRAPPED_FIELD.exec(masked); match; match = WRAPPED_FIELD.exec(masked)) {
-    if (!pairs) {
-      pairs = new Map()
-      const brackets: number[] = []
-      const parens: number[] = []
-      for (const token of masked.matchAll(ESCAPES_OR_BRACKETS)) {
-        const char = token[0]
-        if (char === '[') brackets.push(token.index)
-        else if (char === '(') parens.push(token.index)
-        else if (char === ']' || char === ')') {
-          const start = (char === ']' ? brackets : parens).pop()
-          if (start !== undefined) pairs.set(start, token.index)
-        }
-      }
-    }
-    const end = pairs.get(match.index)
-    if (end === undefined || end < WRAPPED_FIELD.lastIndex) continue
-    result.push({
-      key: match[2],
-      value: raw.slice(WRAPPED_FIELD.lastIndex, end).trim(),
-      from: match.index,
-      to: end + 1,
-      hidden: match[1] === '(',
-    })
-    WRAPPED_FIELD.lastIndex = end + 1
-  }
-  return result
+  return line.includes('::')
+    ? wrappedFields(line, maskInlineCode(line)).map(({ from, to, key, value, hidden }) => ({
+        from,
+        to,
+        key,
+        value,
+        hidden,
+      }))
+    : []
 }
 
 type InlineFields = NonNullable<DvPage['inline']>
@@ -195,13 +160,7 @@ function collectFrontmatterLinks(node: unknown, out: Set<string>): void {
   }
 }
 
-const QUOTE_PREFIX = /^[ \t]*(?:>[ \t]*(?=>))*>[ \t]?/
-const LIST_MARKER = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)|$)/
-const CHECKBOX = /^\[([^\]\r\n])\](?:[ \t]|$)/u
-const HEADING = /^[ \t]{0,3}#{1,6}(?:[ \t]+|$)(.*)$/
-const BLOCK_ID = /(?:^|[ \t]+)\^([a-z0-9-]+)[ \t]*$/i
-const SEPARATOR = /^(?: {0,3})(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$/
-const INLINE_TASK_DATE = /([➕🛫⏳⌛📅📆🗓✅])\ufe0f?\s*(\d{4}-\d{2}-\d{2})/gu
+const INLINE_TASK_DATE = /([➕🛫⏳⌛📅📆🗓✅❌])\ufe0f?[ \t]*(\d{4}-\d{2}-\d{2})(?![\dT-])/gu
 const TASK_DATES: Readonly<Record<string, string>> = {
   '➕': 'created',
   '🛫': 'start',
@@ -211,20 +170,13 @@ const TASK_DATES: Readonly<Record<string, string>> = {
   '📆': 'due',
   '🗓': 'due',
   '✅': 'completion',
+  '❌': 'cancelled',
 }
 
 interface ListContext {
   item: DvListItem
-  indent: number
-  contentIndent: number
   tags: Set<string>
   fieldKeys?: Map<string, string>
-}
-
-function indentWidth(text: string): number {
-  let col = 0
-  for (const char of text) col += char === '\t' ? 4 - (col % 4) : 1
-  return col
 }
 
 export interface NoteMetadata {
@@ -255,152 +207,49 @@ export function parseMetadata(
   const fieldKeys = new Map<string, string>()
   const lists: DvListItem[] = []
   const tasks: TaskItem[] = []
-  const stack: ListContext[] = []
+  const collectTasks = path === undefined ? undefined : collectTaskLines(path, tasks)
   const bodyOffset = content.length - body.length
-  let section: string | undefined
-  let headingCandidate: string | undefined
-  let quote = ''
-  let previousLine = -2
-  let blank = true
-  let commented = false
 
-  forEachMarkdownLine(
+  forEachListLine<ListContext>(
     body,
-    (raw, index, offset) => {
-      const line = index + lineOffset
-      let masked = maskInlineCode(raw)
-      if (commented || masked.includes('<!--')) {
-        let start = commented ? 0 : masked.indexOf('<!--')
-        while (start >= 0) {
-          const close = masked.indexOf('-->', start + (commented ? 0 : 4))
-          const end = close < 0 ? masked.length : close + 3
-          masked = masked.slice(0, start) + ' '.repeat(end - start) + masked.slice(end)
-          commented = close < 0
-          start = commented ? -1 : masked.indexOf('<!--', end)
-        }
-      }
-      const quotePrefix = QUOTE_PREFIX.exec(raw)?.[0] ?? ''
-      const quotes = quotePrefix.replace(/[ \t]/g, '')
-      if (quotes !== quote) stack.length = 0
-      quote = quotes
-      const base = quotePrefix.length
-      const bodyLine = masked.slice(base)
-      const gap = previousLine !== line - 1
-      previousLine = line
-      const heading = HEADING.exec(bodyLine)
-      const rule = SEPARATOR.test(bodyLine)
-      const setext = !gap && headingCandidate && /^ {0,3}(?:=+|-+)[ \t]*$/.test(bodyLine)
-      if (heading || setext) {
-        section = heading
-          ? raw
-              .slice(base + heading.index + bodyLine.length - heading[1].length)
-              .replace(/\s+#+\s*$/, '')
-              .trim()
-          : headingCandidate
-        stack.length = 0
-      }
-      const marker = !heading && !setext && !rule ? LIST_MARKER.exec(bodyLine) : null
-      // Inline code is masked with spaces; those spaces aren't indentation.
-      const indentText = /^[ \t]*/.exec(raw.slice(base))?.[0] ?? ''
-      const indent = indentWidth(indentText)
-      let context = stack.at(-1)
-      if (marker) {
-        while (context && (indent <= context.indent || indent < context.contentIndent)) {
-          stack.pop()
-          context = stack.at(-1)
-        }
-      } else if (bodyLine.trim()) {
-        if (
-          rule ||
-          heading ||
-          setext ||
-          ((blank || gap) && indent < (context?.contentIndent ?? 0))
-        ) {
-          while (context && indent < context.contentIndent) {
-            stack.pop()
-            context = stack.at(-1)
-          }
-        } else {
-          while (
-            stack.length > 1 &&
-            context &&
-            indent < context.contentIndent &&
-            indent >= stack[stack.length - 2].contentIndent
-          ) {
-            stack.pop()
-            context = stack.at(-1)
-          }
-        }
-      }
-
-      // Four spaces at the top level, or four beyond a list's content column
-      // after a blank, start an indented code example, not another list item.
-      const code = indent >= (context?.contentIndent ?? 0) + 4 && (!context || blank || gap)
-      if (code) {
-        headingCandidate = undefined
-        blank = true
-        return
-      }
+    lineOffset,
+    (raw, masked, line, offset, textStart, node) => {
       visitLine?.(raw, masked, line)
       collectTags(masked, tags)
-      if (!bodyLine.trim()) {
-        blank = true
-        headingCandidate = undefined
-        return
-      }
+      collectTasks?.(raw, masked, line, textStart, node)
+      if (!masked.trim()) return
 
-      let textStart = base
-      if (marker) {
-        textStart += marker[0].length
-        const checkbox = CHECKBOX.exec(masked.slice(textStart))
-        const markerStart = base + marker[1].length
-        const position = {
-          start: { line, col: markerStart, offset: bodyOffset + offset + markerStart },
-          end: { line, col: raw.length, offset: bodyOffset + offset + raw.length },
-        }
+      if (node?.line === line) {
+        const markerStart = node.markerStart
         const item: DvListItem = {
           line,
           lineCount: 1,
-          symbol: marker[2],
+          symbol: node.symbol,
           text: '',
           tags: [],
-          position,
+          position: {
+            start: { line, col: markerStart, offset: bodyOffset + offset + markerStart },
+            end: { line, col: raw.length, offset: bodyOffset + offset + raw.length },
+          },
         }
-        if (context) item.parent = context.item.line
-        if (section) item.section = section
-        if (checkbox) {
-          textStart += checkbox[0].length
-          item.status = checkbox[1]
+        if (node.parent !== undefined) item.parent = node.parent
+        if (node.section) item.section = node.section
+        if (node.marker !== undefined) {
+          item.status = node.marker
           item.raw = raw.slice(textStart)
         }
-        const spacing = marker[3]
-          ? indentWidth(marker[1] + marker[2] + marker[3])
-          : indent + marker[2].length + 1
-        context = { item, indent, contentIndent: spacing, tags: new Set() }
+        node.data = { item, tags: new Set() }
         lists.push(item)
-        stack.push(context)
-      } else if (context && !heading && !setext && !rule) {
-        if (indent < context.contentIndent && (blank || gap)) context = undefined
-        else textStart += indentText.length
-      } else {
-        context = undefined
       }
-      if (path !== undefined && marker && context?.item.status !== undefined) {
-        const task = parseTaskLine(path, line, raw)
-        if (task) tasks.push(task)
-      }
-      blank = false
-      headingCandidate =
-        !context && !heading && !rule && !setext ? raw.slice(base).trim() : undefined
-
       let text = raw.slice(textStart)
       let fieldText = masked.slice(textStart)
+      const context = node?.data
       const item = context?.item
       collectOutlinks(masked, outlinks, item)
       if (context && item) {
         const block = BLOCK_ID.exec(fieldText)
         if (block) {
-          item.blockId = block[1]
+          item.blockId = block[1].slice(1)
           text = text.slice(0, block.index)
           fieldText = fieldText.slice(0, block.index)
         }
@@ -450,8 +299,7 @@ export function parseMetadata(
         if (full) addField(full[2], text.slice(full[0].length).trim())
       }
     },
-    (query, fenceIndent) => {
-      if (commented || fenceIndent >= (stack.at(-1)?.contentIndent ?? 0) + 4) return
+    (query) => {
       // Match unquoted csv("...") tokens in DQL fences only. Other fenced
       // languages, DataviewJS and quoted literals never request a vault read.
       for (const match of query.matchAll(

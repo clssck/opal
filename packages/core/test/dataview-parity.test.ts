@@ -312,6 +312,15 @@ describe('task source identity', () => {
       ),
     ).toMatchObject({ rows: [['/', true, false, { target: 'Work/Release#Milestone' }]] })
   })
+  it('only flips the exact checkbox for recurring sources, never stamping or rescheduling', () => {
+    const source = '> 3. [▶] Run [repeat:: every day] [due:: 2026-06-25] ^key\r\n>    - [ ] child'
+    const result = run('TASK', [parseDataviewPage('a.md', source)])
+    if (result.kind !== 'task') throw Error('wrong query type')
+    const { task } = result.tasks[0]
+    expect(setDataviewTask(source, task, true)).toBe(source.replace('[▶]', '[x]'))
+    expect(() => setDataviewTask(source.replace('3.', '4.'), task, true)).toThrow('changed')
+  })
+
   it('distinguishes markers with the same mapped status in either direction', () => {
     for (const [before, after] of [
       [' ', '?'],

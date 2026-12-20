@@ -1,3 +1,5 @@
+import { localDay } from '@opal/core/planner/model'
+
 // Sample notes seeded into an OPFS demo vault on first run. They showcase the
 // feature set (wikilinks, tags, tasks, callouts, frontmatter, math, code) and
 // double as a fixture for headless testing where the FSA picker can't run.
@@ -20,6 +22,12 @@ export const DEMO_VAULT_ACTIONS = {
     commandName: 'Demo vault: Reset and open',
   },
 } as const
+
+function demoDay(offset: number): string {
+  const date = new Date()
+  date.setDate(date.getDate() + offset)
+  return localDay(date)
+}
 
 export const DEMO_NOTES: DemoNote[] = [
   {
@@ -133,13 +141,21 @@ tags: [planner]
 
 # Planner
 
-Tasks with dates show up in the **Focus On Today** panel on the right.
+Open **Tasks & Calendar** from the command palette. Drag a task to another date or edit its deadline, priority and reminder. Reminders appear while the vault is open.
 
-- [ ] Pay rent 📅 2026-06-20 ⏫
-- [ ] Write standup notes 📅 2026-06-25
-- [ ] Plan summer trip 📅 2026-07-10 🔼 #travel
+- [ ] Pay rent ⏫ 🔁 every month 📅 ${demoDay(-1)} #home
+- [/] Write standup notes 🔁 every weekday 📅 ${demoDay(0)} #work
+- [ ] Plan summer trip 🔼 📅 ${demoDay(4)} #travel
 - [ ] Someday: learn the cello
 - [x] Ship Opal v1 📅 2026-06-18 ✅ 2026-06-24
+
+## Due this week
+
+\`\`\`tasks
+not done
+due before in 7 days
+sort by due
+\`\`\`
 `,
   },
   {

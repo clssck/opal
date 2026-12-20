@@ -93,8 +93,8 @@ function replaceInline(app: App, parent: HTMLElement, result: HTMLElement, origi
   }
 }
 
-const skipReading =
-  'pre, code, script, style, textarea, .math, .opal-dataview, .opal-dataview-reading, .dataview'
+const taskQuery = '.block-language-tasks, .opal-task-query'
+const skipReading = `pre, code, script, style, textarea, .math, .opal-dataview, .opal-dataview-reading, .dataview, ${taskQuery}`
 const blockReading =
   'p, li, ul, ol, blockquote, div, table, thead, tbody, tr, td, th, h1, h2, h3, h4, h5, h6, br, hr'
 
@@ -202,7 +202,8 @@ export class ReadingInline extends MarkdownRenderChild {
       }
     }
     for (const code of root.querySelectorAll('code')) {
-      if (code.closest('pre, a, .opal-dataview, .opal-dataview-reading, .dataview')) continue
+      if (code.closest(`pre, a, .opal-dataview, .opal-dataview-reading, .dataview, ${taskQuery}`))
+        continue
       const expression = inlineExpression(code.textContent ?? '')
       if (!expression || (queries && !queries.has(expression))) continue
       const host = doc.createElement('span')

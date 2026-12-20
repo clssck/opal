@@ -74,6 +74,9 @@ export const vaultTreeChanged = StateEffect.define<null>()
 // Invalidates Dataview decorations when the module or vault index availability changes.
 export const dataviewConfigurationChanged = StateEffect.define<null>()
 
+// Refresh task query fences and note boxes when the planner configuration changes.
+export const tasksConfigurationChanged = StateEffect.define<null>()
+
 export const autoClosingBrackets: Extension = [
   Prec.highest(
     EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '<'] } }]),

@@ -22,8 +22,10 @@ import {
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
 import { Dataview } from './dataview'
+import { DataviewIndex } from './dataviewIndex'
 import { sourceFocus } from './editor'
 import { registerTables } from './tables'
+import { NativeTasks } from './tasks'
 import { registerToolbar } from './toolbar'
 import { createUniqueFile } from './vault'
 import { Writing } from './writing'
@@ -32,6 +34,7 @@ export default class OpalPlugin extends Plugin {
   private moduleSettings = readModules(undefined)
   private writing!: Writing
   private dataview!: Dataview
+  private tasks!: NativeTasks
   private refreshToolbar!: () => void
   private settingsWrites = Promise.resolve()
   private running = false
@@ -48,7 +51,11 @@ export default class OpalPlugin extends Plugin {
     registerTables(this, () => this.running && this.moduleSettings.tables)
     this.refreshToolbar = registerToolbar(this, () => this.moduleSettings)
     this.writing = new Writing(this, saved?.writing, () => this.persistSettings())
-    this.dataview = new Dataview(this, this.moduleSettings.dataview)
+    const index = new DataviewIndex(this.app.vault)
+    this.tasks = new NativeTasks(this, index, this.moduleSettings.tasks, saved?.tasks, () =>
+      this.persistSettings(),
+    )
+    this.dataview = new Dataview(this, this.moduleSettings.dataview, index, this.tasks)
 
     // Keep owning the extension when disabled: its source is never Markdown.
     this.registerView(
@@ -105,6 +112,7 @@ export default class OpalPlugin extends Plugin {
         () => this.moduleSettings,
         (id, value) => this.setModule(id, value),
         this.writing,
+        this.tasks,
       ),
     )
 
@@ -166,6 +174,8 @@ export default class OpalPlugin extends Plugin {
       this.refreshCanvases(value)
     } else if (id === 'dataview') {
       this.dataview.setEnabled(value)
+    } else if (id === 'tasks') {
+      this.tasks.setEnabled(value)
     } else if (id === 'diagrams') {
       for (const update of this.diagrams) update(value)
     } else if (id === 'toolbar' || (id === 'tables' && this.moduleSettings.toolbar)) {
@@ -176,7 +186,11 @@ export default class OpalPlugin extends Plugin {
   }
 
   private persistSettings() {
-    const data = { modules: this.moduleSettings, writing: this.writing.settings }
+    const data = {
+      modules: this.moduleSettings,
+      writing: this.writing.settings,
+      tasks: this.tasks.settings,
+    }
     this.settingsWrites = this.settingsWrites
       .then(() => this.saveData(data))
       .catch(() => {
@@ -279,20 +293,27 @@ class OpalSettingsTab extends PluginSettingTab {
     private readonly read: () => ModuleSettings,
     private readonly change: (id: ModuleId, value: boolean) => void,
     private readonly writing: Writing,
+    private readonly tasks: NativeTasks,
   ) {
     super(plugin.app, plugin)
   }
 
   display() {
     this.containerEl.empty()
+    const moduleControls = this.containerEl.createDiv()
+    this.writing.display(this.containerEl)
+    const updateTasks = this.tasks.displaySettings(this.containerEl)
+    updateTasks(this.read().tasks)
     for (const { id, name, description } of modules) {
-      new Setting(this.containerEl)
+      new Setting(moduleControls)
         .setName(name)
         .setDesc(description)
         .addToggle((toggle) =>
-          toggle.setValue(this.read()[id]).onChange((value) => this.change(id, value)),
+          toggle.setValue(this.read()[id]).onChange((value) => {
+            this.change(id, value)
+            if (id === 'tasks') updateTasks(value)
+          }),
         )
     }
-    this.writing.display(this.containerEl)
   }
 }

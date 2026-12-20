@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import type { DvPage } from '@opal/core/dataview'
 import { afterEach, expect, test, vi } from 'bun:test'
-import type { Vault } from 'obsidian'
+import type { TFile, Vault } from 'obsidian'
 import { DataviewIndex } from '../src/dataviewIndex'
 import { FakeVault } from './fakeVault'
 
@@ -44,6 +44,72 @@ test('publishes the initial snapshot once all Markdown has loaded, in natural pa
     ['note 2.MD', 2],
     ['Note 10.md', 10],
   ])
+})
+
+test('Dataview can join and leave the Tasks index without rescanning or dropping the live snapshot', async () => {
+  vi.useFakeTimers()
+  const vault = new FakeVault()
+  const file = vault.create('Note.md', '- [ ] Before')
+  const index = new DataviewIndex(vault as unknown as Vault)
+  indexes.push(index)
+  const tasks: (readonly DvPage[])[] = []
+  const queries: (readonly DvPage[])[] = []
+  const stopTasks = index.subscribe((pages) => {
+    tasks.push(pages)
+  })
+  await vi.runAllTimersAsync()
+  const stopQueries = index.subscribe((pages) => {
+    queries.push(pages)
+  })
+  expect(queries[0]).toBe(tasks[0])
+
+  index.edited(file as unknown as TFile, '- [x] Unsaved')
+  await vi.runAllTimersAsync()
+  expect(queries.at(-1)).toBe(tasks.at(-1))
+  expect(tasks.at(-1)?.[0].tasks[0]).toMatchObject({ text: 'Unsaved', checked: true })
+  expect(vault.reads).toEqual(['Note.md'])
+
+  stopQueries()
+  const rename = 'Moved.md'
+  vault.rename(file, rename)
+  await vi.runAllTimersAsync()
+  expect(tasks.at(-1)?.[0].tasks[0].path).toBe(rename)
+  expect(queries.at(-1)?.[0].path).toBe('Note.md')
+  stopTasks()
+  vault.modify(file, '- [ ] Changed while disabled')
+  await vi.runAllTimersAsync()
+  expect(vault.reads).toEqual(['Note.md'])
+  expect(tasks.at(-1)?.[0].tasks[0].text).toBe('Unsaved')
+
+  const stopQueriesAlone = index.subscribe((pages) => {
+    queries.push(pages)
+  })
+  expect(queries.at(-1)?.[0].path).toBe('Note.md')
+  await vi.runAllTimersAsync()
+  expect(queries.at(-1)?.[0].tasks[0].text).toBe('Changed while disabled')
+  expect(vault.reads).toEqual(['Note.md', rename])
+  stopQueriesAlone()
+})
+
+test('an unsaved editor update supersedes an in-flight vault read', async () => {
+  vi.useFakeTimers()
+  const vault = new FakeVault()
+  const file = vault.create('Note.md', '- [ ] Old')
+  const index = new DataviewIndex(vault as unknown as Vault)
+  indexes.push(index)
+  const snapshots: (readonly DvPage[])[] = []
+  const held = vault.holdRead(file.path)
+  const stop = index.subscribe((pages) => {
+    snapshots.push(pages)
+  })
+  await vi.runAllTimersAsync()
+  index.edited(file as unknown as TFile, '- [x] Current')
+  held()
+  await vi.runAllTimersAsync()
+  expect(
+    snapshots.flatMap((pages) => pages.flatMap((page) => page.tasks.map(({ text }) => text))),
+  ).toEqual(['Current'])
+  stop()
 })
 
 test('publishes an empty initial vault without notifications for irrelevant files', async () => {

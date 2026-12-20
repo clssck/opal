@@ -1,9 +1,13 @@
 .task-status-menu {
   position: fixed;
   z-index: 120;
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
+  max-width: min(460px, calc(100vw - 16px));
+  max-height: min(280px, calc(100dvh - 16px));
+  overflow: auto;
   padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
@@ -57,11 +61,22 @@
     transform var(--dur-fast) var(--ease);
 }
 
-.task-status-menu-option:hover,
-.task-status-menu-option:focus-visible {
+.task-status-menu-option:hover {
   background: var(--surface-hover);
   color: var(--text);
-  outline: none;
+}
+
+.task-status-menu-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.task-status-menu-edit {
+  display: block;
+}
+
+.task-status-menu-label {
+  overflow-wrap: anywhere;
 }
 
 .task-status-menu-option:active {

@@ -12,7 +12,9 @@ import { LEFT_BOUNDS, pointerWidth, RESIZE_STEP, RIGHT_BOUNDS, widthFromKey } fr
 import { drawerToClose, NARROW_MAX } from '../responsive'
 import {
   dismissNotice,
+  getTaskPlanner,
   setLeftWidth,
+  setOverlay,
   setRightWidth,
   setSidebarWidthVar,
   state,
@@ -29,6 +31,7 @@ import { ScaleStatus } from './ScaleStatus'
 import { SearchPanel } from './SearchPanel'
 import { StatusBar } from './StatusBar'
 import { Topbar } from './Topbar'
+import { Button } from './ui/button'
 import './AppShell.css'
 
 const GraphView = lazy(() => import('./GraphView'), { export: 'GraphView' })
@@ -36,6 +39,25 @@ const CommandPalette = lazy(() => import('./CommandPalette'), { export: 'Command
 const QuickSwitcher = lazy(() => import('./QuickSwitcher'), { export: 'QuickSwitcher' })
 const Settings = lazy(() => import('./Settings'), { export: 'Settings' })
 const CreateDialog = lazy(() => import('./CreateDialog'), { export: 'CreateDialog' })
+
+const PlannerWorkspace: Component = () => {
+  let root!: HTMLDivElement
+  let close!: HTMLButtonElement
+  onSettled(() => {
+    close.focus()
+  })
+  createEffect(getTaskPlanner, (instance) => instance?.mount(root))
+  return (
+    <section class='opal-workspace-planner' aria-label='Tasks & Calendar'>
+      <div class='opal-workspace-planner-actions'>
+        <Button ref={close} variant='ghost' size='sm' onClick={() => setOverlay('planner', false)}>
+          Back to notes
+        </Button>
+      </div>
+      <div ref={root} />
+    </section>
+  )
+}
 
 export const AppShell: Component = () => {
   let bodyEl: HTMLDivElement | undefined
@@ -106,6 +128,7 @@ export const AppShell: Component = () => {
         state.ui.switcher ||
         state.ui.search ||
         state.ui.graph ||
+        state.ui.planner ||
         state.ui.settings ||
         state.creator
       )
@@ -241,7 +264,12 @@ export const AppShell: Component = () => {
             onBlur={() => flushCommit('left')}
           />
         </Show>
-        <PaneLayout narrow={narrow} />
+        <div class='opal-workspace-notes' hidden={state.ui.planner}>
+          <PaneLayout narrow={narrow} />
+        </div>
+        <Show when={state.ui.planner}>
+          <PlannerWorkspace />
+        </Show>
         <Show when={state.ui.right}>
           <hr
             class='resize-handle'

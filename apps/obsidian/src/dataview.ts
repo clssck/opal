@@ -17,7 +17,7 @@ import {
   type Plugin,
 } from 'obsidian'
 import { DataviewBookmarks } from './dataviewBookmarks'
-import { DataviewIndex } from './dataviewIndex'
+import type { DataviewIndex } from './dataviewIndex'
 import { invalidateDataviewInline, liveDataviewInline, ReadingInline } from './dataviewInline'
 import {
   cancelDataviewEmbeds,
@@ -27,8 +27,8 @@ import {
   renderDataviewResult,
   type TaskControls,
 } from './dataviewRender'
-import { writeDataviewTask } from './dataviewTask'
 import { hasVisibleSource, paneEditor } from './editor'
+import type { NativeTasks } from './tasks'
 
 class QueryBlock extends MarkdownRenderChild {
   private query?: DvAst
@@ -41,7 +41,7 @@ class QueryBlock extends MarkdownRenderChild {
     private readonly origin: () => string,
     readonly standard: boolean,
     private readonly app: App,
-    private readonly toggle: (task: DvTaskResult['task'], checked: boolean) => Promise<void>,
+    private readonly toggle: (task: DvTaskResult['task'], checked: boolean) => Promise<boolean>,
   ) {
     super(el)
     const open = (event: MouseEvent) => openDataviewLink(app, el, event)
@@ -155,8 +155,7 @@ export class Dataview {
   private readonly blocks = new Set<QueryBlock>()
   private readonly reading = new Set<ReadingInline>()
   private readonly live = new Map<EditorView, boolean>()
-  private readonly pending = new Set<string>()
-  private readonly index: DataviewIndex
+  private unsubscribe?: () => void
   private readonly bookmarks: DataviewBookmarks
   private bookmarkTimer?: number
   private ready = false
@@ -169,60 +168,19 @@ export class Dataview {
   constructor(
     plugin: Plugin,
     private enabled: boolean,
+    private readonly index: DataviewIndex,
+    tasks: NativeTasks,
   ) {
     const { app } = plugin
     this.dedicated = hasDedicatedDataview(app)
     this.bookmarks = new DataviewBookmarks(app)
-    this.index = new DataviewIndex(app.vault, (pages) => {
-      this.rawPages = pages
-      this.publish()
-    })
 
     const originFrom = ({ sourcePath }: MarkdownPostProcessorContext) => {
       const file = app.vault.getFileByPath(sourcePath)
       return () => file?.path ?? sourcePath
     }
-    const toggle = async (task: DvTaskResult['task'], checked: boolean) => {
-      const key = JSON.stringify([task.path, task.line])
-      if (!this.running || !this.enabled || this.pending.has(key))
-        throw new Error('Task is unavailable. Try again.')
-      this.pending.add(key)
-      try {
-        await writeDataviewTask(
-          app.vault,
-          () => {
-            const { workspace } = app
-            const active = workspace.activeEditor
-            if (
-              active?.file?.path === task.path &&
-              active.editor &&
-              (!(active instanceof MarkdownView) || active.getMode() === 'source')
-            )
-              return active.editor
-            // Focus may already be in the query view. Look through open source
-            // notes as well so a background dirty buffer cannot overwrite us.
-            let editor: MarkdownView['editor'] | undefined
-            for (const leaf of workspace.getLeavesOfType('markdown')) {
-              const pane = leaf.view
-              if (
-                !(pane instanceof MarkdownView) ||
-                pane.file?.path !== task.path ||
-                pane.getMode() !== 'source'
-              )
-                continue
-              if (editor && editor !== pane.editor && editor.getValue() !== pane.editor.getValue())
-                throw new Error('Task note has conflicting open editors.')
-              editor ??= pane.editor
-            }
-            return editor
-          },
-          task,
-          checked,
-        )
-      } finally {
-        this.pending.delete(key)
-      }
-    }
+    const toggle = (task: DvTaskResult['task'], checked: boolean) =>
+      tasks.toggleDataview(task, checked, () => this.enabled && this.running)
     const mount = (
       source: string,
       el: HTMLElement,
@@ -341,7 +299,10 @@ export class Dataview {
       this.bookmarks.update()
       this.bookmarkTimer = window.setInterval(this.refreshBookmarks, 30_000)
     }
-    this.index.start()
+    this.unsubscribe ??= this.index.subscribe((pages) => {
+      this.rawPages = pages
+      this.publish()
+    })
   }
 
   private refresh() {
@@ -390,7 +351,8 @@ export class Dataview {
         }
       }
     }
-    this.index.stop()
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
     window.clearInterval(this.bookmarkTimer)
     this.bookmarkTimer = undefined
     this.rawPages = undefined

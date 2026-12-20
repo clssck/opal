@@ -58,12 +58,15 @@ export function makeWriteStatements(db: Database): WriteStatements {
     insertTasks: db.prepare(`
       INSERT INTO tasks(
         path, line, checked, status, text, raw, due, done, scheduled, start,
-        created, recurring, priority, tags
+        created, recurring, priority, tags, marker, cancelled, reminder, task_id,
+        depends_on, on_completion, heading, block_link, source, parent_line, is_sub_item, bullets
       )
       SELECT
         value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5,
         value ->> 6, value ->> 7, value ->> 8, value ->> 9, value ->> 10, value ->> 11,
-        value ->> 12, value ->> 13
+        value ->> 12, value ->> 13, value ->> 14, value ->> 15, value ->> 16, value ->> 17,
+        value ->> 18, value ->> 19, value ->> 20, value ->> 21, value ->> 22, value ->> 23,
+        value ->> 24, value ->> 25
       FROM json_each(?1)
     `),
   }
@@ -139,6 +142,18 @@ export function insertNoteRows(
       task.recurring ?? null,
       task.priority,
       stringifyJson(task.tags, '[]'),
+      task.marker ?? null,
+      task.cancelled ?? null,
+      task.reminder ?? null,
+      task.id ?? null,
+      task.dependsOn ? JSON.stringify(task.dependsOn) : null,
+      task.onCompletion ?? null,
+      task.heading ?? null,
+      task.blockLink ?? null,
+      task.source ?? null,
+      task.parent ?? null,
+      task.isSubItem === undefined ? null : Number(task.isSubItem),
+      task.bullets ? JSON.stringify(task.bullets) : null,
     ])
     stmts.insertTasks.bind([JSON.stringify(rows)]).stepReset()
   }

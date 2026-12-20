@@ -24,6 +24,7 @@ const [mockState, setMockState] = createStore({
   activePaneId: 'main',
   indexVersion: 1,
   index: { done: true },
+  settings: { modules: { tasks: false } },
   ui: { rightTab: 'backlinks' as const },
 })
 const backlinkRequests: Deferred<Backlink[]>[] = []
@@ -42,12 +43,13 @@ beforeAll(async () => {
   vi.doMock('../src/store', () => ({
     activeDocument: () => null,
     activePath: () => 'Welcome.md',
+    completeFocusTask: vi.fn(),
     getMetadata: () => metadata,
-    localToday: () => '2026-07-14',
     openFile: vi.fn(),
+    openTaskSource: vi.fn(),
+    plannerSnapshot: () => undefined,
     setOverlay: vi.fn(),
     setRightTab: vi.fn(),
-    setTaskStatusAt: vi.fn(),
     state: mockState,
   }))
   // Dynamic import is required here so the non-hoisted store mock owns the component boundary.

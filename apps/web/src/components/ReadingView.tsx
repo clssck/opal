@@ -30,13 +30,16 @@ import {
   activeDocument,
   activePath,
   getMetadata,
+  getTaskPlanner,
   openFileAtHeading,
+  plannerSettings,
   setOverlay,
   state,
   vaultTree,
 } from '../store'
-import { attachTaskStatusMenu, hideTaskStatusMenu } from '../taskStatusMenu'
+import { attachTaskStatusMenu, hideTaskStatusMenu, taskStatusMenuTarget } from '../taskStatusMenu'
 import '../dataview/table.css'
+import '../markdown/taskChips.css'
 import './ReadingView.css'
 
 interface PendingRender {
@@ -45,6 +48,7 @@ interface PendingRender {
   queries: Map<string, string>
   tasks: DataviewTaskControls | undefined
   toc: boolean
+  editable: boolean
   keepBlobs: () => void
 }
 
@@ -65,8 +69,8 @@ function nearestLineElement(root: HTMLElement, line: number): HTMLElement | null
   return best
 }
 
-// Task boxes are status-palette anchors; prevent a native checkbox toggle if a
-// click bubbles here, but never cycle source state from the delegated handler.
+// Only the status control may change an ordinary note checkbox; prevent a
+// native toggle if a click bubbles here (including raw HTML lookalikes).
 function handleTaskCheckbox(target: HTMLElement, event: MouseEvent): boolean {
   const box = target.closest('input.task-list-item-checkbox')
   if (!(box instanceof HTMLInputElement)) return false
@@ -129,6 +133,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
   let scroller: HTMLDivElement | undefined
   let markdownEl: HTMLDivElement | undefined
   let displayedBlobs: readonly string[] = []
+  let disposeQueries: (() => void) | undefined
   let lastPath: string | null = null
   let lastPaneScope: string | null = null
   let tables = new Map<string, DataviewTable>()
@@ -142,6 +147,12 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
     state.discovery.phase === 'scanning' ? untrack(vaultTree) : vaultTree(),
   )
 
+  // Index refreshes are handled inside mounted queries, not by re-rendering the note.
+  const taskPlanner = createMemo(() => (state.settings.modules.tasks ? getTaskPlanner() : null))
+  const taskStatuses = createMemo(() =>
+    state.settings.modules.tasks ? plannerSettings().statuses : undefined,
+  )
+
   // Rendering can load embeds and Dataview pages; don't hold workspace updates
   // while those reads are in flight. Keep displaying the last applied note.
   const rendered = createDeferred<PendingRender | null>(
@@ -152,16 +163,19 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
       if (isCanvasPath(path)) return null
       const content = activeDocument(groupId)?.content ?? ''
       const { dataview, diagrams, toc } = state.settings.modules
+      const statuses = taskStatuses()
       const hasDataview =
         dataview &&
         !isYamlPath(path) &&
         (DATAVIEW_FENCE_RE.test(content) || hasInlineDataviewCandidate(content))
-      const tasks = hasDataview ? new DataviewTaskControls(state.editorMutationFrozen) : undefined
+      const editable = !state.editorMutationFrozen
+      const tasks = hasDataview ? new DataviewTaskControls(!editable) : undefined
       const source = {
         dataview: hasDataview,
         diagrams,
         content,
         path,
+        tasks: statuses ? { planner: taskPlanner(), statuses } : (false as const),
         tree: settledTree(),
         version: hasDataview ? state.indexVersion : 0,
       }
@@ -200,6 +214,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
           queries,
           tasks,
           toc,
+          editable,
           keepBlobs: () => {
             pending = undefined
           },
@@ -213,8 +228,12 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
   // innerHTML, manage blob lifetimes, and reset scroll only on a real file change.
   createEffect(rendered, (render) => {
     const el = markdownEl
-    if (!el || !render) return
-    const { result, paneScope, queries, tasks, toc, keepBlobs } = render
+    if (!el || !render) {
+      disposeQueries?.()
+      disposeQueries = undefined
+      return
+    }
+    const { result, paneScope, queries, tasks, toc, editable, keepBlobs } = render
     const sameNote = result.path === lastPath && paneScope === lastPaneScope
     const previous = tables
     tables = new Map()
@@ -229,17 +248,23 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
       }
     }
     displayedQueries = new Map()
-    const canWrite = () => {
+    const canWriteNote = () => {
       const groupId = group()
       return (
         !state.editorMutationFrozen &&
-        state.settings.modules.dataview &&
         `${state.session?.vaultId ?? ''}\n${groupId}` === paneScope &&
         activePath(groupId) === result.path &&
         activeDocument(groupId)?.content === result.content
       )
     }
+    const taskOptions = result.noteTasks?.options
+    const canWriteNoteTask = () =>
+      canWriteNote() &&
+      (taskOptions
+        ? state.settings.modules.tasks && getTaskPlanner() === taskOptions.planner
+        : !state.settings.modules.tasks)
     hideTaskStatusMenu()
+    disposeQueries?.()
     el.innerHTML = result.html
     if (queries.size) {
       for (const query of el.querySelectorAll<HTMLElement>('.dv-result[data-dv-mount]')) {
@@ -247,7 +272,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         if (key === undefined) continue
         query.removeAttribute('data-dv-mount')
         displayedQueries.set(key, query)
-        tasks?.mount(query, canWrite, group())
+        tasks?.mount(query, () => state.settings.modules.dataview && canWriteNote(), group())
         mountCalendars(query, calendars.get(key))
         const table = query.querySelector<HTMLTableElement>(
           ':scope > .dv-table-scroll > table.dv-table',
@@ -268,14 +293,19 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
     keepBlobs()
     revokeBlobs(displayedBlobs)
     displayedBlobs = result.blobs
-    decorateRenderedTasks(el, result.path, result.content, {
-      interactive: true,
+    decorateRenderedTasks(el, result.noteTasks, {
+      interactive: editable,
       onTaskBox: (box, item) => {
-        attachTaskStatusMenu(box, { path: result.path, line: item.line, status: item.status })
+        attachTaskStatusMenu(box, () =>
+          canWriteNoteTask()
+            ? taskStatusMenuTarget(result.path, item.line, item.status, item.source, item.marker)
+            : null,
+        )
       },
     })
     runMarkdownPostProcessors(el, result.path)
     if (toc) renderToc(el)
+    disposeQueries = result.noteTasks?.mountQueries(el, false, canWriteNoteTask)
     if (result.path !== lastPath) {
       if (scroller) scroller.scrollTop = 0
       lastPath = result.path
@@ -311,6 +341,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
     window.addEventListener('opal:scroll-to-line', onScrollToLine)
     return () => {
       hideTaskStatusMenu()
+      disposeQueries?.()
       markdownEl?.removeEventListener('click', onClick)
       window.removeEventListener('opal:scroll-to-line', onScrollToLine)
       revokeBlobs(displayedBlobs)

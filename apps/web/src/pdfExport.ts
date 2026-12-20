@@ -1,5 +1,6 @@
 import dataviewCalendarCss from '@opal/core/dataview/calendar.css?raw'
 import type { ModuleSettings } from '@opal/core/modules'
+import taskQueryCss from '@opal/core/planner/query.css?raw'
 import katexCss from 'katex/dist/katex.min.css?inline'
 import readingViewCss from './components/ReadingView.css?raw'
 import dataviewCss from './dataview/table.css?raw'
@@ -9,6 +10,7 @@ import {
   renderToc,
   runMarkdownPostProcessors,
 } from './markdown/renderNote'
+import taskChipsCss from './markdown/taskChips.css?raw'
 import { escapeHtml } from './markdown/util'
 import { resolveLink } from './metadata/resolve'
 import { absolutizeCssUrls } from './pdfExportCss'
@@ -18,7 +20,7 @@ import {
   exportHrefForSameNoteTarget,
   PDF_EXPORT_TOP_ID,
 } from './pdfExportTargets'
-import { getMetadata } from './store'
+import { getMetadata, getTaskPlanner, plannerSettings } from './store'
 import { resolveIndexForTree } from './tree'
 import type { TFolder } from './types'
 import { createDeferred } from './vault/ownership'
@@ -30,7 +32,7 @@ interface PrintNotePdfInput {
   content: string
   tree: TFolder | null
   mode: PdfExportMode
-  modules: Pick<ModuleSettings, 'dataview' | 'diagrams' | 'toc'>
+  modules: Pick<ModuleSettings, 'dataview' | 'diagrams' | 'tasks' | 'toc'>
 }
 
 const PX_TO_MM = 25.4 / 96
@@ -41,6 +43,14 @@ const EXPORT_CSS = `
 :root {
   color-scheme: light;
   --bg: #ffffff;
+  --op-text: var(--text);
+  --op-muted: var(--text-muted);
+  --op-bg: var(--bg);
+  --op-panel: var(--surface);
+  --op-line: var(--border);
+  --op-accent: var(--accent);
+  --op-danger: var(--red);
+  --op-hover: var(--surface-hover);
   --bg-alt: #f8fafc;
   --bg-deep: #eef2f7;
   --surface: #f6f8fa;
@@ -212,6 +222,9 @@ export async function printNotePdf(input: PrintNotePdfInput): Promise<void> {
       tree: input.tree,
       diagrams: input.modules.diagrams,
       dataview: input.modules.dataview,
+      tasks: input.modules.tasks
+        ? { planner: getTaskPlanner(), statuses: plannerSettings().statuses }
+        : false,
     },
     () => getMetadata()?.pages(),
   )
@@ -237,9 +250,10 @@ export async function printNotePdf(input: PrintNotePdfInput): Promise<void> {
 
     const root = doc.querySelector<HTMLElement>('.pdf-export .markdown')
     if (!root) throw new Error('Could not prepare PDF export document.')
-    decorateRenderedTasks(root, rendered.path, rendered.content)
+    decorateRenderedTasks(root, rendered.noteTasks)
     runMarkdownPostProcessors(root, rendered.path)
     if (input.modules.toc) renderToc(root)
+    rendered.noteTasks?.mountQueries(root, true)()
     rewriteExportLinks(root, input.path, input.tree)
 
     const win = iframe.contentWindow
@@ -262,6 +276,8 @@ function printDocumentHtml(path: string, mode: PdfExportMode, html: string): str
 <style>${readingViewCss}</style>
 <style>${dataviewCss}</style>
 <style>${dataviewCalendarCss}</style>
+<style>${taskQueryCss}</style>
+<style>${taskChipsCss}</style>
 <style>${absolutizeCssUrls(katexCss, document.baseURI)}</style>
 <style>${EXPORT_CSS}</style>
 </head>

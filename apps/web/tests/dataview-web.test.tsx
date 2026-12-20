@@ -4,6 +4,8 @@
 import { EditorState } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import type { DvPage } from '@opal/core/dataview'
+import { readPlannerSettings, TaskPlanner } from '@opal/core/planner'
+import { editTask, parseTasks } from '@opal/core/tasks'
 import { render } from '@solidjs/web'
 import { createStore, flush } from 'solid-js'
 import { assert, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +33,14 @@ const getMetadata = vi.fn(() => metadata)
 const openFileAtHeading = vi.fn()
 const openFileAtLine = vi.fn()
 const toggleDataviewTask = vi.fn<typeof writeDataviewTask>()
+const toggleTaskAt = vi.fn<(path: string, line: number, expectedLine?: string) => Promise<void>>()
+const plannerEdit = vi.fn(async () => {})
+const basePlannerSettings = readPlannerSettings(undefined)
+const statuses = [
+  ...basePlannerSettings.statuses,
+  { marker: '?', name: 'Question', status: 'doing' as const, next: 'x' },
+]
+let planner: TaskPlanner | null = null
 const [mockState, setMockState] = createStore({
   activePaneId: 'main',
   editorMutationFrozen: false,
@@ -40,7 +50,9 @@ const [mockState, setMockState] = createStore({
   metadataHealth: { status: 'ready' },
   indexVersion: 0,
   snippets: [],
-  settings: { modules: { dataview: true, diagrams: false, tables: true, toc: false } },
+  settings: {
+    modules: { dataview: true, diagrams: false, tables: true, tasks: false, toc: false },
+  },
 })
 
 let ReadingView: typeof ReadingViewComponent
@@ -55,12 +67,15 @@ beforeAll(async () => {
     activePath: (groupId: string) => `${groupId}${mockState.testPathSuffix}.md`,
     getAdapter: () => null,
     getMetadata,
+    getTaskPlanner: () => (mockState.settings.modules.tasks ? planner : null),
     notify: vi.fn(),
     openFileAtHeading,
     openFileAtLine,
+    plannerSettings: () => planner?.settings ?? basePlannerSettings,
     setOverlay: vi.fn(),
     setTaskStatusAt: vi.fn(),
     toggleDataviewTask,
+    toggleTaskAt,
     state: mockState,
     vaultTree: () => null,
   }))
@@ -77,9 +92,12 @@ beforeEach(() => {
   openFileAtHeading.mockClear()
   openFileAtLine.mockClear()
   toggleDataviewTask.mockReset().mockResolvedValue(true)
+  toggleTaskAt.mockReset().mockResolvedValue(undefined)
+  plannerEdit.mockClear()
   setMockState((draft) => {
     draft.editorMutationFrozen = false
     draft.settings.modules.dataview = true
+    draft.settings.modules.tasks = false
     draft.indexVersion = 0
     draft.testContent = query
     draft.testPathSuffix = ''
@@ -117,13 +135,228 @@ function displayedFiles(root: HTMLElement): (string | null)[] {
   return Array.from(root.querySelectorAll('.dv-table tbody td:first-child a'), (a) => a.textContent)
 }
 
+const scopedTaskQuery = [
+  '---',
+  'TQ_extra_instructions: description includes Indexed',
+  '---',
+  '',
+  '# Tasks',
+  '',
+  '~~~TaSkS',
+  'not done',
+  '~~~',
+].join('\n')
+
+function startPlanner(): TaskPlanner {
+  const instance = new TaskPlanner(
+    { edit: plannerEdit, open: openFileAtLine, notify: vi.fn(), save: vi.fn() },
+    { statuses },
+  )
+  instance.setEnabled(true)
+  instance.setTasks(parseTasks('Indexed.md', '- [?] Indexed open\n- [x] Indexed done\n- [ ] Other'))
+  planner = instance
+  return instance
+}
+
+describe('Web Tasks in notes', () => {
+  it('exports static queries and only decorates parser-authenticated note boxes', async () => {
+    const instance = startPlanner()
+    try {
+      const content = [
+        scopedTaskQuery.replace(
+          '~~~TaSkS\nnot done\n~~~',
+          '> [!note]\n> ~~~TaSkS\n> not done\n> ~~~',
+        ),
+        '',
+        '<ul><li class="task-list-item" data-line="13" data-opal-box="fake"><input class="task-list-item-checkbox" type="checkbox" disabled>Raw lookalike</li></ul>',
+        '',
+        '- [?] **Local** `📅 2040-01-01` 📅 2026-06-03',
+        '',
+        '<div data-opal-query="fake"><pre><code class="language-tasks">not done</code></pre></div>',
+        '',
+        '````text\n```tasks\nnot done\n```\n````',
+        '',
+        '```tasksjs\nwindow.alert("never")\n```',
+        '<script>window.alert("never")</script>',
+      ].join('\r\n')
+      const result = await renderNoteHtml({
+        ...source,
+        content,
+        tasks: { planner: instance, statuses },
+      })
+      const root = document.createElement('div')
+      root.innerHTML = result.html
+      decorateRenderedTasks(root, result.noteTasks)
+      result.noteTasks?.mountQueries(root, true)()
+      const box = root.querySelector<HTMLInputElement>('input[data-task-marker="?"]')
+      expect(box?.disabled).toBe(true)
+      expect(box?.dataset.taskStatus).toBe('doing')
+      expect(root.querySelector('.task-text code')?.textContent).toBe('📅 2040-01-01')
+      expect(root.querySelector('.task-chip-due .task-chip-label')?.textContent).toBe('2026-06-03')
+      expect(
+        root.querySelector('[data-opal-box="fake"] input')?.hasAttribute('data-task-line'),
+      ).toBe(false)
+      const exported = root.querySelector('.callout .opal-task-query')
+      expect(exported?.querySelector('.opq-text')?.textContent).toBe('Indexed open')
+      expect(exported?.textContent).not.toContain('Indexed done')
+      expect(exported?.textContent).not.toContain('Other')
+      expect(exported?.querySelector('button, input, select, [contenteditable]')).toBeNull()
+      expect(root.querySelectorAll('.opal-task-query')).toHaveLength(1)
+      expect(root.querySelector('code.language-text')?.textContent).toContain('```tasks')
+      expect(root.querySelector('code.language-tasksjs')?.textContent).toContain('window.alert')
+      expect(root.querySelector('script')).toBeNull()
+      instance.setTasks([])
+      expect(exported?.querySelector('.opq-text')?.textContent).toBe('Indexed open')
+
+      const disabled = await renderNoteHtml({ ...source, content, tasks: false })
+      expect(disabled.html).toContain('language-TaSkS')
+      expect(disabled.html).toContain('[?]')
+    } finally {
+      instance.destroy()
+      planner = null
+    }
+  })
+
+  it('renders independent Dataview and Tasks queries and guards reading edits from a stale note', async () => {
+    const instance = startPlanner()
+    const recurring = '- [?] Local 🔁 every week 📅 2026-06-03'
+    setMockState((draft) => {
+      draft.settings.modules.tasks = true
+      draft.testContent = `${scopedTaskQuery}\n\n${recurring}\n\n${query}`
+    })
+    metadata.pages.mockResolvedValue([page('Dataview result')])
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ReadingView group='main' />, root)
+    try {
+      flush()
+      await vi.waitFor(() => {
+        expect(root.querySelector('.opq-text')?.textContent).toBe('Indexed open')
+        expect(root.querySelector('.dv-list a')?.textContent).toBe('Dataview result')
+      })
+      instance.setTasks(parseTasks('Indexed.md', '- [?] Indexed updated'))
+      expect(root.querySelector('.opq-text')?.textContent).toBe('Indexed updated')
+      expect(root.querySelector('.dv-list a')?.textContent).toBe('Dataview result')
+      const box = root.querySelector<HTMLInputElement>('input[data-task-marker="?"]')
+      assert(box)
+      const line = mockState.testContent.split('\n').indexOf(recurring)
+      toggleTaskAt.mockImplementationOnce(async (path, target, expected) => {
+        const content = mockState.testContent
+        const local = parseTasks(path, content).find(
+          (item) => item.line === target && item.source === expected,
+        )
+        assert(local)
+        setMockState((draft) => {
+          draft.testContent = editTask(content, local, { marker: 'x' }, '2026-06-02', statuses)
+        })
+      })
+      box.click()
+      expect(toggleTaskAt).toHaveBeenCalledWith('main.md', line, recurring)
+      await vi.waitFor(() => {
+        expect(root.querySelector('[data-task-status="done"] input:checked')).not.toBeNull()
+        const dates = [...root.querySelectorAll('.task-chip-due .task-chip-label')].map(
+          (el) => el.textContent,
+        )
+        expect(dates).toEqual(expect.arrayContaining(['2026-06-03', '2026-06-10']))
+      })
+
+      const stale = root.querySelector<HTMLInputElement>('.opq-checkbox')
+      assert(stale)
+      setMockState((draft) => {
+        draft.testPathSuffix = '-other'
+      })
+      flush()
+      stale.click()
+      expect(plannerEdit).not.toHaveBeenCalled()
+      await vi.waitFor(() => expect(stale.isConnected).toBe(false))
+
+      setMockState((draft) => {
+        draft.settings.modules.tasks = false
+      })
+      flush()
+      await vi.waitFor(() => {
+        expect(root.querySelector('pre > code.language-TaSkS')).not.toBeNull()
+        expect(root.querySelector('.opal-task-query')).toBeNull()
+        expect(root.querySelector('.dv-list a')).not.toBeNull()
+      })
+    } finally {
+      dispose()
+      root.remove()
+      instance.destroy()
+      planner = null
+    }
+  })
+
+  it('keeps task examples inert, restores the fence under the caret, and addresses the right nested task', () => {
+    const instance = startPlanner()
+    setMockState((draft) => {
+      draft.settings.modules.tasks = true
+    })
+    flush()
+    const nested = '>   1. [?] Local 📅 2026-06-03'
+    const doc = [
+      `${scopedTaskQuery.replace('~~~TaSkS\nnot done\n~~~', '> [!note]\n> ~~~TaSkS\n> not done\n> ~~~')}\n\n> - [ ] Parent\n${nested}`,
+      '````md\n```tasks\nnot done\n```\n- [?] Example\n````',
+      '<pre><code class="language-tasks">not done</code></pre>',
+      '%%\n\n- [?] Hidden comment\n\n```tasks\nnot done\n```\n\n%%',
+      '```tasks\nnot done',
+    ].join('\n\n')
+    const root = document.createElement('div')
+    document.body.append(root)
+    const view = new EditorView({
+      parent: root,
+      state: EditorState.create({
+        doc,
+        extensions: [
+          editorSetup.markdownExtension(),
+          livePreview(() => ({ groupId: 'main', path: 'main.md' })),
+        ],
+      }),
+    })
+    try {
+      expect(root.querySelectorAll('.opal-task-query')).toHaveLength(1)
+      expect(root.querySelector('.opq-text')?.textContent).toBe('Indexed open')
+      expect(root.querySelector('.task-chip-due')?.textContent).toContain('2026-06-03')
+      const customBoxes = root.querySelectorAll<HTMLButtonElement>(
+        '.cm-lp-task[data-task-marker="?"]',
+      )
+      expect(customBoxes).toHaveLength(1)
+      const box = customBoxes[0]
+      assert(box)
+      box.click()
+      expect(toggleTaskAt).toHaveBeenCalledWith('main.md', doc.split('\n').indexOf(nested), nested)
+
+      const oldQuery = root.querySelector('.opal-task-query')
+      view.dispatch({ selection: { anchor: doc.indexOf('not done') } })
+      expect(root.querySelector('.opal-task-query')).toBeNull()
+      expect(oldQuery?.textContent).toBe('')
+      view.dispatch({ selection: { anchor: doc.indexOf('# Tasks') } })
+      expect(root.querySelector('.opq-text')?.textContent).toBe('Indexed open')
+
+      setMockState((draft) => {
+        draft.settings.modules.tasks = false
+      })
+      flush()
+      view.dispatch({ effects: editorSetup.tasksConfigurationChanged.of(null) })
+      expect(root.querySelector('.opal-task-query, .cm-lp-task[data-task-marker="?"]')).toBeNull()
+      expect(root.textContent).toContain('not done')
+      expect(root.textContent).toContain('[?] Local')
+    } finally {
+      view.destroy()
+      root.remove()
+      instance.destroy()
+      planner = null
+    }
+  })
+})
+
 describe('Web Dataview rendering', () => {
   it('keeps loose Markdown checkboxes separate from the task query beside them', async () => {
     const content = '- [ ] **Local** task\n\n- [x] Second\n\n```dataview\nTASK\n```'
-    const { html } = await renderNoteHtml({ ...source, content }, [page('Elsewhere')])
+    const result = await renderNoteHtml({ ...source, content }, [page('Elsewhere')])
     const root = document.createElement('div')
-    root.innerHTML = html
-    decorateRenderedTasks(root, source.path, content)
+    root.innerHTML = result.html
+    decorateRenderedTasks(root, result.noteTasks)
     expect(root.querySelector('li > p > .task-text strong')?.textContent).toBe('Local')
     expect(root.querySelector('input[data-task-line="2"]')?.hasAttribute('checked')).toBe(true)
     expect(root.querySelector('.dv-task .task-text')?.textContent).toBe('Write the docs')

@@ -38,7 +38,7 @@ class FakeDb {
 }
 
 describe('ensureSchemaVersion', () => {
-  it.each(['3', '4', '5'])('rebuilds a cache with stale metadata (schema %s)', (version) => {
+  it.each(['3', '4', '5', '7'])('rebuilds a cache with stale metadata (schema %s)', (version) => {
     const db = new FakeDb(version)
 
     ensureSchemaVersion(db as unknown as Database)

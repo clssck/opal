@@ -16,6 +16,7 @@ describe('parseDataviewPage', () => {
   it('distinguishes explicit multilingual tags from their implied parent tags', () => {
     const page = parseDataviewPage('本.MD', '- [ ] Read #本/読書 #本/新着 #123')
     expect(page.tasks[0].tags).toEqual(['本/読書', '本/新着'])
+    expect(page.tasks[0].queryTags).toEqual(['本/読書', '本/新着', '123'])
     const query = parseDql(
       'TABLE WITHOUT ID file.ext, file.tags, file.etags FROM #本 WHERE contains(file.tags, "#本")',
     )
@@ -156,7 +157,18 @@ describe('parseDataviewPage', () => {
       { line: 10, parent: 8, status: 'x', inline: { completion: ['2026-07-03'] } },
     ])
     expect(page.lists?.[3]).toMatchObject({ line: 13, section: 'Appendix', symbol: '+' })
-    expect(page.tasks[0]).toMatchObject({ line: 10, raw: 'Child ✅ 2026-07-03' })
+    expect(page.tasks).toMatchObject([
+      {
+        line: 8,
+        marker: '!',
+        heading: 'Library',
+        blockLink: '^pending',
+        due: '2026-07-05',
+        isSubItem: true,
+        raw: 'Pending 📅 2026-07-04 [due:: 2026-07-05] ^pending',
+      },
+      { line: 10, parent: 8, raw: 'Child ✅ 2026-07-03' },
+    ])
   })
 
   it('does not turn code, comments or escaped wrappers into metadata', () => {

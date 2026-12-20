@@ -26,6 +26,7 @@ const validStoredSettings: OpalSettings = {
     tables: false,
     toolbar: false,
     dataview: false,
+    tasks: false,
     toc: false,
   },
   accent: 'lavender',
@@ -78,6 +79,7 @@ describe('parseStoredSettings', () => {
       tables: true,
       toolbar: true,
       dataview: true,
+      tasks: true,
       toc: true,
     })
     const parsed = parseStoredSettings({
@@ -91,6 +93,7 @@ describe('parseStoredSettings', () => {
       tables: true,
       toolbar: true,
       dataview: true,
+      tasks: true,
       toc: true,
     })
   })

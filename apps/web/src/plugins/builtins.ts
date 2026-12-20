@@ -3,6 +3,7 @@ import {
   commitCreatedFiles,
   getAdapter,
   getMetadata,
+  getTaskPlanner,
   notify,
   openCreator,
   openFile,
@@ -52,6 +53,13 @@ export function registerBuiltins(): void {
         hotkey: 'Mod+G',
         icon: 'share-2',
         run: () => setOverlay('graph', true),
+      })
+      ctx.addCommand({
+        id: 'opal:planner',
+        name: 'Open Tasks & Calendar',
+        icon: 'calendar',
+        enabled: () => state.status === 'ready' && getTaskPlanner() !== null,
+        run: () => setOverlay('planner', true),
       })
       ctx.addCommand({
         id: 'opal:settings',

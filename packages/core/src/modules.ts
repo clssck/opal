@@ -19,6 +19,12 @@ export const modules = [
       'Run inline queries and show live tables, lists, tasks and calendars. Note JavaScript stays off.',
   },
   {
+    id: 'tasks',
+    name: 'Tasks & Calendar',
+    description:
+      'Plan tasks across notes, save filters, reschedule recurring work and get reminders while the vault is open.',
+  },
+  {
     id: 'toc',
     name: 'Table of contents',
     description: 'Build linked outlines from note headings.',

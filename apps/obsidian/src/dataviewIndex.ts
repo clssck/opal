@@ -36,21 +36,39 @@ function sameValue(a: unknown, b: unknown): boolean {
   return true
 }
 
+type PageListener = (pages: readonly DvPage[]) => void
+
 export class DataviewIndex extends VaultIndex<DvPage> {
   private readonly sources = new Map<string, string[]>()
   private readonly candidates = new Set<string>()
+  private readonly listeners = new Set<PageListener>()
+  private pages?: readonly DvPage[]
 
-  constructor(
-    vault: Vault,
-    private readonly onUpdate: (pages: readonly DvPage[]) => void,
-  ) {
+  constructor(vault: Vault, onUpdate?: PageListener) {
     super(vault, BATCH_MS)
+    if (onUpdate) this.listeners.add(onUpdate)
+  }
+
+  // Tasks needs a continuous feed for reminders; Dataview only subscribes
+  // while a query is visible. A late subscriber reuses the same snapshot.
+  subscribe(listener: PageListener) {
+    this.listeners.add(listener)
+    this.start()
+    if (this.pages) listener(this.pages)
+    return () => {
+      if (this.listeners.delete(listener) && !this.listeners.size) this.stop()
+    }
+  }
+
+  edited(file: TFile, text: string) {
+    this.enqueueText(file, text)
   }
 
   stop(): void {
     super.stop()
     this.sources.clear()
     this.candidates.clear()
+    this.pages = undefined
   }
 
   protected parse(file: TFile, text: string, previous?: DvPage): DvPage {
@@ -124,6 +142,7 @@ export class DataviewIndex extends VaultIndex<DvPage> {
   }
 
   protected publish(entries: IterableIterator<DvPage>): void {
-    this.onUpdate([...entries].sort((a, b) => pathOrder.compare(a.path, b.path)))
+    this.pages = [...entries].sort((a, b) => pathOrder.compare(a.path, b.path))
+    for (const listener of this.listeners) listener(this.pages)
   }
 }

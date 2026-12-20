@@ -8,7 +8,7 @@ function isFile(entry: TAbstractFile): entry is TFile {
 export abstract class VaultIndex<T> {
   private readonly entries = new Map<TFile, T>()
   // A rename can reuse the cached value, but must never override a queued edit.
-  private readonly pending = new Map<TFile, boolean>()
+  private readonly pending = new Map<TFile, boolean | string>()
   private refs: EventRef[] = []
   // undefined when idle, null while a slice is running.
   private timer?: ReturnType<typeof setTimeout> | null
@@ -62,6 +62,14 @@ export abstract class VaultIndex<T> {
   }
 
   private changed = (entry: TAbstractFile) => this.enqueue(entry, true)
+
+  // Keep the task edit visible before Obsidian flushes the source buffer.
+  // Queuing the text also supersedes any disk read already in flight.
+  protected enqueueText(file: TFile, text: string) {
+    if (!this.refs.length) return
+    this.pending.set(file, text)
+    this.schedule(this.batchMs)
+  }
 
   protected refreshExtras(): void {
     this.extraDirty = true
@@ -157,12 +165,17 @@ export abstract class VaultIndex<T> {
       }
 
       let text: string | undefined
-      if (change?.[1] || previous === undefined) {
+      if (typeof change?.[1] === 'string') {
+        text = change[1]
+      } else if (change?.[1] || previous === undefined) {
         // Keep the last good revision on read errors. A later edit retries it.
         text = await this.vault.cachedRead(file).catch(() => undefined)
         if (generation !== this.generation) return
-        if (file.path !== path) this.pending.set(file, true)
-        if (this.pending.get(file) || this.vault.getFileByPath(path) !== file) continue
+        if (file.path !== path && typeof this.pending.get(file) !== 'string')
+          this.pending.set(file, true)
+        const pending = this.pending.get(file)
+        if ((pending !== undefined && pending !== false) || this.vault.getFileByPath(path) !== file)
+          continue
       }
       let next = previous
       if (text !== undefined) next = this.parse(file, text, previous)

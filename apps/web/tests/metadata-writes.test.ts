@@ -139,8 +139,60 @@ describe('index writes', () => {
     )
     expect(rows('SELECT tag FROM tags ORDER BY rowid').map(({ tag }) => tag)).toEqual(page.tags)
     expect(rows('SELECT path, line, status, done FROM tasks')).toEqual(
-      page.tasks.map(({ path, line, status, done }) => ({ path, line, status, done })),
+      page.tasks.map(({ path, line, status, done }) => ({
+        path,
+        line,
+        status,
+        done: done ?? null,
+      })),
     )
+  })
+
+  it('keeps task identity, reminder, dependencies and nested bullets in the cache', () => {
+    const path = 'Release.md'
+    const parent =
+      '- [?] Review release ❌ 2026-09-10 (@2026-09-11 08:15) 🆔 review ⛔ test, signoff 🏁 delete ^review'
+    const child = '  - [X] Run checks'
+    index(path, ['# Release', parent, '  - From the build log', child].join('\r\n'))
+
+    expect(
+      rows(`
+      SELECT line, marker, cancelled, reminder, task_id, depends_on, on_completion,
+             heading, block_link, source, parent_line, is_sub_item, bullets
+      FROM tasks ORDER BY line
+    `),
+    ).toEqual([
+      {
+        line: 1,
+        marker: '?',
+        cancelled: '2026-09-10',
+        reminder: '2026-09-11T08:15',
+        task_id: 'review',
+        depends_on: '["test","signoff"]',
+        on_completion: 'delete',
+        heading: 'Release',
+        block_link: '^review',
+        source: parent,
+        parent_line: null,
+        is_sub_item: null,
+        bullets: '[{"line":2,"text":"From the build log","depth":1}]',
+      },
+      {
+        line: 3,
+        marker: 'X',
+        cancelled: null,
+        reminder: null,
+        task_id: null,
+        depends_on: null,
+        on_completion: null,
+        heading: 'Release',
+        block_link: null,
+        source: child,
+        parent_line: 1,
+        is_sub_item: 1,
+        bullets: null,
+      },
+    ])
   })
 
   it('preserves the first observed timestamp and stores byte size across edits', () => {

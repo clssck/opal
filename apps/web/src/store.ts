@@ -2,8 +2,24 @@ import { emptyCanvas, parseCanvas } from '@opal/canvas-ui/file'
 import type { DvTaskResult } from '@opal/core/dataview'
 import { setDataviewTask } from '@opal/core/dataview/task-edit'
 import { isCanvasPath } from '@opal/core/modules'
+import {
+  localDay,
+  type PlannerSettings,
+  type PlannerState,
+  readPlannerSettings,
+  statusFor,
+  TaskPlanner,
+} from '@opal/core/planner'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from '@opal/core/snippets'
-import { cycleTaskLine, setTaskStatusLine, type TaskStatus } from '@opal/core/tasks'
+import {
+  cycleTaskLine,
+  editTask,
+  parseTasks,
+  setTaskStatusLine,
+  statusToChar,
+  type TaskItem,
+  type TaskStatus,
+} from '@opal/core/tasks'
 import {
   findHeadingLine,
   generateTocList,
@@ -28,6 +44,7 @@ import {
 import { createProjection, createSignal, createStore, getObserver } from 'solid-js'
 import { isImagePath } from './markdown/util'
 import { MetadataClient, MetadataClientError } from './metadata'
+import { resolveLink } from './metadata/resolve'
 import type { IndexProgress } from './metadata/types'
 import type { InstalledServiceWorkerUpdate } from './pwa/runtime'
 import { defaultSidebarOpen } from './responsive'
@@ -49,6 +66,7 @@ import {
   findFolder,
   folderNotePath,
   reduceDiscoveryTree,
+  resolveIndexForTree,
 } from './tree'
 import type { FileStat, TAbstractFile, TFolder } from './types'
 import {
@@ -94,6 +112,7 @@ import {
   upsertDraft,
 } from './workspace/transitions'
 import {
+  cloneSessionPreferences,
   type CrashDraft,
   createEmptyVaultSession,
   type DocumentSession,
@@ -132,6 +151,7 @@ export interface UiState {
   switcher: boolean
   search: boolean
   graph: boolean
+  planner: boolean
   settings: boolean
 }
 
@@ -234,7 +254,13 @@ type Workspace = Pick<
   | 'settings'
 >
 
-const closedOverlays = { palette: false, switcher: false, search: false, graph: false }
+const closedOverlays = {
+  palette: false,
+  switcher: false,
+  search: false,
+  graph: false,
+  planner: false,
+}
 
 let workspace: Workspace = {
   status: 'gate',
@@ -374,6 +400,20 @@ let adapter: VaultAdapter | null = null
 let metadata: MetadataClient | null = null
 let ownership: VaultOwnership | null = null
 let sessionGeneration = 0
+let ownershipReleasing = false
+
+// Workspace mounts follow vault changes, not each new set of indexed results.
+const [planner, setPlanner] = createSignal<TaskPlanner | null>(null)
+let taskModuleSequence = 0
+let unsubscribePlanner: (() => void) | undefined
+const [plannerSnapshot, setPlannerSnapshot] = createSignal<PlannerState>()
+const emptyPlannerSettings = readPlannerSettings(undefined)
+let plannerTaskTimer: number | undefined
+let plannerTaskRequest: Promise<TaskItem[]> | undefined
+let indexedPlannerTasks: TaskItem[] | undefined
+let plannerIndexRevision = 0
+let loadedPlannerIndexRevision = -1
+const plannerDraftTasks = new Map<string, { content: string; tasks: TaskItem[] }>()
 let tabActivitySeq = 0
 let tabIdSeq = 0
 let navigationEpoch = 0
@@ -432,6 +472,7 @@ function isMarkdownPath(path: string): boolean {
 }
 
 function disposeMetadataClient(): void {
+  invalidatePlannerIndex()
   metadataInitGeneration++
   metadataSessionId++
   metadata?.dispose()
@@ -466,15 +507,9 @@ function scheduleMetadataStartup(): void {
   const vaultId = next.vaultId
   const sessionId = metadataSessionId
   afterPaint(() => {
+    if (sessionId !== metadataSessionId) return
     metadataStartScheduled = false
-    if (
-      sessionId !== metadataSessionId ||
-      !adapter ||
-      adapter.vaultId !== vaultId ||
-      metadata ||
-      state.status !== 'ready'
-    )
-      return
+    if (!adapter || adapter.vaultId !== vaultId || metadata || state.status !== 'ready') return
     startMetadataClient(adapter)
   })
 }
@@ -488,16 +523,20 @@ function startMetadataClient(next: VaultAdapter): void {
     s.metadataHealth.status = 'starting'
     s.metadataHealth.error = null
   })
-  client.onProgress((progress) =>
+  client.onProgress((progress) => {
+    if (metadata !== client) return
     setState((s) => {
       Object.assign(s.index, progress)
-    }),
-  )
-  client.onChange(() =>
+    })
+  })
+  client.onChange(() => {
+    if (metadata !== client) return
     setState((s) => {
       s.indexVersion += 1
-    }),
-  )
+    })
+    plannerIndexRevision++
+    schedulePlannerTasks()
+  })
   const vaultId = next.vaultId
   client.onTerminalError((error) => {
     if (error.code === 'disposed') return
@@ -526,6 +565,8 @@ function initMetadataClient(client: MetadataClient, next: VaultAdapter): void {
         s.metadataHealth.error = null
       })
       flushPendingMetadataUpdates(client)
+      plannerIndexRevision++
+      schedulePlannerTasks()
       // Build the vault word model off the typing path. A failure here resurfaces
       // on the first completion request, which reports it.
       if (state.settings.wordCompletion === 'vault') void client.warmWordModel().catch(() => {})
@@ -577,6 +618,7 @@ function failMetadataClient(
       message: detail,
     }
   })
+  invalidatePlannerIndex(detail)
   notify(metadataInitFailureNotice(error))
 }
 
@@ -763,11 +805,7 @@ function cloneSession(envelope: VaultSessionEnvelope): VaultSessionEnvelope {
   return {
     version: envelope.version,
     vaultId: envelope.vaultId,
-    preferences: {
-      expandedFolders: [...envelope.preferences.expandedFolders],
-      sidebar: { ...envelope.preferences.sidebar },
-      viewMode: envelope.preferences.viewMode,
-    },
+    preferences: cloneSessionPreferences(envelope.preferences),
     workspace: {
       groups: envelope.workspace.groups.map((group) => ({
         ...group,
@@ -795,8 +833,10 @@ function persistableSession(envelope: VaultSessionEnvelope): VaultSessionEnvelop
 }
 
 function replaceSession(next: VaultSessionEnvelope, persist = true): void {
+  const documentsChanged = next.workspace.documents !== workspace.session?.workspace.documents
   updateWorkspace({ session: next })
   if (persist) scheduleSessionPersistence()
+  if (documentsChanged && plannerDraftTasks.size) schedulePlannerTasks()
 }
 
 function updateSessionPreferences(
@@ -929,6 +969,8 @@ export async function showVaultSelector(): Promise<void> {
 
 function resetVaultSession(): void {
   sessionGeneration += 1
+  disposePlanner()
+  ownershipReleasing = false
   invalidateNavigation()
   discoveryController?.abort(new DOMException('Vault closed', 'AbortError'))
   discoveryController = null
@@ -1445,6 +1487,7 @@ async function discoverVault(
       if (event.type === 'root') {
         setVaultTree(discoveryTreeState.tree)
         updateWorkspace({ status: 'ready' })
+        if (getTaskPlanner()) scheduleMetadataStartup()
       } else if (event.type === 'entries') {
         firstNoteClaimed =
           firstNoteClaimed || openFirstDiscoveredNote(event.entries, selectionGuard)
@@ -1464,6 +1507,7 @@ async function discoverVault(
         error: errMsg(error),
       },
     })
+    if (getTaskPlanner()) scheduleMetadataStartup()
   }
 }
 
@@ -1570,6 +1614,8 @@ async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<bool
 export async function openVault(next: VaultAdapter): Promise<void> {
   ownership?.dispose()
   ownership = null
+  disposePlanner()
+  ownershipReleasing = false
   discoveryController?.abort(new DOMException('Vault changed', 'AbortError'))
   moveController?.abort(new DOMException('Vault changed', 'AbortError'))
   sessionGeneration += 1
@@ -1589,6 +1635,7 @@ export async function openVault(next: VaultAdapter): Promise<void> {
     status: 'opening',
     session: null,
     expanded: {},
+    ui: { ...workspace.ui, ...closedOverlays },
     move: { phase: 'idle', progress: null, error: null, recoveries: [] },
   })
   setState((s) => {
@@ -1622,6 +1669,7 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
   if (generation !== sessionGeneration || adapter !== next) return
   const session = restored ?? createEmptyVaultSession(next.vaultId)
   const preferences = session.preferences
+  createPlanner(next, generation, preferences.planner)
   const showPersistedSidebars = defaultSidebarOpen(window.innerWidth)
   updateWorkspace({
     session,
@@ -1670,18 +1718,28 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
       if (document && isMarkdownPath(document.path)) scheduleMetadataStartup()
     },
     onRelease: async () => {
-      await flushPendingDrafts()
-      await flushPendingSaveAsync()
-      await flushSessionPersistence()
-      await metadata?.pause()
-      setState((s) => {
-        s.active = false
-      })
+      if (generation !== sessionGeneration || adapter !== next) return
+      ownershipReleasing = true
+      try {
+        await flushPendingDrafts()
+        await flushPendingSaveAsync()
+        await flushSessionPersistence()
+        if (generation === sessionGeneration && adapter === next) await metadata?.pause()
+      } finally {
+        if (generation === sessionGeneration && adapter === next) ownershipReleasing = false
+      }
     },
-    onChange: (active) =>
+    onChange: (active) => {
+      if (generation !== sessionGeneration || adapter !== next) return
       setState((s) => {
         s.active = active
-      }),
+      })
+      if (active) {
+        if (getTaskPlanner()) scheduleMetadataStartup()
+        plannerIndexRevision++
+        schedulePlannerTasks()
+      }
+    },
   })
   ownership = nextOwnership
   nextOwnership.start()
@@ -1815,6 +1873,7 @@ async function hydrateDocument(path: string): Promise<void> {
   mergeDiskRead(path, target, latest, draft, disk)
   hydratedPaths.add(path)
   replaceSession(next)
+  if (target.revision !== target.savedRevision) schedulePlannerTasks()
   markMarkdownOpenedForMetadata(
     path,
     target.content,
@@ -2077,9 +2136,10 @@ export async function openFileAtHeading(
 }
 
 export async function openFileAtLine(path: string, line: number, groupId: string): Promise<void> {
+  const generation = sessionGeneration
   if (path !== activePath(groupId) && !(await openFile(path, { groupId }))) return
   requestAnimationFrame(() => {
-    if (activePath(groupId) !== path) return
+    if (generation !== sessionGeneration || activePath(groupId) !== path) return
     window.dispatchEvent(
       new CustomEvent('opal:scroll-to-line', {
         detail: { line, path, groupId },
@@ -2137,6 +2197,7 @@ export function setDocContent(path: string, content: string, expectedRevision?: 
   )
   scheduleDraft(path, revision)
   scheduleSave(path)
+  if (isMarkdownPath(path)) schedulePlannerTasks()
   return true
 }
 
@@ -3121,7 +3182,8 @@ export function toggleFolder(path: string): void {
   setFolderExpanded(path, !Object.hasOwn(workspace.expanded, path))
 }
 
-export function setOverlay(key: 'palette' | 'switcher' | 'search' | 'graph', open: boolean): void {
+export function setOverlay(key: keyof typeof closedOverlays, open: boolean): void {
+  if (key === 'planner' && open && !getTaskPlanner()) return
   updateWorkspace({
     ui: { ...workspace.ui, ...closedOverlays, [key]: open },
     creator: null,
@@ -3230,9 +3292,13 @@ export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSett
   updateWorkspace({
     settings,
     ...(workspace.creator?.kind === 'canvas' && !settings.modules.canvas ? { creator: null } : {}),
+    ...(!settings.modules.tasks && workspace.ui.planner
+      ? { ui: { ...workspace.ui, planner: false } }
+      : {}),
   })
   applySettings(workspace.settings)
   persistSettings()
+  if (key === 'modules') applyPlannerActivation()
   if (key === 'snippetsPath') void loadSnippets()
   const session = workspace.session
   if ((key === 'tabOpenLimitEnabled' || key === 'tabOpenLimit') && session) {
@@ -3253,6 +3319,7 @@ export function resetSettings(): void {
   updateWorkspace({ settings: { ...DEFAULT_SETTINGS } })
   applySettings(workspace.settings)
   persistSettings()
+  applyPlannerActivation()
   void loadSnippets()
 }
 
@@ -3329,120 +3396,419 @@ export async function openSnippetsFile(): Promise<void> {
 
 // ---- Tasks -------------------------------------------------------------
 
-export function localToday(): string {
-  const d = new Date()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${d.getFullYear()}-${mm}-${dd}`
+export function getTaskPlanner(): TaskPlanner | null {
+  const enabled = state.settings.modules.tasks
+  return enabled ? planner() : null
 }
 
-// Toggle a task anywhere in the vault. Active doc -> in-memory (normal autosave);
-// background file -> read + toggle + conflict-checked write + reindex.
-export async function toggleTaskAt(path: string, line: number): Promise<void> {
-  if (!adapter || state.editorMutationFrozen || !isMarkdownPath(path)) return
-  await ownership?.whenActive()
-  const today = localToday()
-  const document = documentForPath(path)
-  if (document) {
-    const next = cycleTaskLine(document.content, line, today)
-    if (next !== null) setDocContent(path, next, document.revision)
+export function plannerSettings(): PlannerSettings {
+  return plannerSnapshot()?.settings ?? emptyPlannerSettings
+}
+
+export { plannerSnapshot }
+
+function createPlanner(currentAdapter: VaultAdapter, generation: number, stored: unknown): void {
+  const isCurrent = () =>
+    adapter === currentAdapter && sessionGeneration === generation && getTaskPlanner() === instance
+  const instance = new TaskPlanner(
+    {
+      save: (settings) => {
+        if (isCurrent())
+          updateSessionPreferences((preferences) => ({ ...preferences, planner: settings }))
+      },
+      edit: async (task, patch) => {
+        await writeTask(task.path, isCurrent, (content) =>
+          editTask(content, task, patch, localDay(), instance.settings.statuses),
+        )
+      },
+      open: (task) => {
+        if (isCurrent()) openTaskSource(task)
+      },
+      link: (target, fromPath) => {
+        if (!isCurrent()) return
+        const tree = vaultTree()
+        const hash = target.indexOf('#')
+        const note = (hash < 0 ? target : target.slice(0, hash)).trim()
+        const path = note
+          ? tree && resolveLink(note, resolveIndexForTree(tree), fromPath)
+          : fromPath
+        if (!path) {
+          notify(`Couldn't find ${note}.`)
+          return
+        }
+        closePlannerForNavigation()
+        void openFileAtHeading(path, hash < 0 ? null : target.slice(hash + 1))
+      },
+      notify: (message) => {
+        if (isCurrent()) notify(message)
+      },
+    },
+    stored,
+  )
+  setPlanner(instance)
+  unsubscribePlanner = instance.subscribe(setPlannerSnapshot)
+  applyPlannerActivation(instance)
+}
+
+function disposePlanner(): void {
+  unsubscribePlanner?.()
+  unsubscribePlanner = undefined
+  planner()?.destroy()
+  setPlanner(null)
+  setPlannerSnapshot(undefined)
+  invalidatePlannerIndex()
+  pendingTaskWrites.clear()
+}
+
+function applyPlannerActivation(instance = planner()): void {
+  taskModuleSequence++
+  const enabled = workspace.settings.modules.tasks
+  instance?.setEnabled(enabled)
+  if (!enabled) {
+    discardPlannerSnapshot()
     return
   }
+  if (ownership?.isActive() && state.metadataHealth.status !== 'failed') scheduleMetadataStartup()
+  if (state.metadataHealth.error) instance?.setTasks(undefined, state.metadataHealth.error.message)
+  else schedulePlannerTasks()
+}
+
+function discardPlannerSnapshot(): void {
+  window.clearTimeout(plannerTaskTimer)
+  plannerTaskTimer = undefined
+  plannerTaskRequest = undefined
+  indexedPlannerTasks = undefined
+  loadedPlannerIndexRevision = -1
+  plannerDraftTasks.clear()
+}
+
+function invalidatePlannerIndex(error?: string): void {
+  discardPlannerSnapshot()
+  planner()?.setTasks(undefined, error)
+}
+
+function schedulePlannerTasks(): void {
+  if (!getTaskPlanner() || !metadataInitFinished || plannerTaskTimer !== undefined) return
+  plannerTaskTimer = window.setTimeout(() => {
+    plannerTaskTimer = undefined
+    refreshPlannerTasks()
+  }, 80)
+}
+
+function refreshPlannerTasks(): void {
+  const instance = getTaskPlanner()
+  const client = metadata
+  if (
+    !instance ||
+    !client ||
+    !metadataInitFinished ||
+    !ownership?.isActive() ||
+    ownershipReleasing ||
+    plannerTaskRequest
+  )
+    return
+
+  if (indexedPlannerTasks && loadedPlannerIndexRevision === plannerIndexRevision) {
+    publishPlannerTasks(instance, indexedPlannerTasks, false)
+    return
+  }
+  const revision = plannerIndexRevision
+  const request = client.tasks()
+  plannerTaskRequest = request
+  const isCurrent = () =>
+    plannerTaskRequest === request && metadata === client && getTaskPlanner() === instance
+  void request.then(
+    (tasks) => {
+      if (!isCurrent()) return
+      plannerTaskRequest = undefined
+      if (!ownership?.isActive() || ownershipReleasing) return
+      if (revision !== plannerIndexRevision) {
+        schedulePlannerTasks()
+        return
+      }
+      indexedPlannerTasks = tasks
+      loadedPlannerIndexRevision = revision
+      publishPlannerTasks(instance, tasks, true)
+    },
+    (error) => {
+      if (!isCurrent()) return
+      plannerTaskRequest = undefined
+      if (!isExpectedMetadataCancellation(error)) instance.setTasks(undefined, errMsg(error))
+      if (revision !== plannerIndexRevision) schedulePlannerTasks()
+    },
+  )
+}
+
+function publishPlannerTasks(instance: TaskPlanner, indexed: TaskItem[], newIndex: boolean): void {
+  // The worker is the vault-wide index. Overlay only dirty open documents so
+  // a check or date edit is visible before autosave, without indexing drafts to disk.
+  const documents = workspace.session?.workspace.documents
+  const dirty = new Set<string>()
+  let draftsChanged = false
+  for (const document of Object.values(documents ?? {})) {
+    const { path, content, revision, savedRevision } = document
+    if (revision === savedRevision || !isMarkdownPath(path)) continue
+    dirty.add(path)
+    if (plannerDraftTasks.get(path)?.content === content) continue
+    plannerDraftTasks.set(path, { content, tasks: parseTasks(path, content) })
+    draftsChanged = true
+  }
+  for (const path of plannerDraftTasks.keys()) {
+    if (dirty.has(path)) continue
+    plannerDraftTasks.delete(path)
+    draftsChanged = true
+  }
+  if (!newIndex && !draftsChanged) return
+  if (!dirty.size) {
+    instance.setTasks(indexed)
+    return
+  }
+  const live = indexed.filter((task) => !dirty.has(task.path))
+  for (const { tasks } of plannerDraftTasks.values()) {
+    for (const task of tasks) live.push(task)
+  }
+  instance.setTasks(live)
+}
+
+function closePlannerForNavigation(): void {
+  if (workspace.ui.planner) setOverlay('planner', false)
+}
+
+export function openTaskSource(task: Pick<TaskItem, 'path' | 'line'>): void {
+  closePlannerForNavigation()
+  void openFileAtLine(task.path, task.line, state.activePaneId)
+}
+
+const pendingTaskWrites = new Map<string, symbol>()
+
+// Every task control shares the same permissions, session and revision guards.
+async function writeTask(
+  path: string,
+  isCurrent: () => boolean,
+  transform: (content: string) => string | null,
+): Promise<void> {
+  const currentAdapter = adapter
+  const currentOwnership = ownership
+  const generation = sessionGeneration
+  const modules = taskModuleSequence
+  const permitted = () =>
+    adapter === currentAdapter &&
+    generation === sessionGeneration &&
+    modules === taskModuleSequence &&
+    !workspace.editorMutationFrozen &&
+    !ownershipReleasing &&
+    isCurrent() &&
+    ![...pendingRenameSources, ...pendingDeletePaths].some((target) => pathWithin(path, target))
+  const assertCurrent = () => {
+    if (!permitted() || !currentOwnership?.isActive())
+      throw new Error('The task view is no longer current.')
+  }
+  if (!currentAdapter || !currentOwnership || !isMarkdownPath(path) || !permitted())
+    throw new Error('The task view is no longer current.')
+  if (pendingTaskWrites.has(path))
+    throw new Error('Another task edit is already in progress in this note.')
+  const lock = Symbol()
+  pendingTaskWrites.set(path, lock)
+
+  const checkPermission = async () => {
+    if (
+      currentAdapter.kind === 'fsa' &&
+      (await currentAdapter.root.queryPermission({ mode: 'readwrite' })) !== 'granted'
+    )
+      throw new Error('Write permission is unavailable.')
+    assertCurrent()
+  }
+  const updateOpen = (document: DocumentSession, diskStat: FileStat | null) => {
+    if (!hydratedPaths.has(path) || document.conflict || !sameStat(document.baseStat, diskStat))
+      throw new Error(
+        'The note changed on disk. Reload it or resolve the conflict before editing the task.',
+      )
+    const next = transform(document.content)
+    if (next !== null && !setDocContent(path, next, document.revision))
+      throw new Error('The note changed while the task was being edited.')
+  }
   try {
-    const { content, stat } = await adapter.read(path)
-    if (state.editorMutationFrozen) return
-    const next = cycleTaskLine(content, line, today)
-    if (next === null) return
-    const written = await adapter.write(path, next, stat)
-    updateMetadata(path, next, written)
-  } catch (err) {
-    notify(`Couldn't update task: ${errMsg(err)}`)
+    await currentOwnership.whenActive()
+    assertCurrent()
+    await checkPermission()
+    assertCurrent()
+
+    const pendingSave = inFlightSaves.get(path)
+    if (pendingSave) {
+      await pendingSave
+      assertCurrent()
+    }
+    const before = documentForPath(path)
+    if (before) {
+      const diskStat = await currentAdapter.stat(path)
+      assertCurrent()
+      await checkPermission()
+      assertCurrent()
+      const open = documentForPath(path)
+      if (!open) throw new Error('The note closed while the task was being edited.')
+      updateOpen(open, diskStat)
+      return
+    }
+
+    const { content, stat } = await currentAdapter.read(path)
+    assertCurrent()
+    await checkPermission()
+    assertCurrent()
+    const openedDuringRead = documentForPath(path)
+    if (openedDuringRead) {
+      updateOpen(openedDuringRead, stat)
+      return
+    }
+    const next = transform(content)
+    if (next === null || next === content) return
+    const written = await currentAdapter.write(path, next, stat)
+    if (adapter === currentAdapter && generation === sessionGeneration) {
+      updateMetadata(path, next, written)
+      recordWaypointContent(path, next)
+    }
+  } finally {
+    if (pendingTaskWrites.get(path) === lock) pendingTaskWrites.delete(path)
   }
 }
 
-// Set a task anywhere in the vault to an explicit status. Active doc ->
-// in-memory (normal autosave); background file -> read + set +
-// conflict-checked write + reindex.
+async function tryTaskWrite(
+  path: string,
+  isCurrent: () => boolean,
+  transform: (content: string) => string | null,
+): Promise<boolean> {
+  if (!adapter || !isMarkdownPath(path) || !isCurrent()) return false
+  const generation = sessionGeneration
+  try {
+    await writeTask(path, isCurrent, transform)
+    return true
+  } catch (error) {
+    if (sessionGeneration === generation && isCurrent())
+      notify(`Couldn't update task: ${errMsg(error)}`)
+    return false
+  }
+}
+
+function taskOnLine(path: string, content: string, line: number, expectedLine?: string): TaskItem {
+  if (expectedLine !== undefined && content.split(/\r?\n/)[line] !== expectedLine)
+    throw new Error('The task changed. Refresh the note before editing it.')
+  const task = parseTasks(path, content).find((candidate) => candidate.line === line)
+  if (!task) throw new Error('The task is no longer at this line.')
+  return task
+}
+
+export function openTaskEditorAt(path: string, line: number, expectedLine?: string): void {
+  const instance = getTaskPlanner()
+  const doc = documentForPath(path)
+  if (!instance || !doc) return
+  try {
+    instance.edit(document.body, taskOnLine(path, doc.content, line, expectedLine))
+  } catch (error) {
+    notify(`Couldn't edit task: ${errMsg(error)}`)
+  }
+}
+
+export async function toggleTaskAt(
+  path: string,
+  line: number,
+  expectedLine?: string,
+): Promise<void> {
+  const instance = getTaskPlanner()
+  await tryTaskWrite(
+    path,
+    () => getTaskPlanner() === instance,
+    (content) => {
+      const task = taskOnLine(path, content, line, expectedLine)
+      if (!instance) return cycleTaskLine(content, line, localDay())
+      const statuses = instance.settings.statuses
+      const current = statusFor(task, statuses)
+      if (current.status === 'non-task') return null
+      return editTask(content, task, { marker: current.next }, localDay(), statuses)
+    },
+  )
+}
+
 export async function setTaskStatusAt(
   path: string,
   line: number,
   status: TaskStatus,
+  expectedLine?: string,
 ): Promise<void> {
-  if (!adapter || state.editorMutationFrozen || !isMarkdownPath(path)) return
-  await ownership?.whenActive()
-  const today = localToday()
-  const document = documentForPath(path)
-  if (document) {
-    const next = setTaskStatusLine(document.content, line, status, today)
-    if (next !== null) setDocContent(path, next, document.revision)
-    return
-  }
-  try {
-    const { content, stat } = await adapter.read(path)
-    if (state.editorMutationFrozen) return
-    const next = setTaskStatusLine(content, line, status, today)
-    if (next === null) return
-    const written = await adapter.write(path, next, stat)
-    updateMetadata(path, next, written)
-  } catch (err) {
-    notify(`Couldn't update task: ${errMsg(err)}`)
-  }
+  const instance = getTaskPlanner()
+  await tryTaskWrite(
+    path,
+    () => getTaskPlanner() === instance,
+    (content) => {
+      const task = taskOnLine(path, content, line, expectedLine)
+      return instance
+        ? editTask(
+            content,
+            task,
+            { marker: statusToChar(status) },
+            localDay(),
+            instance.settings.statuses,
+          )
+        : setTaskStatusLine(content, line, status, localDay())
+    },
+  )
 }
 
-// Dataview snapshots can outlive both a source edit and their viewing pane.
-// Treat their task as an optimistic edit, never as an instruction to toggle
-// whichever task happens to occupy a line in the current document.
+export async function setTaskMarkerAt(
+  path: string,
+  line: number,
+  marker: string,
+  expectedLine?: string,
+): Promise<void> {
+  const instance = getTaskPlanner()
+  if (!instance) return
+  await tryTaskWrite(
+    path,
+    () => getTaskPlanner() === instance,
+    (content) =>
+      editTask(
+        content,
+        taskOnLine(path, content, line, expectedLine),
+        { marker },
+        localDay(),
+        instance.settings.statuses,
+      ),
+  )
+}
+
+export async function completeFocusTask(task: TaskItem): Promise<void> {
+  const instance = getTaskPlanner()
+  await tryTaskWrite(
+    task.path,
+    () => getTaskPlanner() === instance,
+    (content) => {
+      if (instance)
+        return editTask(content, task, { marker: 'x' }, localDay(), instance.settings.statuses)
+      // Keep the legacy completion stamp, but validate the snapshot first.
+      setDataviewTask(content, task, true)
+      return setTaskStatusLine(content, task.line, 'done', localDay())
+    },
+  )
+}
+
 export async function toggleDataviewTask(
   task: DvTaskResult['task'],
   checked: boolean,
   isCurrent: () => boolean,
 ): Promise<boolean> {
-  const { path } = task
-  const currentAdapter = adapter
-  const generation = sessionGeneration
-  if (!currentAdapter || !isMarkdownPath(path)) return false
-  const valid = () =>
-    adapter === currentAdapter &&
-    sessionGeneration === generation &&
-    !state.editorMutationFrozen &&
-    state.settings.modules.dataview &&
-    isCurrent()
-  if (!valid()) return false
-  const filesystemWriteAllowed = async (): Promise<boolean> => {
-    if ((await currentAdapter.root.queryPermission({ mode: 'readwrite' })) === 'granted')
-      return true
-    if (valid()) notify("Couldn't update task: Write permission is unavailable.")
-    return false
-  }
-
-  try {
-    await ownership?.whenActive()
-    if (!valid()) return false
-    if (currentAdapter.kind === 'fsa' && (!(await filesystemWriteAllowed()) || !valid()))
-      return false
-    const updateOpenDocument = (document: DocumentSession) =>
-      !document.conflict &&
-      setDocContent(path, setDataviewTask(document.content, task, checked), document.revision)
-    const open = documentForPath(path)
-    if (open) return updateOpenDocument(open)
-
-    const { content, stat } = await currentAdapter.read(path)
-    if (!valid()) return false
-    if (currentAdapter.kind === 'fsa' && (!(await filesystemWriteAllowed()) || !valid()))
-      return false
-    // A sibling pane may have opened/edited the note while the read was pending.
-    const openedDuringRead = documentForPath(path)
-    if (openedDuringRead) return updateOpenDocument(openedDuringRead)
-    const next = setDataviewTask(content, task, checked)
-    if (next === content) return true
-    const written = await currentAdapter.write(path, next, stat)
-    if (adapter === currentAdapter && sessionGeneration === generation)
-      updateMetadata(path, next, written)
-    return true
-  } catch (error) {
-    if (valid()) notify(`Couldn't update task: ${errMsg(error)}`)
-    return false
-  }
+  const instance = getTaskPlanner()
+  return tryTaskWrite(
+    task.path,
+    () => workspace.settings.modules.dataview && getTaskPlanner() === instance && isCurrent(),
+    (content) =>
+      instance && task.recurring
+        ? editTask(
+            content,
+            task,
+            { marker: checked ? 'x' : ' ' },
+            localDay(),
+            instance.settings.statuses,
+          )
+        : setDataviewTask(content, task, checked),
+  )
 }
 
 // ---- Waypoint ----------------------------------------------------------

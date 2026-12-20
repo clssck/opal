@@ -8,6 +8,7 @@ test('partial or invalid settings do not disable unrelated modules', () => {
     tables: true,
     toolbar: true,
     dataview: true,
+    tasks: true,
     toc: true,
   })
   expect(readModules(null)).toEqual({
@@ -16,6 +17,7 @@ test('partial or invalid settings do not disable unrelated modules', () => {
     tables: true,
     toolbar: true,
     dataview: true,
+    tasks: true,
     toc: true,
   })
   expect(readModules({ toc: false, diagrams: false, tables: false })).toEqual({
@@ -24,6 +26,7 @@ test('partial or invalid settings do not disable unrelated modules', () => {
     tables: false,
     toolbar: true,
     dataview: true,
+    tasks: true,
     toc: false,
   })
 })

@@ -51,6 +51,27 @@
   min-height: 0;
 }
 
+.opal-workspace-notes {
+  display: contents;
+}
+
+.opal-workspace-notes[hidden] {
+  display: none;
+}
+
+.opal-workspace-planner {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: clamp(8px, 2vw, 24px);
+}
+
+.opal-workspace-planner-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
 .is-resizing {
   user-select: none;
   cursor: col-resize;

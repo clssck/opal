@@ -1,0 +1,285 @@
+.op-calendar {
+  container: op-calendar / inline-size;
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.65rem;
+  color: var(--op-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.op-calendar .op-cal-heading,
+.op-calendar .op-cal-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.op-calendar .op-cal-heading {
+  justify-content: space-between;
+  gap: 0.55rem 1rem;
+}
+
+.op-calendar .op-cal-heading > strong {
+  font-size: 1.2em;
+  font-weight: 650;
+}
+
+.op-calendar .op-cal-nav .op-button {
+  min-block-size: 2.5rem;
+  min-inline-size: 2.5rem;
+}
+
+.op-calendar .op-cal-nav .op-button:not([data-cal-focus='today']) {
+  font-size: 1.25em;
+  line-height: 1;
+}
+
+.op-calendar .op-cal-hint {
+  margin: 0;
+  color: var(--op-muted);
+  font-size: 0.85em;
+}
+
+.op-calendar .op-cal-body,
+.op-calendar .op-cal-agenda {
+  display: grid;
+  min-inline-size: 0;
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.op-calendar .op-cal-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  padding: clamp(0.2rem, 1cqi, 0.5rem);
+  border: 1px solid var(--op-line);
+  border-radius: var(--radius-m, var(--radius, 8px));
+  background: var(--op-panel);
+}
+
+.op-calendar .op-cal-weekday {
+  padding-block: 0.15rem;
+  color: var(--op-muted);
+  font-size: 0.72em;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.op-calendar .op-cal-day.op-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  block-size: auto;
+  min-block-size: 2.85rem;
+  align-content: start;
+  gap: 0.15rem;
+  padding: 0.2rem 0.1rem;
+  border: 1px solid var(--op-line);
+  border-radius: var(--radius-s, 5px);
+  background: var(--op-bg);
+  box-shadow: none;
+  color: var(--op-text);
+  font: inherit;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.op-calendar .op-cal-day.op-cal-other:not([aria-pressed='true']) {
+  background: var(--op-panel);
+  color: var(--op-muted);
+}
+
+.op-calendar .op-cal-grid .op-cal-day[aria-pressed='true'] {
+  border-color: var(--op-accent);
+  background: color-mix(in srgb, var(--op-accent) 13%, var(--op-bg));
+  font-weight: 700;
+}
+
+.op-calendar .op-cal-caption {
+  display: grid;
+  min-inline-size: 0;
+  justify-items: center;
+  align-items: center;
+  gap: 2px;
+}
+
+.op-calendar .op-cal-number {
+  min-inline-size: 1.65em;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.85em;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.op-calendar [aria-current='date'] .op-cal-number {
+  border-color: var(--op-accent);
+  font-weight: 750;
+}
+
+.op-calendar .op-cal-count,
+.op-calendar .op-cal-total,
+.op-calendar .op-cal-kind {
+  border-radius: 999px;
+  background: var(--op-hover);
+  color: var(--op-text);
+  font-weight: 600;
+}
+
+.op-calendar .op-cal-count {
+  min-inline-size: 1.35em;
+  padding-inline: 0.2em;
+  font-size: 0.68em;
+  line-height: 1.4;
+}
+
+/* Compact panels show counts instead; every title is still in the day agenda. */
+.op-calendar .op-cal-preview {
+  display: none;
+  min-inline-size: 0;
+  padding: 0.12em 0.3em;
+  border-radius: var(--radius-s, 5px);
+  background: var(--op-hover);
+  color: var(--op-text);
+  font-size: 0.74em;
+  font-weight: 500;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.op-calendar .op-cal-section {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.45rem;
+  padding: 0.65rem;
+  border: 1px solid var(--op-line);
+  border-radius: var(--radius-m, var(--radius, 8px));
+  background: var(--op-panel);
+}
+
+.op-calendar .op-cal-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 650;
+}
+
+.op-calendar .op-cal-total,
+.op-calendar .op-cal-kind {
+  padding: 0.05em 0.45em;
+  font-size: 0.78em;
+}
+
+.op-calendar .op-cal-rows {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.35rem;
+}
+
+.op-calendar .op-cal-empty {
+  color: var(--op-muted);
+  font-size: 0.86em;
+}
+
+.op-calendar .op-cal-task.op-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  block-size: auto;
+  min-block-size: 2.75rem;
+  justify-content: stretch;
+  gap: 0.2rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--op-line);
+  border-radius: var(--radius-s, 5px);
+  background: var(--op-bg);
+  box-shadow: none;
+  color: var(--op-text);
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.op-calendar :is(.op-cal-name, .op-cal-path) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.op-calendar .op-cal-name {
+  font-weight: 550;
+}
+
+.op-calendar .op-cal-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.4rem;
+  color: var(--op-muted);
+  font-size: 0.84em;
+}
+
+.op-calendar .op-cal-more {
+  justify-self: start;
+  min-block-size: 2.5rem;
+}
+
+.op-calendar .op-button {
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .op-calendar :is(.op-cal-day, .op-cal-task, .op-cal-more):hover:not([aria-pressed='true']) {
+    background: var(--op-hover);
+  }
+}
+
+.op-calendar :is(.op-cal-day, .op-cal-task, .op-cal-more):active:not([aria-pressed='true']) {
+  background: var(--op-hover);
+}
+
+.op-calendar .op-cal-grid .op-cal-day.op-cal-target {
+  outline: 2px dashed var(--op-accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--op-accent) 18%, var(--op-bg));
+}
+
+.op-calendar .op-button:focus-visible {
+  outline: 2px solid var(--op-text);
+  outline-offset: -2px;
+}
+
+@container op-calendar (inline-size >= 42rem) {
+  .op-calendar .op-cal-grid {
+    gap: 4px;
+  }
+
+  .op-calendar .op-cal-day.op-button {
+    min-block-size: 4.65rem;
+    padding: 0.25rem;
+  }
+
+  .op-calendar .op-cal-caption {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .op-calendar .op-cal-preview {
+    display: block;
+  }
+}
+
+@container op-calendar (inline-size >= 64rem) {
+  .op-calendar .op-cal-body {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}

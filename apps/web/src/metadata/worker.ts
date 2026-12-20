@@ -938,7 +938,9 @@ function taskItems(db: Database): TaskItem[] {
   if (!db.isOpen()) return []
 
   const out: TaskItem[] = []
-  for (const items of loadTasksByPath(db).values()) out.push(...items)
+  for (const items of loadTasksByPath(db).values()) {
+    for (const task of items) out.push(task)
+  }
   return out
 }
 
@@ -1001,7 +1003,10 @@ function loadTagsByPath(db: Database): Map<string, string[]> {
 function loadTasksByPath(db: Database): Map<string, TaskItem[]> {
   const rows = db.selectObjects(
     `SELECT t.path, t.line, t.checked, t.status, t.text, t.raw, t.due, t.done,
-            t.scheduled, t.start, t.created, t.recurring, t.priority, t.tags
+            t.scheduled, t.start, t.created, t.recurring, t.priority, t.tags,
+            t.marker, t.cancelled, t.reminder, t.task_id, t.depends_on,
+            t.on_completion, t.heading, t.block_link, t.source, t.parent_line,
+            t.is_sub_item, t.bullets
      FROM tasks t JOIN notes n ON n.path = t.path
      ORDER BY n.id, t.line, t.rowid`,
   ) as Row[]
@@ -1038,6 +1043,33 @@ function taskFromRow(row: Row): TaskItem {
   if (start !== undefined) task.start = start
   if (created !== undefined) task.created = created
   if (recurring !== undefined) task.recurring = recurring
+  const marker = nullableString(row.marker)
+  const cancelled = nullableString(row.cancelled)
+  const reminder = nullableString(row.reminder)
+  const id = nullableString(row.task_id)
+  const heading = nullableString(row.heading)
+  const blockLink = nullableString(row.block_link)
+  const source = nullableString(row.source)
+  if (marker !== undefined) task.marker = marker
+  if (cancelled !== undefined) task.cancelled = cancelled
+  if (reminder !== undefined) task.reminder = reminder
+  if (id !== undefined) task.id = id
+  if (heading !== undefined) task.heading = heading
+  if (blockLink !== undefined) task.blockLink = blockLink
+  if (source !== undefined) task.source = source
+  if (typeof row.parent_line === 'number') task.parent = row.parent_line
+  if (row.is_sub_item !== null) task.isSubItem = numberValue(row.is_sub_item) !== 0
+  if (typeof row.bullets === 'string') {
+    try {
+      const bullets: unknown = JSON.parse(row.bullets)
+      if (Array.isArray(bullets)) task.bullets = bullets
+    } catch {
+      // Ignore damaged derived metadata until the note is reindexed.
+    }
+  }
+  if (row.depends_on !== null) task.dependsOn = jsonStringArray(row.depends_on)
+  if (row.on_completion === 'keep' || row.on_completion === 'delete')
+    task.onCompletion = row.on_completion
   return task
 }
 
