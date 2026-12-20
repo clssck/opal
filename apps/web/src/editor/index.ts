@@ -1,6 +1,4 @@
 export * from './format'
 export * from './setup'
-export * from './snippets'
 export * from './theme'
 export * from './wikilink'
-export * from './words'

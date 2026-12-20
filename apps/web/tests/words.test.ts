@@ -1,8 +1,14 @@
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
-import { EditorState } from '@codemirror/state'
+import { markdown } from '@codemirror/lang-markdown'
+import { EditorSelection, EditorState } from '@codemirror/state'
+import {
+  isWritingContext,
+  noteWordCompletions,
+  snippetCompletions,
+  vaultWordCompletions,
+} from '@opal/core/completion'
 import { NgramModel } from '@opal/core/ngram'
-import { describe, expect, it } from 'vitest'
-import { noteWordCompletions, vaultWordCompletions } from '../src/editor/words'
+import { describe, expect, it, vi } from 'vitest'
 
 // The sources are pure CompletionContext -> CompletionResult functions, so they
 // can be exercised without a DOM/EditorView. The completion is requested at the
@@ -43,6 +49,58 @@ describe('noteWordCompletions', () => {
   it('needs at least two typed chars unless completion is explicit', () => {
     expect(completeAtEnd('hello world\nh')).toBeNull()
     expect(completeAtEnd('hello world\nh', true)).not.toBeNull()
+  })
+})
+
+describe('writing completion contexts', () => {
+  const snippets = [{ trigger: 'rep', expansion: 'report' }]
+
+  it.each([
+    ['inline code', 'report `rep|`'],
+    ['fenced code', 'report\n\n```ts\nconst rep|\n```'],
+    ['fenced code with no prefix', 'report\n\n```\nrep |\n```'],
+    ['indented code', 'report\n\n    rep|'],
+    ['a wikilink with closers', 'report [[rep|]]'],
+    ['a wikilink longer than the match window', `report [[${'a'.repeat(260)} rep|]]`],
+  ])('suppresses all writing sources inside %s', async (_label, markedDoc) => {
+    const pos = markedDoc.indexOf('|')
+    const doc = markedDoc.replace('|', '')
+    const state = EditorState.create({ doc, selection: { anchor: pos }, extensions: [markdown()] })
+    const context = new CompletionContext(state, pos, true)
+    const client = { complete: vi.fn(async () => ['report']) }
+    expect(isWritingContext(context)).toBe(false)
+    expect(noteWordCompletions(context)).toBeNull()
+    expect(snippetCompletions(context, () => snippets)).toBeNull()
+    expect(await vaultWordCompletions(context, client)).toBeNull()
+    expect(client.complete).not.toHaveBeenCalled()
+  })
+
+  it('suppresses completion when any cursor has selected text', async () => {
+    const doc = 'report\nrep'
+    const state = EditorState.create({
+      doc,
+      selection: EditorSelection.create(
+        [EditorSelection.range(0, 6), EditorSelection.cursor(doc.length)],
+        1,
+      ),
+      extensions: [EditorState.allowMultipleSelections.of(true)],
+    })
+    const context = new CompletionContext(state, doc.length, true)
+    const client = { complete: vi.fn(async () => ['report']) }
+    expect(isWritingContext(context)).toBe(false)
+    expect(noteWordCompletions(context)).toBeNull()
+    expect(snippetCompletions(context, () => snippets)).toBeNull()
+    expect(await vaultWordCompletions(context, client)).toBeNull()
+    expect(client.complete).not.toHaveBeenCalled()
+  })
+
+  it('offers completions in prose after closed code and wikilinks', () => {
+    const doc = 'report `code` [[link]] rep'
+    const state = EditorState.create({ doc, extensions: [markdown()] })
+    const context = new CompletionContext(state, doc.length, false)
+    expect(isWritingContext(context)).toBe(true)
+    expect(noteWordCompletions(context)?.options.map(({ label }) => label)).toContain('report')
+    expect(snippetCompletions(context, () => snippets)?.options[0]?.detail).toContain('report')
   })
 })
 
@@ -89,6 +147,23 @@ describe('NgramModel', () => {
     expect(model.complete([], 'co', 5)).toEqual([])
     expect(model.complete([], 'inlinec', 5)).toEqual([])
     expect(model.complete([], 'vi', 5)).toEqual(['Visible'])
+  })
+
+  it('never suggests a spelling that disappeared with a removed note', () => {
+    const model = vaultModel('Azalea', 'AZALEA')
+    model.remove('AZALEA')
+    expect(model.complete([], 'az', 5)).toEqual(['Azalea'])
+    model.add('Azalea')
+    model.add('AZALEA')
+    model.add('AzaLea')
+    model.remove('AzaLea')
+    model.remove('Azalea')
+    expect(model.complete([], 'az', 5)).toEqual(['AZALEA'])
+    model.remove('AZALEA')
+    expect(model.complete([], 'az', 5)).toEqual(['Azalea'])
+    model.remove('Azalea')
+    model.add('azalea')
+    expect(model.complete([], 'az', 5)).toEqual(['azalea'])
   })
 
   it('keeps names capitalized and follows the typed casing', () => {

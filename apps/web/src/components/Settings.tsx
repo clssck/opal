@@ -1,4 +1,4 @@
-import { modules } from '@opal/core/modules'
+import { modules, WORD_COMPLETION_SOURCES } from '@opal/core/modules'
 import type { JSX } from '@solidjs/web'
 import { type Component, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { X } from '~/icons/lucide'
@@ -11,7 +11,6 @@ import {
   type SettingsWindowBounds,
   TAB_CLOSE_BEHAVIORS,
   TAB_WIDTH_MODES,
-  WORD_COMPLETION_SOURCES,
 } from '../settings'
 import {
   forgetVaultOnThisDevice,

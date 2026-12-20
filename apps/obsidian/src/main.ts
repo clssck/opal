@@ -22,9 +22,11 @@ import {
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
 import { createCanvasFile } from './vault'
+import { Writing } from './writing'
 
 export default class OpalPlugin extends Plugin {
   private moduleSettings = readModules(undefined)
+  private writing!: Writing
   private settingsWrites = Promise.resolve()
   private running = false
   private canvasRibbon?: HTMLElement
@@ -32,7 +34,9 @@ export default class OpalPlugin extends Plugin {
   private readonly diagrams = new Set<(enabled: boolean) => void>()
 
   async onload() {
-    this.moduleSettings = readModules((await this.loadData())?.modules)
+    const saved = await this.loadData()
+    this.moduleSettings = readModules(saved?.modules)
+    this.writing = new Writing(this, saved?.writing, () => this.persistSettings())
     this.running = true
 
     // Keep owning the extension when disabled: its source is never Markdown.
@@ -89,6 +93,7 @@ export default class OpalPlugin extends Plugin {
         this,
         () => this.moduleSettings,
         (id, value) => this.setModule(id, value),
+        this.writing,
       ),
     )
 
@@ -143,7 +148,7 @@ export default class OpalPlugin extends Plugin {
 
   private setModule(id: ModuleId, value: boolean) {
     if (this.moduleSettings[id] === value) return
-    const modules = (this.moduleSettings = { ...this.moduleSettings, [id]: value })
+    this.moduleSettings = { ...this.moduleSettings, [id]: value }
     if (id === 'canvas') {
       this.canvasRibbon?.toggle(value)
       if (!value) this.canvasPicker?.close()
@@ -152,8 +157,13 @@ export default class OpalPlugin extends Plugin {
       for (const update of this.diagrams) update(value)
     }
 
+    this.persistSettings()
+  }
+
+  private persistSettings() {
+    const data = { modules: this.moduleSettings, writing: this.writing.settings }
     this.settingsWrites = this.settingsWrites
-      .then(() => this.saveData({ modules }))
+      .then(() => this.saveData(data))
       .catch(() => {
         new Notice('Could not save your Opal settings.')
       })
@@ -247,6 +257,7 @@ class OpalSettingsTab extends PluginSettingTab {
     plugin: OpalPlugin,
     private readonly read: () => ModuleSettings,
     private readonly change: (id: ModuleId, value: boolean) => void,
+    private readonly writing: Writing,
   ) {
     super(plugin.app, plugin)
   }
@@ -261,5 +272,6 @@ class OpalSettingsTab extends PluginSettingTab {
           toggle.setValue(this.read()[id]).onChange((value) => this.change(id, value)),
         )
     }
+    this.writing.display(this.containerEl)
   }
 }

@@ -38,3 +38,26 @@
 .opal-diagram > p {
   color: var(--text-error);
 }
+
+.cm-tooltip.cm-tooltip-autocomplete .opal-substitution .cm-completionDetail {
+  display: inline-block;
+  max-width: min(32ch, 50vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+  font-style: normal;
+  color: var(--text-normal);
+}
+
+.opal-snippets-input {
+  width: 100%;
+  min-height: 12em;
+  resize: vertical;
+  font-family: var(--font-monospace);
+}
+
+.opal-writing-error:not(:empty) {
+  color: var(--text-error);
+  margin-block: var(--size-4-2);
+}

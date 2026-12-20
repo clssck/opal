@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest'
-import { parseSnippets, snippetOptions } from '../src/snippets'
+// @vitest-environment happy-dom
+
+import {
+  acceptCompletion,
+  autocompletion,
+  currentCompletions,
+  selectedCompletion,
+  startCompletion,
+} from '@codemirror/autocomplete'
+import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { snippetCompletions, snippetOptions, vaultWordCompletions } from '@opal/core/completion'
+import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, parseSnippetsStrict } from '@opal/core/snippets'
+import { describe, expect, it, vi } from 'vitest'
 
 describe('parseSnippets', () => {
   it('parses a basic single mapping', () => {
@@ -54,6 +66,48 @@ describe('parseSnippets', () => {
   it('returns an empty list for malformed yaml', () => {
     expect(parseSnippets('a: "unterminated')).toEqual([])
   })
+
+  it('keeps the last duplicate and skips invalid expansions in existing files', () => {
+    expect(parseSnippets('dup: first\nblank: "  "\narray: [ignored]\nunset:\ndup: last')).toEqual([
+      { trigger: 'dup', expansion: 'last' },
+    ])
+  })
+})
+
+describe('parseSnippetsStrict', () => {
+  it('accepts empty, comments-only, and empty mapping input', () => {
+    expect(parseSnippetsStrict('')).toEqual([])
+    expect(parseSnippetsStrict('# no snippets\n  # still empty\n')).toEqual([])
+    expect(parseSnippetsStrict('{}')).toEqual([])
+  })
+
+  it('accepts the default template and coerces scalar values', () => {
+    expect(parseSnippetsStrict(DEFAULT_SNIPPETS_TEMPLATE)).toContainEqual({
+      trigger: 'btw',
+      expansion: 'by the way',
+    })
+    expect(parseSnippetsStrict('" n ": 0\nb: false')).toEqual([
+      { trigger: 'n', expansion: '0' },
+      { trigger: 'b', expansion: 'false' },
+    ])
+  })
+
+  it.each([
+    'valid: text\nbroken: "unterminated',
+    '[not, a, map]',
+    'not a map',
+    'null',
+    'valid: first\n---\nother: second',
+    'valid: good\n"a b": bad',
+    'valid: good\nnested: {child: bad}',
+    'valid: good\narray: [bad]',
+    'valid: good\nempty: "  "',
+    'valid: good\nunset:',
+    'dup: first\ndup: second',
+    'dup: first\n" dup ": second',
+  ])('rejects invalid input %j instead of silently dropping entries', (input) => {
+    expect(() => parseSnippetsStrict(input)).toThrow()
+  })
 })
 
 describe('snippetOptions', () => {
@@ -67,5 +121,78 @@ describe('snippetOptions', () => {
     expect(snippetOptions([{ trigger: 'price', expansion: '$5' }])).toEqual([
       { label: 'price', detail: '→ $5', type: 'text', apply: '$5' },
     ])
+  })
+})
+
+describe('snippetCompletions', () => {
+  it('does not insert an expansion removed while the popup was open', async () => {
+    const snippets = [{ trigger: 't2', expansion: 'old expansion' }]
+    const view = new EditorView({
+      parent: document.body,
+      doc: 't2',
+      selection: { anchor: 2 },
+      extensions: [
+        autocompletion({
+          override: [(context) => snippetCompletions(context, () => snippets)],
+          interactionDelay: 0,
+        }),
+      ],
+    })
+    try {
+      startCompletion(view)
+      await vi.waitFor(() => expect(selectedCompletion(view.state)?.label).toBe('t2'))
+      snippets.pop()
+      acceptCompletion(view)
+      expect(view.state.doc.toString()).toBe('t2')
+      expect(currentCompletions(view.state)).toEqual([])
+    } finally {
+      view.destroy()
+    }
+  })
+
+  it('selects an exact snippet when reusing vault results for a growing trigger', async () => {
+    const snippets = [{ trigger: 'req', expansion: 'request for review' }]
+    const client = { complete: async () => ['REQUEST', 'REQUIREMENT'] }
+    const parent = document.createElement('div')
+    document.body.append(parent)
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: 'RE',
+        selection: { anchor: 2 },
+        extensions: [
+          autocompletion({
+            override: [
+              (context) => snippetCompletions(context, () => snippets),
+              (context) => vaultWordCompletions(context, client),
+            ],
+            interactionDelay: 0,
+          }),
+        ],
+      }),
+    })
+    try {
+      startCompletion(view)
+      await vi.waitFor(() => {
+        expect(currentCompletions(view.state).map(({ label }) => label)).toEqual([
+          'REQUEST',
+          'REQUIREMENT',
+          'req',
+        ])
+        expect(selectedCompletion(view.state)?.label).toBe('REQUEST')
+      })
+
+      view.dispatch(view.state.replaceSelection('Q'), { userEvent: 'input.type' })
+      expect(currentCompletions(view.state).map(({ label }) => label)).toEqual([
+        'REQ',
+        'REQUEST',
+        'REQUIREMENT',
+      ])
+      expect(acceptCompletion(view)).toBe(true)
+      expect(view.state.doc.toString()).toBe('request for review')
+    } finally {
+      view.destroy()
+      parent.remove()
+    }
   })
 })

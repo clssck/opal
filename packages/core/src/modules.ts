@@ -25,6 +25,19 @@ export function readModules(value: unknown): ModuleSettings {
   return settings
 }
 
+export const WORD_COMPLETION_SOURCES = ['vault', 'note', 'off'] as const
+export type WordCompletionSource = (typeof WORD_COMPLETION_SOURCES)[number]
+
+export interface WritingSettings {
+  wordCompletion: WordCompletionSource
+  snippetsPath: string
+}
+
+export const DEFAULT_WRITING: WritingSettings = {
+  wordCompletion: 'vault',
+  snippetsPath: 'snippets.yaml',
+}
+
 export const CANVAS_EXTENSION = 'opalcanvas'
 
 export function isCanvasPath(path: string): boolean {

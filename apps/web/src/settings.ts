@@ -1,4 +1,10 @@
-import { type ModuleSettings, readModules } from '@opal/core/modules'
+import {
+  DEFAULT_WRITING,
+  type ModuleSettings,
+  readModules,
+  WORD_COMPLETION_SOURCES,
+  type WritingSettings,
+} from '@opal/core/modules'
 import * as v from 'valibot'
 import { DEFAULT_ICON_THEME, ICON_THEME_IDS, type IconThemeId } from './icons/ids'
 import type { CatppuccinColor } from './theme/catppuccin'
@@ -32,11 +38,6 @@ export type TabWidthMode = (typeof TAB_WIDTH_MODES)[number]
 export const TAB_CLOSE_BEHAVIORS = ['right', 'left', 'recent'] as const
 export type TabCloseBehavior = (typeof TAB_CLOSE_BEHAVIORS)[number]
 
-// Where editor word completions come from: n-gram ranked words of the whole vault,
-// words of the open note, or nowhere.
-export const WORD_COMPLETION_SOURCES = ['vault', 'note', 'off'] as const
-export type WordCompletionSource = (typeof WORD_COMPLETION_SOURCES)[number]
-
 export interface SettingsWindowBounds {
   x: number
   y: number
@@ -44,15 +45,11 @@ export interface SettingsWindowBounds {
   height: number
 }
 
-export interface OpalSettings {
+export interface OpalSettings extends WritingSettings {
   modules: ModuleSettings
   accent: Accent
   /** File-explorer icon theme (see src/icons). */
   iconTheme: IconThemeId
-  /** Vault-relative markdown file containing text snippet definitions. */
-  snippetsPath: string
-  /** Source of editor word completions. */
-  wordCompletion: WordCompletionSource
   /** CSS font-family stack; '' = use the theme default. */
   fontUi: string
   fontText: string
@@ -87,8 +84,7 @@ export const DEFAULT_SETTINGS: OpalSettings = {
   modules: readModules(undefined),
   accent: 'default',
   iconTheme: DEFAULT_ICON_THEME,
-  snippetsPath: 'snippets.yaml',
-  wordCompletion: 'vault',
+  ...DEFAULT_WRITING,
   fontUi: '',
   fontText: '',
   fontMono: '',

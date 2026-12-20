@@ -20,11 +20,15 @@ import {
   keymap,
 } from '@codemirror/view'
 import { Table } from '@lezer/markdown'
+import {
+  noteWordCompletions,
+  snippetCompletions,
+  vaultWordCompletions,
+} from '@opal/core/completion'
 import { getMetadata, state } from '../store'
+import { docText } from './docText'
 import { applyFormat, type FormatAction } from './format'
-import { snippetCompletions } from './snippets'
 import { wikilinkCompletions, wikilinkTrigger } from './wikilink'
-import { noteWordCompletions, vaultWordCompletions } from './words'
 
 // Editor formatting shortcuts (Obsidian parity): Mod+B/I/K apply the same wrap/
 // link actions as the toolbar. Returning true marks the key handled, so the global
@@ -82,7 +86,7 @@ function wordCompletions(
       return client ? vaultWordCompletions(context, client) : null
     }
     case 'note':
-      return noteWordCompletions(context)
+      return noteWordCompletions(context, docText)
     case 'off':
       return null
   }
@@ -94,7 +98,11 @@ export const baseExtensions: Extension[] = [
   drawSelection(),
   highlightActiveLine(),
   autocompletion({
-    override: [wikilinkCompletions, snippetCompletions, wordCompletions],
+    override: [
+      wikilinkCompletions,
+      (context) => snippetCompletions(context, () => state.snippets),
+      wordCompletions,
+    ],
     icons: false,
     interactionDelay: 0,
     // The list shows ~8 rows; rendering and measuring 100 cost ~1.5 ms per keystroke.

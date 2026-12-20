@@ -3,7 +3,7 @@
   "name": "Opal",
   "version": "0.1.0",
   "minAppVersion": "1.5.7",
-  "description": "Edit portable architecture canvases, render opal-mermaid diagrams, and insert linked tables of contents.",
+  "description": "Complete words locally from your notes, expand YAML snippets, edit architecture canvases, render opal-mermaid diagrams and insert linked tables of contents.",
   "author": "clssck",
   "isDesktopOnly": false
 }

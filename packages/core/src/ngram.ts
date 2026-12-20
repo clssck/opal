@@ -293,8 +293,8 @@ function withTypedCase(typed: string, word: string): string {
 export class NgramModel {
   private readonly ids = new Map<string, number>()
   private readonly words: string[] = []
-  /** Most recent non-lowercase spelling, '' when only lowercase was seen. */
-  private readonly forms: string[] = []
+  /** Only words with competing capitalizations need per-spelling counts. */
+  private readonly forms: (string | Map<string, number>)[] = []
   private readonly counts: number[] = []
   private readonly lowerCounts: number[] = []
   private readonly bigrams = new TupleCounts()
@@ -370,8 +370,27 @@ export class NgramModel {
     const after = before + delta
     this.counts[id] = after
     this.total += delta
-    if (raw === lower) this.lowerCounts[id] += delta
-    else if (delta > 0) this.forms[id] = raw
+    if (raw === lower) {
+      this.lowerCounts[id] += delta
+    } else {
+      const forms = this.forms[id]
+      if (typeof forms === 'string') {
+        const previous = before - this.lowerCounts[id]
+        if (previous === 0) this.forms[id] = raw
+        else if (delta > 0 && raw !== forms) {
+          this.forms[id] = new Map([
+            [forms, previous],
+            [raw, 1],
+          ])
+        } else if (after === this.lowerCounts[id]) this.forms[id] = ''
+      } else {
+        const count = (forms.get(raw) ?? 0) + delta
+        // Keep the most recently added spelling last, without promoting a removal.
+        if (delta > 0 || count === 0) forms.delete(raw)
+        if (count > 0) forms.set(raw, count)
+        if (forms.size === 1) this.forms[id] = forms.keys().next().value!
+      }
+    }
     // Bucket membership only changes when a word appears or disappears.
     if (before > 0 === after > 0 || !completable(lower)) return
     const key = lower.slice(0, 2)
@@ -425,6 +444,9 @@ export class NgramModel {
   private display(id: number): string {
     const form = this.forms[id]
     if (!form || this.lowerCounts[id] * 3 >= this.counts[id]) return this.words[id]
-    return form
+    if (typeof form === 'string') return form
+    let latest = this.words[id]
+    for (const spelling of form.keys()) latest = spelling
+    return latest
   }
 }

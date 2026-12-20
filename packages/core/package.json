@@ -3,13 +3,20 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./completion": "./src/completion.ts",
     "./dataview": "./src/dataview/index.ts",
     "./frontmatter": "./src/frontmatter.ts",
     "./modules": "./src/modules.ts",
     "./ngram": "./src/ngram.ts",
+    "./snippets": "./src/snippets.ts",
     "./tasks": "./src/tasks.ts",
     "./toc": "./src/toc.ts",
     "./waypoint": "./src/waypoint.ts",
     "./waypoint-membership": "./src/waypointMembership.ts"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/language": "^6.13.1",
+    "js-yaml": "^5.6.1"
   }
 }

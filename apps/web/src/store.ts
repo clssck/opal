@@ -1,5 +1,6 @@
 import { emptyCanvas, parseCanvas } from '@opal/canvas-ui/file'
 import { isCanvasPath } from '@opal/core/modules'
+import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from '@opal/core/snippets'
 import { cycleTaskLine, setTaskStatusLine, type TaskStatus } from '@opal/core/tasks'
 import {
   findHeadingLine,
@@ -35,7 +36,6 @@ import {
   SETTINGS_STORAGE_KEY,
   type SettingsWindowBounds,
 } from './settings'
-import type { Snippet } from './snippets'
 import { DEFAULT_FLAVOR, FLAVOR_STORAGE_KEY, type Flavor, isFlavor } from './theme/catppuccin'
 import {
   type CreatorKind,
@@ -3236,33 +3236,32 @@ export function resetSettings(): void {
 
 // ---- Snippets ----------------------------------------------------------
 
+let snippetRevision = 0
+
 export async function loadSnippets(): Promise<void> {
-  if (!adapter) return
-  const path = state.settings.snippetsPath.trim()
-  if (!path || isCanvasPath(path)) {
+  const revision = ++snippetRevision
+  if (state.snippets.length) {
     setState((s) => {
       s.snippets = []
     })
-    return
   }
+  const path = state.settings.snippetsPath.trim()
+  if (!adapter || !path || isCanvasPath(path)) return
   const token = adapter
-  try {
-    const { content } = await adapter.read(path)
-    if (adapter !== token || state.settings.snippetsPath.trim() !== path) return
-    // Dynamic: snippets.ts pulls js-yaml, which the start screen never needs.
-    const { parseSnippets } = await import('./snippets')
-    if (adapter !== token || state.settings.snippetsPath.trim() !== path) return
-    const snippets = parseSnippets(content)
-    setState((s) => {
-      s.snippets = snippets
-    })
-  } catch {
-    if (adapter === token && workspace.settings.snippetsPath.trim() === path) {
-      setState((s) => {
-        s.snippets = []
-      })
-    }
-  }
+  // A missing file disables snippets until the next reload. An earlier read must
+  // never repopulate the menu after a newer edit or deletion at the same path.
+  const file = await token.read(path).catch(() => undefined)
+  if (
+    !file ||
+    revision !== snippetRevision ||
+    adapter !== token ||
+    state.settings.snippetsPath.trim() !== path
+  )
+    return
+  const snippets = parseSnippets(file.content)
+  setState((s) => {
+    s.snippets = snippets
+  })
 }
 
 async function ensureParentDirs(path: string): Promise<void> {
@@ -3295,8 +3294,6 @@ export async function openSnippetsFile(): Promise<void> {
     } else {
       if (state.editorMutationFrozen) return
       await ensureParentDirs(path)
-      // Dynamic: keeps js-yaml (via snippets.ts) out of the start-screen chunk.
-      const { DEFAULT_SNIPPETS_TEMPLATE } = await import('./snippets')
       await adapter.create(path, DEFAULT_SNIPPETS_TEMPLATE)
       if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
       updateMetadata(path, DEFAULT_SNIPPETS_TEMPLATE)

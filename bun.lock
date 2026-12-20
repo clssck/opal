@@ -11,6 +11,10 @@
     "apps/obsidian": {
       "name": "@opal/obsidian",
       "dependencies": {
+        "@codemirror/autocomplete": "^6.20.4",
+        "@codemirror/language": "^6.13.1",
+        "@codemirror/state": "^6.7.6",
+        "@codemirror/view": "^6.44.3",
         "@opal/canvas-ui": "workspace:*",
         "@opal/core": "workspace:*",
         "@opal/diagrams": "workspace:*",
@@ -162,6 +166,11 @@
     },
     "packages/core": {
       "name": "@opal/core",
+      "dependencies": {
+        "@codemirror/autocomplete": "^6.20.4",
+        "@codemirror/language": "^6.13.1",
+        "js-yaml": "^5.6.1",
+      },
     },
     "packages/diagrams": {
       "name": "@opal/diagrams",
