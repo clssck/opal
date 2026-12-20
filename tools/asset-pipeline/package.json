@@ -1,0 +1,24 @@
+{
+  "name": "@opal/canvas-asset-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun src/build.ts",
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2"
+  },
+  "dependencies": {
+    "@iconify-json/logos": "1.2.20",
+    "@iconify-json/lucide": "1.2.157",
+    "@iconify-json/simple-icons": "1.2.103",
+    "@opal/canvas-assets": "workspace:*",
+    "fflate": "0.8.4",
+    "lucide-static": "1.77.0",
+    "simple-icons": "16.38.0",
+    "svgo": "4.1.0"
+  }
+}

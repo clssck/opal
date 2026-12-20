@@ -1,0 +1,4 @@
+{
+  "extends": "../../packages/canvas/tsconfig.base.json",
+  "include": ["src", "test"]
+}

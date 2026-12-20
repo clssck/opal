@@ -3,10 +3,9 @@
 # ---- build: compile the static SPA with bun ----
 FROM oven/bun:latest AS build
 WORKDIR /app
-COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
 COPY . .
-RUN bun run build
+RUN bun install --frozen-lockfile
+RUN bun run build:web
 
 # ---- caddy: rebuild the stock Caddy release with a patched Go toolchain and modules ----
 # The caddy:latest image ships a binary built with an older Go and vulnerable
@@ -39,6 +38,6 @@ RUN echo "apk refresh ${APK_REFRESH}" && apk upgrade --no-cache
 # Swap in the rebuilt Caddy; keep the capability the stock image sets so it can bind :80 unprivileged.
 COPY --from=caddy /out/caddy /usr/bin/caddy
 RUN setcap cap_net_bind_service=+ep /usr/bin/caddy && caddy version
-COPY Caddyfile /etc/caddy/Caddyfile
-COPY --from=build /app/dist /usr/share/caddy
+COPY apps/web/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/apps/web/dist /usr/share/caddy
 EXPOSE 80

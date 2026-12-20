@@ -1,0 +1,117 @@
+.task-status-menu {
+  position: fixed;
+  z-index: 120;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-alt) 94%, var(--surface));
+  color: var(--text);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--bg-deep) 48%, transparent);
+  opacity: 0;
+  transform: translateY(-2px) scale(0.98);
+  transform-origin: top center;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+  will-change: opacity, transform;
+}
+
+.task-status-menu[data-placement='top'] {
+  transform-origin: bottom center;
+}
+
+.task-status-menu.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.task-status-menu.is-hiding {
+  pointer-events: none;
+}
+
+.task-status-menu-option {
+  display: grid;
+  grid-template-columns: 22px auto;
+  grid-template-areas:
+    'icon label'
+    'icon marker';
+  align-items: center;
+  column-gap: 7px;
+  min-width: 92px;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 8px;
+  color: var(--text-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.15;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.task-status-menu-option:hover,
+.task-status-menu-option:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+  outline: none;
+}
+
+.task-status-menu-option:active {
+  transform: translateY(1px);
+}
+
+.task-status-menu-option.is-active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+}
+
+.task-status-menu-icon {
+  grid-area: icon;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 5px;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.task-status-menu-option[data-status='doing'] .task-status-menu-icon,
+.task-status-menu-option[data-status='done'] .task-status-menu-icon {
+  border-color: var(--accent);
+}
+
+.task-status-menu-option[data-status='doing'] .task-status-menu-icon {
+  color: var(--accent);
+}
+
+.task-status-menu-option[data-status='done'] .task-status-menu-icon {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.task-status-menu-label {
+  grid-area: label;
+  font-weight: 650;
+}
+
+.task-status-menu-marker {
+  grid-area: marker;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre;
+}

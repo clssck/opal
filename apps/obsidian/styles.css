@@ -1,0 +1,40 @@
+@import '@opal/canvas-ui/styles.css';
+
+.opal-canvas-view {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.opal-canvas-status {
+  padding: var(--size-4-4);
+}
+
+.opal-canvas-recovery {
+  width: 100%;
+  min-height: 12em;
+}
+
+.opal-diagram {
+  --pele-bg: var(--background-primary);
+  --pele-fg: var(--text-normal);
+  --pele-muted: var(--text-muted);
+  --pele-line: var(--text-normal);
+  --pele-surface: var(--background-secondary);
+  --pele-surface-alt: var(--background-primary-alt);
+  --pele-border: var(--text-muted);
+  --pele-accent: var(--interactive-accent);
+  --pele-critical: var(--text-error);
+}
+
+.opal-diagram > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.opal-diagram > p {
+  color: var(--text-error);
+}

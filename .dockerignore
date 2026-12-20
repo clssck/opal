@@ -1,6 +1,9 @@
-node_modules
-dist
-dist-ssr
+**/node_modules
+**/dist
+**/dist-ssr
+assets
+fixtures
+.cache
 .git
 .github
 *.local

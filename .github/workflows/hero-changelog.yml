@@ -24,13 +24,13 @@ jobs:
       - run: bun run changelog:generate
       - name: Commit changed hero entries
         run: |
-          if git diff --quiet -- src/generated/recentChanges.ts; then
+          if git diff --quiet -- apps/web/src/generated/recentChanges.ts; then
             echo "Hero changelog is current."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/generated/recentChanges.ts
+          git add apps/web/src/generated/recentChanges.ts
           git commit -m "chore(start): refresh hero changelog [skip ci]"
           git push origin HEAD:main
       # Runs once per human push, after the changelog commit, so main deploys once.

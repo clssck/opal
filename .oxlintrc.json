@@ -1,0 +1,52 @@
+{
+  "plugins": ["eslint", "typescript", "unicorn", "oxc"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-explicit-any": "error"
+  },
+  "overrides": [
+    {
+      "files": ["apps/web/**/*.tsx"],
+      "rules": {
+        "no-unassigned-vars": "off",
+        "typescript/no-misused-promises": ["error", { "checksVoidReturn": { "attributes": false } }]
+      }
+    },
+    {
+      "files": ["apps/web/**"],
+      "rules": {
+        "unicorn/no-useless-spread": "off",
+        "unicorn/no-useless-fallback-in-spread": "off",
+        "unicorn/no-new-array": "off"
+      }
+    },
+    {
+      "files": ["apps/web/**", "packages/core/**"],
+      "rules": { "typescript/no-base-to-string": "off" }
+    },
+    {
+      "files": ["apps/web/src/pwa/runtime.ts", "apps/web/tests/**"],
+      "rules": { "typescript/unbound-method": "off" }
+    },
+    {
+      "files": ["apps/web/tests/pwa-precache.test.ts"],
+      "rules": { "typescript/no-implied-eval": "off" }
+    },
+    {
+      "files": ["packages/canvas/**/test/**"],
+      "rules": {
+        "typescript/no-base-to-string": "off",
+        "typescript/require-array-sort-compare": "off"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "assets/**",
+    "fixtures/**",
+    "**/*.generated.ts"
+  ]
+}

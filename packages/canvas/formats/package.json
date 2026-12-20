@@ -1,0 +1,29 @@
+{
+  "name": "@opal/canvas-formats",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mewdraw.schema.json": "./schema/mewdraw.schema.json",
+    "./mermaid-import": "./src/mermaid/import.ts",
+    "./mermaid-export": "./src/mermaid/export.ts",
+    "./pdf": "./src/pdf/pdf.ts",
+    "./pptx": "./src/pptx/pptx.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
+    "@opal/canvas-editor": "workspace:*",
+    "@opal/canvas-model": "workspace:*",
+    "@opal/canvas-render": "workspace:*",
+    "fflate": "^0.8.4",
+    "js-yaml": "^5.6.1"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0"
+  }
+}

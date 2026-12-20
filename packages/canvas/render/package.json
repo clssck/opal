@@ -1,0 +1,27 @@
+{
+  "name": "@opal/canvas-render",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "./src/worker.ts"
+  ],
+  "imports": {
+    "#font-urls": {
+      "opal-embedded": "./src/embeddedFonts.ts",
+      "default": "./src/fontUrls.ts"
+    }
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@opal/canvas-model": "workspace:*",
+    "perfect-freehand": "^1.2.3",
+    "roughjs": "^4.6.6"
+  }
+}

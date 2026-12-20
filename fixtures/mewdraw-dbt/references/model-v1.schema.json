@@ -1,0 +1,180 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:mewdraw:model:v1",
+  "title": "Mewdraw diagram spec v1",
+  "description": "A dbt (or SQL) project described as nodes, lineage edges and column-level relationships. Imported by Mewdraw and drawn as a lineage flow or an ERD. Facts come from tool artifacts; anything a human or agent infers carries origin: inferred with a confidence and a reason.",
+  "type": "object",
+  "required": ["mewdraw", "title", "nodes"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "properties": {
+    "$schema": { "type": "string" },
+    "mewdraw": { "const": "model/v1", "description": "Format version. Always the literal model/v1." },
+    "title": { "type": "string", "minLength": 1, "description": "Diagram title." },
+    "project": { "$ref": "#/definitions/project" },
+    "groups": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/group" },
+      "description": "Layers, folders or schemas. Nodes reference them by id; groups with the same order share a lineage column."
+    },
+    "nodes": { "type": "array", "items": { "$ref": "#/definitions/node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/definitions/edge" } },
+    "views": { "type": "array", "items": { "$ref": "#/definitions/view" } }
+  },
+  "definitions": {
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "name": { "type": "string", "description": "dbt project name." },
+        "adapter": { "type": "string", "description": "Warehouse adapter, e.g. duckdb, snowflake." },
+        "dbt_version": { "type": "string" },
+        "generated_at": { "type": "string", "description": "Timestamp of the artifacts the facts came from (ISO 8601)." },
+        "catalog": { "type": "boolean", "description": "False when column types were not available (manifest-only run)." },
+        "extractor": { "type": "string" },
+        "description": { "type": "string" }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "order": { "type": "number", "description": "Left-to-right position of the layer in the lineage view; lower is further left." }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "name", "kind"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Stable unique id; the dbt unique_id (e.g. model.shop.orders)." },
+        "name": { "type": "string", "minLength": 1, "description": "Display name." },
+        "kind": { "enum": ["source", "seed", "model", "snapshot", "exposure", "metric", "semantic_model"] },
+        "group": { "type": "string", "description": "Id of an entry in groups." },
+        "package": { "type": "string" },
+        "version": { "type": ["integer", "string"], "description": "Model version (dbt versioned models)." },
+        "latest_version": { "type": ["integer", "string"] },
+        "database": { "type": "string" },
+        "schema": { "type": "string" },
+        "relation": { "type": "string", "description": "Fully qualified warehouse relation as dbt renders it." },
+        "materialization": { "type": "string", "description": "table, view, incremental, ephemeral, ..." },
+        "detail": { "type": "string", "description": "Kind-specific type: exposure type (dashboard) or metric type (simple)." },
+        "description": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "url": { "type": "string" },
+        "path": { "type": "string", "description": "Project-relative file the node is defined in." },
+        "columns": { "type": "array", "items": { "$ref": "#/definitions/column" } }
+      }
+    },
+    "column": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "description": "Column name exactly as the warehouse stores it (case preserved)." },
+        "data_type": { "type": "string" },
+        "description": { "type": "string" },
+        "key": { "enum": ["pk", "fk", "pk-fk"] },
+        "nullable": { "type": "boolean", "description": "false only when a not_null test or constraint proves it; absent means unknown." },
+        "tests": { "type": "array", "items": { "type": "string" }, "description": "Names of dbt tests on the column." }
+      }
+    },
+    "edge": {
+      "oneOf": [{ "$ref": "#/definitions/lineageEdge" }, { "$ref": "#/definitions/relationshipEdge" }]
+    },
+    "lineageEdge": {
+      "type": "object",
+      "required": ["type", "from", "to"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "type": { "const": "lineage" },
+        "from": { "type": "string", "minLength": 1, "description": "Upstream node id." },
+        "to": { "type": "string", "minLength": 1, "description": "Downstream node id (the one whose depends_on lists from)." }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "required": ["node", "columns"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "node": { "type": "string", "minLength": 1 },
+        "columns": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "One entry per key column; composite keys list several." }
+      }
+    },
+    "relationshipEdge": {
+      "type": "object",
+      "required": ["type", "from", "to", "cardinality", "origin"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "type": { "const": "relationship" },
+        "from": { "$ref": "#/definitions/endpoint", "description": "Referencing side (the foreign key)." },
+        "to": { "$ref": "#/definitions/endpoint", "description": "Referenced side (the primary or unique key)." },
+        "cardinality": { "enum": ["one-to-one", "one-to-many", "many-to-one", "many-to-many"], "description": "Read from -> to; a foreign key to a primary key is many-to-one." },
+        "from_optional": { "type": "boolean", "description": "true (default): a row on the to side may have no rows on the from side." },
+        "to_optional": { "type": "boolean", "description": "true (default): a row on the from side may have no row on the to side (nullable foreign key)." },
+        "origin": { "enum": ["dbt_test", "constraint", "semantic", "inferred"], "description": "Where the fact comes from; inferred edges are guesses and are drawn dashed." },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "Required for inferred edges." },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Required for inferred edges: the evidence, e.g. the join in models/marts/orders.sql line 31." },
+        "evidence": { "type": "string", "description": "For artifact facts: the test unique_id or constraint the edge came from." },
+        "note": { "type": "string" },
+        "ambiguous": { "type": "boolean", "description": "true: this edge is one of several mutually exclusive candidate targets of the same from columns (a polymorphic association such as owner_type + owner_id). Siblings are the relationship edges with the same from.node and from.columns, all ambiguous. Not a plain foreign key. Only allowed with origin: inferred." },
+        "discriminator": { "$ref": "#/definitions/discriminator", "description": "Only with ambiguous: true. The from-node column that selects the target, and the value that selects this one." }
+      },
+      "if": { "properties": { "origin": { "const": "inferred" } }, "required": ["origin"] },
+      "then": { "required": ["confidence", "reason"] }
+    },
+    "discriminator": {
+      "type": "object",
+      "required": ["column"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "column": { "type": "string", "minLength": 1, "description": "Column on the from node, e.g. owner_type." },
+        "value": { "type": "string", "description": "Discriminator value that selects this edge's target, e.g. customer." }
+      }
+    },
+    "viewFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "nodes": { "type": "array", "items": { "type": "string" } },
+        "groups": { "type": "array", "items": { "type": "string" } },
+        "kinds": { "type": "array", "items": { "enum": ["source", "seed", "model", "snapshot", "exposure", "metric", "semantic_model"] } },
+        "tags": { "type": "array", "items": { "type": "string" } }
+      },
+      "description": "A node is in the view when it matches every listed filter; within a filter any entry matches."
+    },
+    "view": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" },
+        "type": { "enum": ["lineage", "erd"], "description": "Preferred diagram for this subset." },
+        "include": { "$ref": "#/definitions/viewFilter" },
+        "layout": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": { "^x-": {} },
+          "properties": {
+            "direction": { "enum": ["LR", "TB"] },
+            "spacing": { "enum": ["compact", "normal", "loose"] }
+          }
+        }
+      }
+    }
+  }
+}

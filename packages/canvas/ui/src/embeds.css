@@ -1,0 +1,70 @@
+.opal-canvas .oc-embed {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  color: var(--oc-text);
+  background: var(--oc-panel);
+}
+
+.opal-canvas .oc-embed label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.opal-canvas .oc-embed :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+  background-color: var(--oc-bg);
+}
+
+.opal-canvas .oc-embed textarea[name='mermaid-source'] {
+  resize: vertical;
+  line-height: 1.45;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.opal-canvas .oc-embed img {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border: 1px solid var(--oc-border);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.opal-canvas .oc-embed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.opal-canvas .oc-embed-footer .oc-embed-message:not(:empty) {
+  padding-top: 6px;
+}
+
+.opal-canvas .oc-embed :is(input, select, textarea, button):focus-visible {
+  outline: 2px solid var(--oc-accent);
+  outline-offset: 2px;
+}
+
+.opal-canvas .oc-embed button[value='apply']:not(:disabled) {
+  color: var(--oc-accent);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .opal-canvas .oc-embed button:enabled:hover {
+    background-color: var(--oc-hover);
+  }
+}
+
+.opal-canvas .oc-embed-message {
+  color: var(--oc-muted);
+  font-size: 0.875em;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

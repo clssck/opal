@@ -1,0 +1,584 @@
+.reading {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.reading::-webkit-scrollbar {
+  width: 12px;
+}
+.reading::-webkit-scrollbar-thumb {
+  background: var(--surface);
+  border: 3px solid var(--bg);
+  border-radius: 8px;
+}
+.reading::-webkit-scrollbar-thumb:hover {
+  background: var(--surface-hover);
+}
+
+.markdown {
+  max-width: var(--readable-width);
+  margin: 0 auto;
+  padding: 32px clamp(16px, 6%, 64px) 120px;
+  color: var(--text);
+  font-family: var(--font-text);
+  font-size: var(--opal-font-size, 16px);
+  line-height: var(--reading-line-height);
+  word-wrap: break-word;
+  contain: layout paint;
+}
+
+/* --- typography ------------------------------------------------------- */
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 1.6em 0 0.6em;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--text);
+}
+.markdown h1 {
+  font-size: calc(1.9em * var(--heading-scale));
+}
+.markdown h2 {
+  font-size: calc(1.5em * var(--heading-scale));
+}
+.markdown h3 {
+  font-size: calc(1.27em * var(--heading-scale));
+}
+.markdown h4 {
+  font-size: calc(1.1em * var(--heading-scale));
+}
+.markdown h5 {
+  font-size: calc(1em * var(--heading-scale));
+  color: var(--text-muted);
+}
+.markdown h6 {
+  font-size: calc(0.9em * var(--heading-scale));
+  color: var(--text-muted);
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown p {
+  margin: 0 0 1em;
+}
+.markdown ul,
+.markdown ol {
+  margin: 0 0 1em;
+  padding-left: 1.6em;
+}
+.markdown li {
+  margin: 0.2em 0;
+}
+.markdown li > ul,
+.markdown li > ol {
+  margin: 0.2em 0;
+}
+.markdown blockquote {
+  margin: 0 0 1em;
+  padding: 0.2em 1em;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.markdown hr {
+  margin: 1.8em 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+.markdown a {
+  color: var(--link);
+  text-decoration: none;
+}
+.markdown a:hover {
+  text-decoration: underline;
+}
+.markdown strong {
+  font-weight: 700;
+}
+
+/* --- inline code & tables -------------------------------------------- */
+
+.markdown :not(pre) > code {
+  padding: 0.15em 0.4em;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-alt);
+  color: var(--ctp-peach);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+
+.markdown table {
+  margin: 0 0 1em;
+  width: auto;
+  max-width: 100%;
+  border-collapse: collapse;
+}
+.markdown th,
+.markdown td {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+.markdown th {
+  background: var(--bg-alt);
+  font-weight: 600;
+}
+.markdown tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--surface) 25%, transparent);
+}
+
+.markdown .dv-table {
+  margin: 0 0 1em;
+}
+.markdown .dv-table th {
+  background: var(--surface);
+}
+.markdown .dv-list,
+.markdown .dv-tasklist {
+  margin: 0 0 1em 1.4em;
+  padding-left: 1.2em;
+}
+.markdown .dv-tasklist {
+  list-style: none;
+}
+.markdown .dv-task-source {
+  color: var(--text-faint);
+  font-size: 0.9em;
+}
+.markdown .dv-error {
+  margin: 0 0 1em;
+  padding: 0.75em 0.9em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--ctp-red);
+}
+
+/* --- images & embeds ------------------------------------------------- */
+
+.markdown img,
+.markdown .image-embed {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.6em 0;
+  border-radius: var(--radius-sm);
+}
+.markdown img.mermaid-diagram {
+  margin-inline: auto;
+  /* SVG images use Pele's default dark ink, even in a dark reading theme. */
+  background: #fff;
+  break-inside: avoid;
+}
+.markdown .internal-embed.is-unresolved {
+  color: var(--link-unresolved);
+  font-style: italic;
+}
+
+/* --- internal links & tags ------------------------------------------ */
+
+.markdown .internal-link {
+  color: var(--link);
+  text-decoration: none;
+  cursor: pointer;
+  border-bottom: 1px solid transparent;
+  transition: color var(--dur-fast) var(--ease);
+}
+.markdown .internal-link:hover {
+  color: var(--link-hover);
+  border-bottom-color: currentColor;
+}
+.markdown .internal-link.is-unresolved {
+  color: var(--link-unresolved);
+  text-decoration: underline dashed;
+  text-underline-offset: 2px;
+  border-bottom: none;
+}
+
+.markdown .tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  color: var(--tag);
+  font-size: 0.82em;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.markdown .tag:hover {
+  background: color-mix(in srgb, var(--tag) 24%, transparent);
+}
+
+.markdown .frontmatter-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 1.4em;
+  padding-bottom: 0.9em;
+  border-bottom: 1px solid var(--border);
+}
+
+/* --- task lists ------------------------------------------------------ */
+
+.markdown ul.contains-task-list {
+  list-style: none;
+  padding-left: 0.4em;
+}
+.markdown li.task-list-item {
+  list-style: none;
+}
+.markdown .task-list-item-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 4px;
+  margin: 0 0.5em 0 0;
+  vertical-align: -0.18em;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-faint);
+}
+.markdown .task-list-item-checkbox[data-task-status='doing'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.markdown .task-list-item-checkbox[data-task-status='doing']::after {
+  content: '/';
+}
+.markdown .task-list-item-checkbox[data-task-status='done'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+.markdown .task-list-item-checkbox[data-task-status='done']::after {
+  content: '✓';
+}
+.markdown .task-list-item-checkbox[data-task-status='cancelled']::after {
+  content: '✕';
+}
+.markdown .task-list-item[data-task-status='cancelled'] > .task-text {
+  text-decoration: line-through;
+  color: var(--text-faint);
+  opacity: 0.8;
+}
+.markdown .task-list-item.is-overdue > .task-text,
+.markdown .task-list-item.is-overdue .task-due {
+  color: var(--red);
+}
+/* Wrap the task's own text so completion strike-through never bleeds into chips
+   or nested sub-tasks (text-decoration propagates to in-flow descendants). */
+.markdown .task-list-item:has(> input:checked) > .task-text {
+  color: color-mix(in srgb, var(--green) 42%, var(--text-muted));
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--green) 70%, transparent);
+}
+
+/* date / priority chips that replace the raw emoji metadata runs */
+.markdown .task-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  vertical-align: baseline;
+}
+.markdown .task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 1.45em;
+  padding: 0 0.5em;
+  border-radius: 999px;
+  font-size: 0.74em;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--chip-color, var(--accent));
+  background: color-mix(in srgb, var(--chip-color, var(--accent)) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--chip-color, var(--accent)) 30%, transparent);
+}
+.markdown .task-chip-icon {
+  font-size: 0.92em;
+  line-height: 1;
+}
+.markdown .task-chip-label {
+  font-variant-numeric: tabular-nums;
+}
+.markdown .task-chip-prio {
+  padding: 0 0.35em;
+}
+.markdown .task-chip-due {
+  --chip-color: var(--ctp-peach);
+}
+.markdown .task-chip-scheduled {
+  --chip-color: var(--ctp-blue);
+}
+.markdown .task-chip-start {
+  --chip-color: var(--ctp-sky);
+}
+.markdown .task-chip-recur {
+  --chip-color: var(--ctp-mauve);
+}
+.markdown .task-chip-created {
+  --chip-color: var(--text-faint);
+}
+.markdown .task-chip-done {
+  --chip-color: var(--green);
+}
+.markdown .task-chip-prio-highest {
+  --chip-color: var(--ctp-red);
+}
+.markdown .task-chip-prio-high {
+  --chip-color: var(--ctp-peach);
+}
+.markdown .task-chip-prio-medium {
+  --chip-color: var(--ctp-yellow);
+}
+.markdown .task-chip-prio-low {
+  --chip-color: var(--ctp-blue);
+}
+.markdown .task-chip-prio-lowest {
+  --chip-color: var(--text-faint);
+}
+
+/* --- callouts -------------------------------------------------------- */
+
+.markdown .callout {
+  --callout-color: var(--ctp-blue);
+  margin: 1em 0;
+  padding: 10px 14px;
+  border-left: 2px solid var(--callout-color);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: color-mix(in srgb, var(--callout-color) 7%, transparent);
+}
+.markdown .callout-note {
+  --callout-color: var(--ctp-blue);
+}
+.markdown .callout-info {
+  --callout-color: var(--ctp-sky);
+}
+.markdown .callout-tip {
+  --callout-color: var(--ctp-teal);
+}
+.markdown .callout-success {
+  --callout-color: var(--ctp-green);
+}
+.markdown .callout-question {
+  --callout-color: var(--ctp-yellow);
+}
+.markdown .callout-warning {
+  --callout-color: var(--ctp-peach);
+}
+.markdown .callout-danger {
+  --callout-color: var(--ctp-red);
+}
+.markdown .callout-quote {
+  --callout-color: var(--ctp-overlay1);
+}
+.markdown .callout-example {
+  --callout-color: var(--ctp-mauve);
+}
+
+.markdown .callout-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--callout-color);
+  font-weight: 600;
+}
+.markdown .callout-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.markdown .callout-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.markdown .callout-fold {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--callout-color);
+  transition: transform var(--dur) var(--ease);
+}
+.markdown .callout-fold svg {
+  width: 16px;
+  height: 16px;
+}
+.markdown .callout.is-collapsible .callout-title {
+  cursor: pointer;
+}
+.markdown .callout.is-collapsed .callout-fold {
+  transform: rotate(-90deg);
+}
+.markdown .callout.is-collapsed .callout-content {
+  display: none;
+}
+.markdown .callout-content > :first-child {
+  margin-top: 0.4em;
+}
+.markdown .callout-content > :last-child {
+  margin-bottom: 0;
+}
+
+/* --- math (katex) ---------------------------------------------------- */
+
+.markdown .katex {
+  font-size: 1.05em;
+}
+.markdown .katex-display {
+  margin: 1em 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.markdown .katex-display > .katex {
+  font-size: 1.15em;
+}
+
+/* --- footnotes ------------------------------------------------------- */
+
+.markdown .footnotes {
+  margin-top: 2.4em;
+  padding-top: 0.6em;
+  border-top: 1px solid var(--border);
+  font-size: 0.9em;
+  color: var(--text-muted);
+}
+.markdown .footnote-item {
+  margin: 0.3em 0;
+}
+.markdown .footnote-ref a,
+.markdown .footnote-backref {
+  color: var(--link);
+  text-decoration: none;
+}
+
+/* --- code blocks + highlight.js (Catppuccin) ------------------------- */
+
+.markdown pre {
+  margin: 0 0 1em;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+  overflow-x: auto;
+}
+.markdown pre code {
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+
+.markdown .hljs-comment,
+.markdown .hljs-quote {
+  color: var(--ctp-overlay1);
+  font-style: italic;
+}
+.markdown .hljs-keyword,
+.markdown .hljs-selector-tag,
+.markdown .hljs-literal,
+.markdown .hljs-doctag,
+.markdown .hljs-name,
+.markdown .hljs-section {
+  color: var(--ctp-mauve);
+}
+.markdown .hljs-title,
+.markdown .hljs-title.function_,
+.markdown .hljs-built_in {
+  color: var(--ctp-blue);
+}
+.markdown .hljs-title.class_,
+.markdown .hljs-class .hljs-title,
+.markdown .hljs-type,
+.markdown .hljs-selector-class,
+.markdown .hljs-selector-id {
+  color: var(--ctp-yellow);
+}
+.markdown .hljs-string,
+.markdown .hljs-attr,
+.markdown .hljs-symbol,
+.markdown .hljs-bullet,
+.markdown .hljs-addition,
+.markdown .hljs-regexp,
+.markdown .hljs-selector-attr,
+.markdown .hljs-selector-pseudo {
+  color: var(--ctp-green);
+}
+.markdown .hljs-number,
+.markdown .hljs-meta {
+  color: var(--ctp-peach);
+}
+.markdown .hljs-variable,
+.markdown .hljs-template-variable,
+.markdown .hljs-attribute,
+.markdown .hljs-deletion {
+  color: var(--ctp-red);
+}
+.markdown .hljs-operator,
+.markdown .hljs-link {
+  color: var(--ctp-sky);
+}
+.markdown .hljs-emphasis {
+  font-style: italic;
+}
+.markdown .hljs-strong {
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown .callout-fold,
+  .markdown .internal-link {
+    transition: none;
+  }
+}
+
+/* --- table of contents (```toc) ------------------------------------- */
+
+.markdown .toc {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1em 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+}
+.markdown .toc-link {
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  color: var(--link);
+  font-size: 0.92em;
+  text-decoration: none;
+  cursor: pointer;
+}
+.markdown .toc-link:hover {
+  color: var(--link-hover);
+  background: var(--surface-hover);
+  text-decoration: none;
+}
+.markdown .toc-empty {
+  color: var(--text-faint);
+  font-style: italic;
+}

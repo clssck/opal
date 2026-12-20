@@ -1,0 +1,239 @@
+import type { DvPage } from '@opal/core/dataview'
+import type { TaskItem } from '@opal/core/tasks'
+import type { RequestMessage, WorkerResponseError, WorkerResponseErrorCode } from './protocol'
+import type { Backlink, GraphData, GraphMode, IndexProgress, SearchHit, TagCount } from './types'
+
+interface Pending {
+  resolve: (value: unknown) => void
+  reject: (error: unknown) => void
+}
+
+export type MetadataClientErrorCode =
+  | WorkerResponseErrorCode
+  | 'disposed'
+  | 'worker-crashed'
+  | 'worker-message-error'
+  | 'post-message-failed'
+  | 'protocol-error'
+
+export class MetadataClientError extends Error {
+  constructor(
+    readonly code: MetadataClientErrorCode,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+    this.name = 'MetadataClientError'
+  }
+}
+
+export class MetadataDisposedError extends MetadataClientError {
+  constructor() {
+    super('disposed', 'Metadata client has been disposed.')
+    this.name = 'MetadataDisposedError'
+  }
+}
+
+// Main-thread bridge to the indexing worker: a typed, promise-based RPC plus
+// progress/change subscriptions the store turns into Solid signals.
+export class MetadataClient {
+  private readonly worker: Worker
+  private seq = 0
+  private readonly pending = new Map<number, Pending>()
+  private readonly progressCbs = new Set<(p: IndexProgress) => void>()
+  private readonly changeCbs = new Set<() => void>()
+  private readonly terminalErrorCbs = new Set<(error: MetadataClientError) => void>()
+  private terminalError: MetadataClientError | null = null
+
+  constructor(worker?: Worker) {
+    this.worker = worker ?? new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+    this.worker.onmessage = (event: MessageEvent) => this.onMessage(event.data)
+    this.worker.onerror = (event: ErrorEvent) => {
+      this.failTerminal(
+        new MetadataClientError(
+          'worker-crashed',
+          event.message || 'Metadata worker crashed.',
+          event.error === undefined ? undefined : { cause: event.error },
+        ),
+      )
+    }
+    this.worker.onmessageerror = () => {
+      this.failTerminal(
+        new MetadataClientError(
+          'worker-message-error',
+          'Metadata worker emitted an unreadable message.',
+        ),
+      )
+    }
+  }
+
+  init(root: FileSystemDirectoryHandle, vaultId: string): Promise<{ count: number }> {
+    return this.request<{ count: number }>({ type: 'init', root, vaultId })
+  }
+  pause(): Promise<void> {
+    return this.request<void>({ type: 'pause' })
+  }
+  resume(): Promise<void> {
+    return this.request<void>({ type: 'resume' })
+  }
+  update(path: string, content: string): Promise<void> {
+    return this.request<void>({ type: 'update', path, content })
+  }
+  remove(path: string): Promise<void> {
+    return this.request<void>({ type: 'remove', path })
+  }
+  rename(from: string, to: string): Promise<void> {
+    return this.request<void>({ type: 'rename', from, to })
+  }
+  search(query: string, limit = 50): Promise<SearchHit[]> {
+    return this.request<SearchHit[]>({ type: 'search', query, limit })
+  }
+  backlinks(path: string): Promise<Backlink[]> {
+    return this.request<Backlink[]>({ type: 'backlinks', path })
+  }
+  tags(): Promise<TagCount[]> {
+    return this.request<TagCount[]>({ type: 'tags' })
+  }
+  graph(mode: GraphMode = 'sampled'): Promise<GraphData> {
+    return this.request<GraphData>({ type: 'graph', mode })
+  }
+  tasks(): Promise<TaskItem[]> {
+    return this.request<TaskItem[]>({ type: 'tasks' })
+  }
+  pages(): Promise<DvPage[]> {
+    return this.request<DvPage[]>({ type: 'pages' })
+  }
+  /** Vault-wide word completions ranked by an n-gram model; see ./ngram. */
+  complete(context: string[], prefix: string, limit = 30): Promise<string[]> {
+    return this.request<string[]>({ type: 'complete', context, prefix, limit })
+  }
+  /** Builds the word model now, so the first completion doesn't wait for it. */
+  warmWordModel(): Promise<void> {
+    return this.request<void>({ type: 'warm-words' })
+  }
+
+  purgeLocalIndexes(): Promise<void> {
+    return this.request<void>({ type: 'purge-local-indexes' })
+  }
+
+  onProgress(cb: (p: IndexProgress) => void): () => void {
+    this.progressCbs.add(cb)
+    return () => this.progressCbs.delete(cb)
+  }
+  onChange(cb: () => void): () => void {
+    this.changeCbs.add(cb)
+    return () => this.changeCbs.delete(cb)
+  }
+  onTerminalError(cb: (error: MetadataClientError) => void): () => void {
+    if (this.terminalError) {
+      cb(this.terminalError)
+      return () => undefined
+    }
+    this.terminalErrorCbs.add(cb)
+    return () => this.terminalErrorCbs.delete(cb)
+  }
+  dispose(): void {
+    this.failTerminal(new MetadataDisposedError())
+  }
+
+  private request<T>(msg: RequestMessage): Promise<T> {
+    if (this.terminalError) return Promise.reject(this.terminalError)
+
+    const id = ++this.seq
+    return new Promise<T>((resolve, reject) => {
+      // The worker returns the result type declared by each public method.
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject })
+      try {
+        // Handle objects are cloneable but NOT transferable — post without a list.
+        this.worker.postMessage({ ...msg, id })
+      } catch (cause) {
+        this.pending.delete(id)
+        reject(
+          new MetadataClientError(
+            'post-message-failed',
+            cause instanceof Error ? cause.message : String(cause),
+            { cause },
+          ),
+        )
+      }
+    })
+  }
+
+  private onMessage(msg: unknown): void {
+    if (typeof msg !== 'object' || msg === null || !('type' in msg)) return
+
+    if (msg.type === 'response' && 'id' in msg && typeof msg.id === 'number') {
+      this.handleResponse(msg.id, msg)
+      return
+    }
+
+    if (msg.type === 'progress' && 'progress' in msg) {
+      this.handleProgress(msg)
+      return
+    }
+
+    if (msg.type === 'changed') {
+      for (const cb of this.changeCbs) cb()
+    }
+  }
+
+  private handleResponse(id: number, msg: object): void {
+    const entry = this.pending.get(id)
+    if (!entry) return
+    this.pending.delete(id)
+
+    if ('ok' in msg && msg.ok === true && 'result' in msg) {
+      entry.resolve(msg.result)
+      return
+    }
+
+    if ('ok' in msg && msg.ok === false && 'error' in msg && isWorkerResponseError(msg.error)) {
+      entry.reject(new MetadataClientError(msg.error.code, msg.error.message))
+      return
+    }
+
+    entry.reject(new MetadataClientError('protocol-error', 'Malformed metadata worker response.'))
+  }
+
+  private handleProgress(msg: { progress: unknown }): void {
+    // Trusted worker payload shaped as IndexProgress.
+    const p = msg.progress as IndexProgress
+    for (const cb of this.progressCbs) cb(p)
+  }
+
+  private failTerminal(error: MetadataClientError): void {
+    if (this.terminalError) return
+    this.terminalError = error
+    for (const cb of this.terminalErrorCbs) {
+      try {
+        cb(error)
+      } catch {
+        // A health observer cannot prevent terminal cleanup or pending rejection.
+      }
+    }
+    this.terminalErrorCbs.clear()
+    this.worker.onmessage = null
+    this.worker.onerror = null
+    this.worker.onmessageerror = null
+    for (const entry of this.pending.values()) entry.reject(error)
+    this.pending.clear()
+    this.progressCbs.clear()
+    this.changeCbs.clear()
+    try {
+      this.worker.terminate()
+    } catch {
+      // The client is terminal even if a nonstandard Worker implementation throws.
+    }
+  }
+}
+
+function isWorkerResponseError(value: unknown): value is WorkerResponseError {
+  if (typeof value !== 'object' || value === null) return false
+  if (!('code' in value) || !('message' in value)) return false
+  return (
+    (value.code === 'cancelled' || value.code === 'request-failed') &&
+    typeof value.message === 'string'
+  )
+}
+
+export * from './types'

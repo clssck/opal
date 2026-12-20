@@ -1,0 +1,2282 @@
+import { emptyCanvas, parseCanvas, serializeCanvas } from '@opal/canvas-ui/file'
+import { createEffect, createRoot, flush } from 'solid-js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolveLink } from '../src/metadata/resolve'
+import { taskStatusMenuTarget } from '../src/taskStatusMenu'
+import { openableFilesForTree, resolveIndexForTree } from '../src/tree'
+import type { FileStat } from '../src/types'
+import type {
+  BinaryWriteData,
+  DiscoveryEvent,
+  MoveJournalV1,
+  MoveOptions,
+  MoveRecoveryAction,
+  MoveRecoveryEvidence,
+  MoveResult,
+  ReadBinaryResult,
+  ReadResult,
+  VaultAdapter,
+  VaultKind,
+} from '../src/vault/adapter'
+import { DEMO_NOTES, DEMO_VAULT_DIR, DEMO_VAULT_ID } from '../src/vault/demo'
+import { HandleAdapter } from '../src/vault/handleAdapter'
+import type { VaultSessionEnvelope } from '../src/workspace/types'
+import { MemoryFileSystem } from './fixtures/filesystem'
+
+const persistence = vi.hoisted(() => ({
+  sessions: new Map<string, VaultSessionEnvelope>(),
+  clear: vi.fn(async (vaultId: string) => {
+    persistence.sessions.delete(vaultId)
+  }),
+  saveError: null as Error | null,
+  journals: [] as MoveJournalV1[],
+  clearMoveJournals: vi.fn(async (vaultId: string) => {
+    persistence.journals = persistence.journals.filter((journal) => journal.vaultId !== vaultId)
+    await persistence.journalClearGate?.promise
+  }),
+  journalClearGate: null as {
+    promise: Promise<void>
+    resolve(): void
+  } | null,
+  clearPersistedVault: vi.fn(async () => undefined),
+}))
+
+interface MetadataInitAttempt {
+  promise: Promise<{ count: number }>
+  resolve(value: { count: number }): void
+  reject(error: unknown): void
+}
+
+interface MetadataClientDouble {
+  readonly initAttempts: MetadataInitAttempt[]
+  readonly init: () => Promise<{ count: number }>
+  readonly pause: () => Promise<void>
+  readonly resume: () => Promise<void>
+  readonly search: (query: string) => Promise<Array<{ path: string }>>
+  readonly dispose: () => void
+}
+
+const ownershipTest = vi.hoisted(() => ({
+  gate: null as {
+    promise: Promise<void>
+    resolve(): void
+  } | null,
+  current: null as {
+    acquire(): Promise<void>
+    release(): Promise<void>
+  } | null,
+}))
+
+const metadataTest = vi.hoisted(() => ({
+  holdInit: false,
+  instances: [] as MetadataClientDouble[],
+}))
+
+vi.mock('../src/workspace/persist', () => ({
+  loadVaultSession: vi.fn(async (vaultId: string) => {
+    const value = persistence.sessions.get(vaultId)
+    return value ? structuredClone(value) : null
+  }),
+  saveVaultSession: vi.fn(async (vaultId: string, value: VaultSessionEnvelope) => {
+    if (persistence.saveError) throw persistence.saveError
+    persistence.sessions.set(vaultId, structuredClone(value))
+  }),
+  clearVaultSession: persistence.clear,
+}))
+
+vi.mock('../src/vault/persist', () => ({
+  clearPersistedVault: persistence.clearPersistedVault,
+  loadMoveJournals: vi.fn(async (vaultId: string) =>
+    persistence.journals.filter((journal) => journal.vaultId === vaultId),
+  ),
+  clearMoveJournal: vi.fn(async (vaultId: string, id: string) => {
+    persistence.journals = persistence.journals.filter(
+      (journal) => journal.vaultId !== vaultId || journal.id !== id,
+    )
+  }),
+  clearMoveJournals: persistence.clearMoveJournals,
+}))
+
+vi.mock('../src/vault/ownership', () => ({
+  createVaultOwnership: (
+    _vaultId: string,
+    hooks: {
+      onAcquire(): Promise<void>
+      onRelease(): Promise<void>
+      onChange?(active: boolean): void
+    },
+  ) => {
+    let active = false
+    let acquiring: Promise<void> | null = null
+    const whenActive = (): Promise<void> => {
+      if (active) return Promise.resolve()
+      if (acquiring) return acquiring
+      const run = (async () => {
+        await ownershipTest.gate?.promise
+        await hooks.onAcquire()
+        active = true
+        hooks.onChange?.(true)
+      })()
+      const pending = run.finally(() => {
+        if (acquiring === pending) acquiring = null
+      })
+      acquiring = pending
+      return pending
+    }
+    const release = async (): Promise<void> => {
+      if (!active) return
+      await hooks.onRelease()
+      active = false
+      hooks.onChange?.(false)
+    }
+    const controls = { acquire: whenActive, release }
+    ownershipTest.current = controls
+    return {
+      start: () => void whenActive(),
+      whenActive,
+      isActive: () => active,
+      dispose: () => {
+        active = false
+        hooks.onChange?.(false)
+        if (ownershipTest.current === controls) ownershipTest.current = null
+      },
+    }
+  },
+}))
+
+vi.mock('../src/metadata', () => {
+  class MetadataClientError extends Error {
+    constructor(
+      readonly code: string,
+      message: string,
+    ) {
+      super(message)
+    }
+  }
+  class MetadataClient implements MetadataClientDouble {
+    readonly initAttempts: MetadataInitAttempt[] = []
+    private initialized = false
+
+    constructor() {
+      metadataTest.instances.push(this)
+    }
+
+    init = vi.fn(async () => {
+      if (!metadataTest.holdInit) {
+        this.initialized = true
+        return { count: 0 }
+      }
+      const attempt = Promise.withResolvers<{ count: number }>()
+      this.initAttempts.push(attempt)
+      const result = await attempt.promise
+      this.initialized = true
+      return result
+    })
+    pause = vi.fn(async () => {
+      if (this.initialized) return
+      this.initAttempts
+        .at(-1)
+        ?.reject(new MetadataClientError('cancelled', 'Metadata initialization was cancelled.'))
+    })
+    resume = vi.fn(async () => undefined)
+    search = vi.fn(async (_query: string) => (this.initialized ? [{ path: 'note.md' }] : []))
+    update = vi.fn(async () => undefined)
+    remove = vi.fn(async () => undefined)
+    rename = vi.fn(async () => undefined)
+    purgeLocalIndexes = vi.fn(async () => undefined)
+    warmWordModel = vi.fn(async () => undefined)
+    onProgress = vi.fn()
+    onChange = vi.fn()
+    onTerminalError = vi.fn()
+    dispose = vi.fn(() => {
+      this.initialized = false
+    })
+  }
+  return { MetadataClient, MetadataClientError }
+})
+
+vi.hoisted(() => {
+  const attrs = new Map<string, string>()
+  const storage = new Map<string, string>()
+  const style = { setProperty: vi.fn(), removeProperty: vi.fn() }
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      visibilityState: 'visible',
+      hidden: false,
+      documentElement: {
+        style,
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, value: string) => attrs.set(name, value),
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    },
+  })
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+      clear: () => storage.clear(),
+    },
+  })
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      innerWidth: 1200,
+      setTimeout,
+      clearTimeout,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    },
+  })
+  Object.defineProperty(globalThis, 'requestAnimationFrame', {
+    configurable: true,
+    value: vi.fn(() => 0),
+  })
+})
+
+import {
+  activateWorkspaceTab,
+  activeDocument,
+  activePath,
+  activeTab,
+  applyManualMerge,
+  closePane,
+  closeTab,
+  commitCreatedFiles,
+  createCanvas,
+  createFolderNote,
+  createNote,
+  cycleWorkspaceTab,
+  deleteEntry,
+  documentForPath,
+  flushPendingDrafts,
+  flushPendingSaveAsync,
+  flushSessionPersistence,
+  forgetVaultOnThisDevice,
+  freezeEditorMutations,
+  getMetadata,
+  MAX_DRAFT_BYTES,
+  moveWorkspaceTab,
+  openCreator,
+  openFile,
+  openSnippetsFile,
+  openVault,
+  overwriteConflict,
+  paneTabs,
+  readNoteForExport,
+  rebuildWaypointMembership,
+  refreshWaypointsFor,
+  reloadFromDisk,
+  renameEntry,
+  reopenClosedTab,
+  resolveMoveRecovery,
+  restartVaultDiscovery,
+  retryMetadata,
+  save,
+  setDocContent,
+  setLeftWidth,
+  setMode,
+  setRightWidth,
+  setSetting,
+  setTaskStatusAt,
+  showVaultSelector,
+  splitPane,
+  state,
+  switchToDemoVault,
+  toggleFolder,
+  toggleLeft,
+  toggleRight,
+  toggleTaskAt,
+  unfreezeEditorMutations,
+  updateWaypoint,
+  useRecoveredDraft,
+  vaultTree,
+} from '../src/store'
+
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve(value: T): void
+  reject(error: unknown): void
+}
+
+function deferred<T>(): Deferred<T> {
+  return Promise.withResolvers<T>()
+}
+
+class TestVault implements VaultAdapter {
+  readonly root = {} as FileSystemDirectoryHandle
+  readonly files = new Map<string, { content: string; stat: FileStat }>()
+  readonly writes: Array<{ path: string; content: string }> = []
+  readonly readCounts = new Map<string, number>()
+  readonly pendingReads = new Map<string, Deferred<ReadResult>[]>()
+  readonly deferredReadPaths = new Set<string>()
+  readonly discoveryGates: Deferred<void>[] = []
+  readonly discoverySignals: AbortSignal[] = []
+  deferDiscoveryAfterRoot = false
+  pendingWrite: Deferred<FileStat> | null = null
+  writeStarted: Promise<void> | null = null
+  private writeStartedResolve: (() => void) | null = null
+  writeError: Error | null = null
+  moveGate: Deferred<void> | null = null
+  moveStarted: Promise<void> | null = null
+  removeGate: Deferred<void> | null = null
+  removeStarted: Promise<void> | null = null
+  private moveStartedResolve: (() => void) | null = null
+  private removeStartedResolve: (() => void) | null = null
+  recoveryEvidence: MoveRecoveryEvidence = {
+    source: 'missing',
+    destination: 'matches',
+    stage: 'missing',
+  }
+
+  readonly kind: VaultKind
+  readonly name: string
+
+  constructor(
+    readonly vaultId: string,
+    kind: VaultKind = 'opfs',
+    name = 'test-vault',
+  ) {
+    this.kind = kind
+    this.name = name
+  }
+
+  async *discover(options?: { signal?: AbortSignal }): AsyncIterable<DiscoveryEvent> {
+    options?.signal?.throwIfAborted()
+    yield {
+      type: 'root',
+      root: { kind: 'folder', path: '', name: this.name, children: [] },
+      scanned: 0,
+    }
+    if (options?.signal) this.discoverySignals.push(options.signal)
+    if (this.deferDiscoveryAfterRoot) {
+      const gate = deferred<void>()
+      this.discoveryGates.push(gate)
+      await gate.promise
+    }
+    const entries = [...this.files.keys()]
+      .sort((left, right) => left.localeCompare(right, 'en'))
+      .map((path) => ({
+        kind: 'file' as const,
+        path,
+        name: path,
+        handle: {} as FileSystemFileHandle,
+      }))
+    options?.signal?.throwIfAborted()
+    if (entries.length > 0)
+      yield { type: 'entries', parentPath: '', entries, scanned: entries.length }
+    yield { type: 'complete', scanned: entries.length }
+  }
+
+  read(path: string): Promise<ReadResult> {
+    this.readCounts.set(path, (this.readCounts.get(path) ?? 0) + 1)
+    if (this.deferredReadPaths.has(path)) {
+      const pending = deferred<ReadResult>()
+      const queue = this.pendingReads.get(path) ?? []
+      queue.push(pending)
+      this.pendingReads.set(path, queue)
+      return pending.promise
+    }
+    const file = this.files.get(path)
+    return file
+      ? Promise.resolve({ content: file.content, stat: file.stat })
+      : Promise.reject(new DOMException('Missing', 'NotFoundError'))
+  }
+
+  resolveRead(path: string): void {
+    const pending = this.pendingReads.get(path)?.shift()
+    const file = this.files.get(path)
+    if (!pending || !file) throw new Error(`No pending read for ${path}`)
+    pending.resolve({ content: file.content, stat: file.stat })
+  }
+
+  rejectRead(path: string, error: unknown): void {
+    const pending = this.pendingReads.get(path)?.shift()
+    if (!pending) throw new Error(`No pending read for ${path}`)
+    pending.reject(error)
+  }
+
+  async readBinary(): Promise<ReadBinaryResult> {
+    throw new Error('not needed')
+  }
+
+  async stat(path: string): Promise<FileStat | null> {
+    return this.files.get(path)?.stat ?? null
+  }
+
+  async write(path: string, content: string): Promise<FileStat> {
+    this.writes.push({ path, content })
+    if (this.writeError) throw this.writeError
+    if (this.pendingWrite) {
+      this.writeStartedResolve?.()
+      const stat = await this.pendingWrite.promise
+      this.files.set(path, { content, stat })
+      return stat
+    }
+    const stat = statFor(content, (this.files.get(path)?.stat.mtimeMs ?? 0) + 1)
+    this.files.set(path, { content, stat })
+    return stat
+  }
+
+  deferNextWrite(): void {
+    this.pendingWrite = deferred<FileStat>()
+    const started = Promise.withResolvers<void>()
+    this.writeStarted = started.promise
+    this.writeStartedResolve = started.resolve
+  }
+
+  resolveWrite(stat: FileStat): void {
+    this.pendingWrite?.resolve(stat)
+    this.pendingWrite = null
+  }
+
+  async create(path: string, content: string): Promise<FileStat> {
+    const stat = statFor(content, 1)
+    this.files.set(path, { content, stat })
+    return stat
+  }
+
+  async createBinary(_path: string, _data: BinaryWriteData): Promise<FileStat> {
+    throw new Error('not needed')
+  }
+
+  async createFolder(): Promise<void> {}
+
+  async move(from: string, to: string, options: MoveOptions = {}): Promise<MoveResult> {
+    if (this.moveGate) {
+      this.moveStartedResolve?.()
+      await this.moveGate.promise
+    }
+    options.signal?.throwIfAborted()
+    const file = this.files.get(from)
+    if (file) {
+      this.files.delete(from)
+      this.files.set(to, file)
+    }
+    return {
+      id: 'test-move',
+      mode: 'staged',
+      filesMoved: file ? 1 : 0,
+      directoriesMoved: 0,
+      bytesMoved: file?.stat.size ?? 0,
+    }
+  }
+
+  deferMove(): void {
+    this.moveGate = deferred<void>()
+    const started = Promise.withResolvers<void>()
+    this.moveStarted = started.promise
+    this.moveStartedResolve = started.resolve
+  }
+
+  rejectMove(error: unknown): void {
+    this.moveGate?.reject(error)
+    this.moveGate = null
+  }
+
+  async inspectMoveRecovery(): Promise<MoveRecoveryEvidence> {
+    return this.recoveryEvidence
+  }
+
+  async recoverMove(
+    journal: MoveJournalV1,
+    options: MoveOptions = {},
+  ): Promise<MoveRecoveryAction> {
+    if (!options.preserveJournalOnSuccess) {
+      persistence.journals = persistence.journals.filter((candidate) => candidate.id !== journal.id)
+    }
+    return 'clear'
+  }
+
+  async remove(path: string): Promise<void> {
+    if (this.removeGate) {
+      this.removeStartedResolve?.()
+      await this.removeGate.promise
+    }
+    for (const candidate of [...this.files.keys()]) {
+      if (candidate === path || candidate.startsWith(`${path}/`)) this.files.delete(candidate)
+    }
+  }
+  resolveRemove(): void {
+    this.removeGate?.resolve()
+    this.removeGate = null
+  }
+
+  deferRemove(): void {
+    this.removeGate = deferred<void>()
+    const started = Promise.withResolvers<void>()
+    this.removeStarted = started.promise
+    this.removeStartedResolve = started.resolve
+  }
+
+  rejectRemove(error: unknown): void {
+    this.removeGate?.reject(error)
+    this.removeGate = null
+  }
+
+  async exists(path: string): Promise<boolean> {
+    return this.files.has(path)
+  }
+}
+class WaypointVault extends TestVault {
+  override async *discover(options?: { signal?: AbortSignal }): AsyncIterable<DiscoveryEvent> {
+    options?.signal?.throwIfAborted()
+    if (options?.signal) this.discoverySignals.push(options.signal)
+    const folderHandle = {} as FileSystemDirectoryHandle
+    const fileHandle = {} as FileSystemFileHandle
+    yield {
+      type: 'root',
+      root: { kind: 'folder', path: '', name: this.name, children: [] },
+      scanned: 0,
+    }
+    yield {
+      type: 'entries',
+      parentPath: '',
+      entries: [{ kind: 'folder', path: 'Area', name: 'Area', handle: folderHandle }],
+      scanned: 1,
+    }
+    yield {
+      type: 'entries',
+      parentPath: 'Area',
+      entries: [
+        { kind: 'file', path: 'Area/Area.md', name: 'Area.md', handle: fileHandle },
+        { kind: 'folder', path: 'Area/Child', name: 'Child', handle: folderHandle },
+      ],
+      scanned: 3,
+    }
+    yield {
+      type: 'entries',
+      parentPath: 'Area/Child',
+      entries: [
+        {
+          kind: 'file',
+          path: 'Area/Child/Child.md',
+          name: 'Child.md',
+          handle: fileHandle,
+        },
+      ],
+      scanned: 4,
+    }
+    yield { type: 'complete', scanned: 4 }
+  }
+}
+
+function statFor(content: string, mtimeMs: number): FileStat {
+  return { size: content.length, mtimeMs }
+}
+
+function boardWithGrid(grid: number): string {
+  const scene = parseCanvas(emptyCanvas())
+  scene.settings.grid = grid
+  return serializeCanvas(scene)
+}
+function completedMoveJournal(vaultId: string, from: string, to: string): MoveJournalV1 {
+  return {
+    version: 1,
+    id: 'completed-move',
+    vaultId,
+    vaultKind: 'opfs',
+    from,
+    to,
+    stagePath: '.opal-moves/completed-move/payload',
+    mode: 'staged',
+    phase: 'completed',
+    manifest: {
+      sourceKind: 'file',
+      directories: [],
+      files: [{ path: '', size: 4, mtimeMs: 1, digest: 'digest' }],
+      bytes: 4,
+    },
+    createdAt: 1,
+  }
+}
+
+function restoredSession(
+  vaultId: string,
+  diskPath: string,
+  diskStat: FileStat,
+): VaultSessionEnvelope {
+  return {
+    version: 3,
+    vaultId,
+    preferences: {
+      expandedFolders: [],
+      sidebar: { leftOpen: true, rightOpen: true, leftWidth: 280, rightWidth: 320 },
+      viewMode: 'live',
+    },
+    workspace: {
+      activeGroupId: 'main',
+      layout: { kind: 'pane', groupId: 'main' },
+      groups: [
+        {
+          id: 'main',
+          activeTabId: 'tab-main',
+          tabs: [
+            {
+              id: 'tab-main',
+              path: diskPath,
+              pinned: true,
+              preview: false,
+              lastActiveAt: 1,
+              view: { scrollTop: 0, selection: { anchor: 0, head: 0 } },
+            },
+          ],
+        },
+      ],
+      documents: {
+        [diskPath]: {
+          path: diskPath,
+          content: '',
+          revision: 0,
+          savedRevision: 0,
+          baseStat: diskStat,
+          conflict: null,
+        },
+      },
+    },
+    drafts: {},
+  }
+}
+
+async function emptyVault(vaultId: string): Promise<TestVault> {
+  const adapter = new TestVault(vaultId)
+  await openVault(adapter)
+  return adapter
+}
+
+async function startHeldMetadata(vaultId: string): Promise<MetadataClientDouble> {
+  metadataTest.holdInit = true
+  await emptyVault(vaultId)
+  expect(await createNote('', 'note')).toBe(true)
+  const afterPaint = vi.mocked(requestAnimationFrame).mock.calls.at(-1)?.[0]
+  expect(afterPaint).toBeTypeOf('function')
+  afterPaint?.(0)
+  await vi.waitFor(() => expect(metadataTest.instances).toHaveLength(1))
+  const client = metadataTest.instances[0]
+  await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(1))
+  return client
+}
+
+describe('persisted workspace continuity store', () => {
+  beforeEach(() => {
+    unfreezeEditorMutations()
+    persistence.journals = []
+    persistence.sessions.clear()
+    persistence.clearMoveJournals.mockClear()
+    persistence.journalClearGate = null
+    ownershipTest.gate = null
+    ownershipTest.current = null
+    metadataTest.holdInit = false
+    metadataTest.instances.length = 0
+    persistence.saveError = null
+    persistence.clear.mockClear()
+    vi.clearAllMocks()
+  })
+
+  it('opens image tabs without decoding binary files as text documents', async () => {
+    const adapter = await emptyVault('image-tab')
+    const path = 'Assets/preview.png'
+    const initialStat = statFor('binary-image', 1)
+    adapter.files.set(path, { content: 'binary-image', stat: initialStat })
+
+    expect(await openFile(path, { preview: false })).toBe(true)
+    expect(activePath()).toBe(path)
+    expect(adapter.readCounts.get(path)).toBeUndefined()
+    expect(activeDocument()).toMatchObject({
+      path,
+      content: '',
+      revision: 0,
+      savedRevision: 0,
+      baseStat: initialStat,
+      conflict: null,
+    })
+
+    const changedStat = statFor('changed-binary-image', 2)
+    adapter.files.set(path, { content: 'changed-binary-image', stat: changedStat })
+    expect(await openFile(path, { preview: false })).toBe(true)
+    expect(adapter.readCounts.get(path)).toBeUndefined()
+    expect(activeDocument()?.baseStat).toEqual(changedStat)
+  })
+
+  it('creates a board in a real vault fixture, discovers it, and reloads its tab while disabled', async () => {
+    const fs = new MemoryFileSystem({ Diagrams: { 'Network.md': '# Network' }, Removed: {} })
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'canvas-lifecycle')
+    await openVault(adapter)
+    const path = 'Diagrams/Network.OpalCanvas'
+    expect(await createCanvas('Diagrams', '  Network.OpalCanvas  ')).toBe(true)
+    expect(await createCanvas('Diagrams', 'network')).toBe(false)
+    expect(fs.text(path)).toBe(emptyCanvas())
+    expect(openableFilesForTree(vaultTree()).map((entry) => entry.path)).toContain(path)
+
+    fs.remove('Removed')
+    expect(await createCanvas('Removed', 'Lost')).toBe(false)
+    expect(fs.exists('Removed')).toBe(false)
+    expect(state.notice).toContain('no longer exists')
+
+    const content = boardWithGrid(24)
+    expect(activeDocument()?.path).toBe(path)
+    expect(setDocContent(path, content, activeDocument()?.revision)).toBe(true)
+    const modules = { ...state.settings.modules }
+    try {
+      openCreator('canvas', 'Diagrams')
+      expect(state.creator?.kind).toBe('canvas')
+      setSetting('modules', { ...modules, canvas: false })
+      expect(state.creator).toBeNull()
+      expect(await createCanvas('Diagrams', 'Disabled')).toBe(false)
+      expect(fs.exists('Diagrams/Disabled.opalcanvas')).toBe(false)
+      expect(setDocContent(path, emptyCanvas())).toBe(false)
+      // Disabling new edits must not discard an edit accepted before the toggle.
+      expect(await flushPendingSaveAsync()).toBe(true)
+      expect(fs.text(path)).toBe(content)
+
+      await showVaultSelector()
+      await openVault(adapter)
+      expect(activeDocument()).toMatchObject({ path, content, conflict: null })
+      expect(await openFile('Diagrams/Network.md', { preview: false })).toBe(true)
+      const boardTab = paneTabs().find((tab) => tab.path === path)
+      await activateWorkspaceTab(boardTab?.id ?? '')
+      expect(activePath()).toBe(path)
+      await closeTab(boardTab?.id ?? '')
+      expect(activePath()).toBe('Diagrams/Network.md')
+      expect(await reopenClosedTab()).toBe(true)
+      expect(activeDocument()).toMatchObject({ path, content, conflict: null })
+    } finally {
+      setSetting('modules', modules)
+    }
+  })
+
+  it('keeps canvas edits and external writes separate until the conflict is resolved', async () => {
+    const path = 'Services.opalcanvas'
+    const fs = new MemoryFileSystem({ [path]: emptyCanvas() })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'canvas-conflict'))
+    expect(await openFile(path, { preview: false })).toBe(true)
+    const local = boardWithGrid(16)
+    const external = boardWithGrid(32)
+    expect(setDocContent(path, local)).toBe(true)
+    await flushPendingDrafts()
+    fs.putText(path, external)
+
+    expect(await flushPendingSaveAsync()).toBe(false)
+    expect(activeDocument()).toMatchObject({
+      content: local,
+      conflict: { kind: 'external-change', diskContent: external },
+    })
+    expect(state.session?.drafts[path]?.content).toBe(local)
+    expect(fs.text(path)).toBe(external)
+    expect(setDocContent(path, external)).toBe(false)
+    applyManualMerge(path, '# not a canvas')
+    expect(activeDocument()?.content).toBe(local)
+
+    await overwriteConflict(path)
+    expect(fs.text(path)).toBe(local)
+    expect(activeDocument()?.conflict).toBeNull()
+    expect(state.session?.drafts[path]).toBeUndefined()
+    fs.putText(path, external)
+    await reloadFromDisk(path)
+    expect(activeDocument()?.content).toBe(external)
+
+    expect(setDocContent(path, local)).toBe(true)
+    await flushPendingDrafts()
+    const newer = boardWithGrid(48)
+    expect(setDocContent(path, newer)).toBe(true)
+    fs.remove(path)
+    expect(await openFile(path, { preview: false })).toBe(true)
+    expect(activeDocument()).toMatchObject({
+      content: newer,
+      conflict: { kind: 'external-change', diskStat: null },
+    })
+    expect(await flushPendingSaveAsync()).toBe(false)
+    expect(fs.exists(path)).toBe(false)
+    await overwriteConflict(path)
+    expect(fs.text(path)).toBe(newer)
+  })
+
+  it('does not save invalid canvas data or overwrite a board with an invalid recovered draft', async () => {
+    const path = 'Network.opalcanvas'
+    const content = boardWithGrid(12)
+    const invalid = '{"kind":"opal-canvas","version":1,"elements":[]}'
+    const fs = new MemoryFileSystem({ [path]: content })
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'canvas-invalid-draft')
+    await openVault(adapter)
+    expect(await openFile(path, { preview: false })).toBe(true)
+    setDocContent(path, invalid)
+    expect(await flushPendingSaveAsync()).toBe(false)
+    expect(fs.text(path)).toBe(content)
+    await flushPendingDrafts()
+
+    await openVault(adapter)
+    expect(activeDocument()).toMatchObject({ content, conflict: { kind: 'recovered-draft' } })
+    expect(state.session?.drafts[path]?.content).toBe(invalid)
+    useRecoveredDraft(path)
+    expect(activeDocument()?.conflict?.kind).toBe('recovered-draft')
+    expect(fs.text(path)).toBe(content)
+    await reloadFromDisk(path)
+    expect(state.session?.drafts[path]).toBeUndefined()
+    expect(activeDocument()?.conflict).toBeNull()
+  })
+
+  it('does not overwrite a board that appeared after recovering its missing-file draft', async () => {
+    const path = 'Restored.opalcanvas'
+    const old = boardWithGrid(12)
+    const draft = boardWithGrid(24)
+    const external = boardWithGrid(36)
+    const fs = new MemoryFileSystem()
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'canvas-missing-draft')
+    const stat = statFor(old, 1)
+    const session = restoredSession(adapter.vaultId, path, stat)
+    session.drafts[path] = { path, content: draft, revision: 1, updatedAt: 2, baseStat: stat }
+    persistence.sessions.set(adapter.vaultId, session)
+
+    await openVault(adapter)
+    expect(activeDocument()).toMatchObject({ path, content: draft, baseStat: null })
+    fs.putText(path, external)
+    expect(await flushPendingSaveAsync()).toBe(false)
+    expect(fs.text(path)).toBe(external)
+    expect(activeDocument()).toMatchObject({
+      content: draft,
+      conflict: { kind: 'external-change', diskContent: external },
+    })
+  })
+
+  it('saves board text with TOC markers verbatim and never processes canvas files as notes', async () => {
+    const path = 'Layout.opalcanvas'
+    const broken = 'Broken.OPALCANVAS'
+    const markdown = '- [ ] leave this exact\n\n%% Waypoint %%\n'
+    const fs = new MemoryFileSystem({ [path]: emptyCanvas(), [broken]: markdown })
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'canvas-markdown-guards')
+    await openVault(adapter)
+    retryMetadata()
+    await vi.waitFor(() => expect(state.metadataHealth.status).toBe('ready'))
+    expect(await openFile(path)).toBe(true)
+    const scene = parseCanvas(emptyCanvas())
+    scene.elements.push({
+      type: 'text',
+      id: 'markdown-label',
+      x: 0,
+      y: 0,
+      w: 200,
+      h: 64,
+      angle: 0,
+      groupIds: [],
+      version: 1,
+      locked: false,
+      text: '# Heading\n\n%% toc %%\n[[Network]] #tag',
+      autoSize: true,
+      style: {
+        stroke: '#111111',
+        fill: 'transparent',
+        fillStyle: 'none',
+        strokeWidth: 1,
+        strokeStyle: 'solid',
+        roughness: 0,
+        radius: 0,
+        opacity: 1,
+        fontFamily: 'sans',
+        fontSize: 16,
+        textColor: '#111111',
+        textAlign: 'left',
+        verticalAlign: 'top',
+      },
+    })
+    const content = serializeCanvas(scene)
+    expect(setDocContent(path, content)).toBe(true)
+    expect(await flushPendingSaveAsync()).toBe(true)
+    expect(activeDocument()?.content).toBe(content)
+    expect(fs.text(path)).toBe(content)
+    expect(parseCanvas(fs.text(path)).elements).toEqual(scene.elements)
+
+    await toggleTaskAt(broken, 0)
+    await setTaskStatusAt(broken, 0, 'done')
+    expect(await updateWaypoint(broken)).toBe(false)
+    expect(await openFile(broken)).toBe(true)
+    await setTaskStatusAt(broken, 0, 'done')
+    expect(activeDocument()?.content).toBe(markdown)
+    expect(fs.text(broken)).toBe(markdown)
+    expect(getMetadata()?.update).not.toHaveBeenCalled()
+    await expect(readNoteForExport(path)).rejects.toThrow('canvas editor')
+
+    const snippetsPath = state.settings.snippetsPath
+    try {
+      setSetting('snippetsPath', 'not-snippets.opalcanvas')
+      await openSnippetsFile()
+      expect(fs.exists('not-snippets.opalcanvas')).toBe(false)
+    } finally {
+      setSetting('snippetsPath', snippetsPath)
+    }
+  })
+
+  it('saves a Markdown TOC marker unchanged until its module is enabled', async () => {
+    const adapter = await emptyVault('toc-module')
+    const path = 'Overview.md'
+    expect(await createNote('', 'Overview')).toBe(true)
+    const modules = { ...state.settings.modules }
+    try {
+      const content = '# Overview\n\n%% toc %%\n'
+      setSetting('modules', { ...modules, toc: false })
+      expect(setDocContent(path, content)).toBe(true)
+      expect(await flushPendingSaveAsync()).toBe(true)
+      expect(activeDocument()?.content).toBe(content)
+      expect(adapter.files.get(path)?.content).toBe(content)
+
+      setSetting('modules', { ...modules, toc: true })
+      expect(setDocContent(path, `${content}\n## Detail\n`)).toBe(true)
+      expect(await flushPendingSaveAsync()).toBe(true)
+      expect(adapter.files.get(path)?.content).toContain('[[Overview#Detail|Detail]]')
+    } finally {
+      setSetting('modules', modules)
+    }
+  })
+
+  it('freezes and resumes editor and vault mutations', async () => {
+    const adapter = await emptyVault('mutation-freeze')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md', { preview: false })
+    const revision = activeDocument()?.revision ?? 0
+
+    freezeEditorMutations()
+    expect(setDocContent('note.md', 'blocked', revision)).toBe(false)
+    expect(activeDocument()?.content).toBe('disk')
+    expect(await createNote('', 'blocked')).toBe(false)
+    expect(adapter.files.has('blocked.md')).toBe(false)
+    await deleteEntry('note.md')
+    expect(adapter.files.has('note.md')).toBe(true)
+    await renameEntry('note.md', 'moved.md')
+    expect(adapter.files.has('note.md')).toBe(true)
+
+    unfreezeEditorMutations()
+    expect(setDocContent('note.md', 'allowed', revision)).toBe(true)
+    expect(activeDocument()?.content).toBe('allowed')
+  })
+  it('reconciles a completed move journal before discovery prunes restored tabs', async () => {
+    const adapter = new TestVault('startup-move-recovery')
+    const stat = statFor('disk', 1)
+    adapter.files.set('destination.md', { content: 'disk', stat })
+    persistence.sessions.set(adapter.vaultId, restoredSession(adapter.vaultId, 'source.md', stat))
+    persistence.journals = [completedMoveJournal(adapter.vaultId, 'source.md', 'destination.md')]
+
+    await openVault(adapter)
+
+    expect(activePath()).toBe('destination.md')
+    expect(activeDocument()?.content).toBe('disk')
+    expect(persistence.journals).toEqual([])
+  })
+
+  it('returns to the start screen with the error when opening fails after the gate flips', async () => {
+    const adapter = new TestVault('broken-restore', 'fsa', 'Broken Vault')
+    // A stored envelope without a workspace makes activation throw past the gate.
+    persistence.sessions.set(adapter.vaultId, { vaultId: adapter.vaultId } as never)
+
+    await openVault(adapter)
+
+    expect(state.status).toBe('gate')
+    expect(state.session).toBeNull()
+    expect(state.gateError).toMatch(/^Couldn't open Broken Vault: /)
+  })
+
+  it('waits for vault ownership before automatic move recovery', async () => {
+    const adapter = new TestVault('owned-startup-move-recovery')
+    const stat = statFor('disk', 1)
+    adapter.files.set('destination.md', { content: 'disk', stat })
+    persistence.sessions.set(adapter.vaultId, restoredSession(adapter.vaultId, 'source.md', stat))
+    persistence.journals = [completedMoveJournal(adapter.vaultId, 'source.md', 'destination.md')]
+    const gate = Promise.withResolvers<void>()
+    ownershipTest.gate = gate
+
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(state.session?.vaultId).toBe(adapter.vaultId))
+    expect(state.active).toBe(false)
+    expect(persistence.journals).toHaveLength(1)
+
+    gate.resolve()
+    await opening
+
+    expect(state.active).toBe(true)
+    expect(activePath()).toBe('destination.md')
+    expect(persistence.journals).toEqual([])
+  })
+
+  it('restarts cancelled metadata initialization on every ownership reacquire', async () => {
+    const client = await startHeldMetadata('metadata-pause-resume')
+    const controls = ownershipTest.current
+    expect(controls).not.toBeNull()
+
+    await controls?.release()
+    await controls?.acquire()
+    await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(2))
+
+    await controls?.release()
+    await controls?.acquire()
+    await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(3))
+
+    client.initAttempts[2]?.resolve({ count: 1 })
+    await vi.waitFor(() => expect(state.metadataHealth.status).toBe('ready'))
+
+    expect(metadataTest.instances).toEqual([client])
+    expect(client.pause).toHaveBeenCalledTimes(2)
+    expect(client.resume).toHaveBeenCalledTimes(2)
+    await expect(client.search('note')).resolves.toEqual([{ path: 'note.md' }])
+  })
+
+  it('does not suppress a genuine failure after cancelled metadata initialization', async () => {
+    const client = await startHeldMetadata('metadata-cancel-then-fail')
+    const controls = ownershipTest.current
+    expect(controls).not.toBeNull()
+
+    await controls?.release()
+    await controls?.acquire()
+    await vi.waitFor(() => expect(client.init).toHaveBeenCalledTimes(2))
+
+    client.initAttempts[1]?.reject(new Error('Metadata database did not open.'))
+    await vi.waitFor(() => expect(state.metadataHealth.status).toBe('failed'))
+
+    expect(state.metadataHealth.error).toMatchObject({
+      code: 'worker-init-failed',
+      message: 'Metadata database did not open.',
+    })
+    expect(getMetadata()).toBeNull()
+    expect(client.dispose).toHaveBeenCalledTimes(1)
+    expect(metadataTest.instances).toEqual([client])
+  })
+
+  it('recovers a matching-base draft as dirty canonical content', async () => {
+    const adapter = new TestVault('matching')
+    const diskStat = statFor('disk', 10)
+    adapter.files.set('note.md', { content: 'disk', stat: diskStat })
+    const session = restoredSession(adapter.vaultId, 'note.md', diskStat)
+    session.drafts['note.md'] = {
+      path: 'note.md',
+      content: 'local draft',
+      revision: 4,
+      updatedAt: 20,
+      baseStat: diskStat,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+
+    await openVault(adapter)
+
+    expect(activeDocument()?.content).toBe('local draft')
+    expect(activeDocument()?.revision).toBe(4)
+    expect(activeDocument()?.savedRevision).toBeLessThan(4)
+    expect(activeDocument()?.conflict).toBeNull()
+    expect(state.notice).toContain('Recovered a local draft')
+  })
+
+  it('keeps both disk and draft when the recovery base changed', async () => {
+    const adapter = new TestVault('changed')
+    const oldStat = statFor('old disk', 10)
+    const diskStat = statFor('new disk', 11)
+    adapter.files.set('note.md', { content: 'new disk', stat: diskStat })
+    const session = restoredSession(adapter.vaultId, 'note.md', oldStat)
+    session.drafts['note.md'] = {
+      path: 'note.md',
+      content: 'local draft',
+      revision: 3,
+      updatedAt: 20,
+      baseStat: oldStat,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+
+    await openVault(adapter)
+
+    expect(activeDocument()?.content).toBe('new disk')
+    expect(activeDocument()?.conflict?.kind).toBe('recovered-draft')
+    expect(state.session?.drafts['note.md']?.content).toBe('local draft')
+    expect(adapter.writes).toEqual([])
+  })
+
+  it('does not let an older save completion remove a newer draft revision', async () => {
+    const adapter = await emptyVault('save-order')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md', { preview: false })
+    const firstRevision = activeDocument()?.revision ?? 0
+    expect(setDocContent('note.md', 'first keystroke', firstRevision)).toBe(true)
+    expect(setDocContent('note.md', 'stale edit', firstRevision)).toBe(false)
+    expect(setDocContent('note.md', 'first edit', activeDocument()?.revision)).toBe(true)
+    expect(state.session?.workspace.documents['note.md']?.content).toBe('first edit')
+    await flushPendingDrafts()
+
+    adapter.deferNextWrite()
+    const saving = save('note.md')
+    await adapter.writeStarted
+    const secondRevision = activeDocument()?.revision ?? 0
+    expect(setDocContent('note.md', 'newer edit', secondRevision)).toBe(true)
+    await flushPendingDrafts()
+    expect(state.session?.drafts['note.md']?.content).toBe('newer edit')
+
+    adapter.resolveWrite(statFor('first edit', 2))
+    await saving
+
+    expect(state.session?.drafts['note.md']?.content).toBe('newer edit')
+    expect(activeDocument()?.content).toBe('newer edit')
+    expect(activeDocument()?.revision).toBeGreaterThan(activeDocument()?.savedRevision ?? 0)
+  })
+
+  it('warns truthfully when a dirty draft exceeds the durable cap', async () => {
+    const adapter = await emptyVault('draft-cap')
+    adapter.files.set('large.md', { content: '', stat: statFor('', 1) })
+    await openFile('large.md', { preview: false })
+    const revision = activeDocument()?.revision ?? 0
+    expect(setDocContent('large.md', 'x'.repeat(MAX_DRAFT_BYTES + 1), revision)).toBe(true)
+
+    await flushPendingDrafts()
+
+    expect(state.session?.drafts['large.md']).toBeUndefined()
+    expect(activeDocument()?.revision).toBeGreaterThan(activeDocument()?.savedRevision ?? 0)
+    expect(state.notice).toContain('too large for crash recovery')
+  })
+
+  it('shares one dirty document when the same path is visible in two groups', async () => {
+    const adapter = new TestVault('shared')
+    const diskStat = statFor('disk', 1)
+    adapter.files.set('note.md', { content: 'disk', stat: diskStat })
+    const session = restoredSession(adapter.vaultId, 'note.md', diskStat)
+    session.workspace.groups.push({
+      id: 'secondary',
+      activeTabId: 'tab-secondary',
+      tabs: [
+        {
+          ...session.workspace.groups[0].tabs[0],
+          id: 'tab-secondary',
+          view: { scrollTop: 42, selection: { anchor: 2, head: 2 } },
+        },
+      ],
+    })
+    session.workspace.layout = {
+      kind: 'split',
+      id: 'split-1',
+      orientation: 'horizontal',
+      ratio: 0.5,
+      first: { kind: 'pane', groupId: 'main' },
+      second: { kind: 'pane', groupId: 'secondary' },
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    await openVault(adapter)
+
+    const revision = activeDocument()?.revision ?? 0
+    expect(setDocContent('note.md', 'shared edit', revision)).toBe(true)
+
+    expect(state.session?.workspace.documents['note.md']?.content).toBe('shared edit')
+    expect(state.session?.workspace.groups.flatMap((group) => group.tabs)).toHaveLength(2)
+    expect(state.session?.workspace.groups.every((group) => group.tabs[0].pinned)).toBe(true)
+  })
+
+  it('notifies only readers of the edited document while typing', async () => {
+    const adapter = await emptyVault('fine-grained-typing')
+    adapter.files.set('left.md', { content: 'left', stat: statFor('left', 1) })
+    adapter.files.set('right.md', { content: 'right', stat: statFor('right', 1) })
+    await openFile('right.md', { groupId: 'main', preview: false })
+    await openFile('left.md', { groupId: 'main', preview: false })
+    const runs = { tabs: 0, other: 0, edited: 0 }
+    const dispose = createRoot((dispose) => {
+      createEffect(
+        () => paneTabs('main').map((tab) => tab.path),
+        () => {
+          runs.tabs += 1
+        },
+      )
+      createEffect(
+        () => documentForPath('right.md')?.content,
+        () => {
+          runs.other += 1
+        },
+      )
+      createEffect(
+        () => documentForPath('left.md')?.content,
+        (content) => {
+          expect(activeDocument()?.content).toBe(content)
+          runs.edited += 1
+        },
+      )
+      return dispose
+    })
+
+    try {
+      flush()
+      for (const text of ['l', 'le', 'lef']) {
+        expect(setDocContent('left.md', text, activeDocument()?.revision)).toBe(true)
+        flush()
+      }
+      expect(runs).toEqual({ tabs: 1, other: 1, edited: 4 })
+    } finally {
+      dispose()
+    }
+  })
+
+  it('updates the owning inactive pane task without activating or mutating the other pane', async () => {
+    const adapter = await emptyVault('inactive-pane-task')
+    const left = '- [ ] left first\n- [ ] left target'
+    const right = '- [ ] right first\n- [ ] right second'
+    adapter.files.set('left.md', { content: left, stat: statFor(left, 1) })
+    adapter.files.set('right.md', { content: right, stat: statFor(right, 1) })
+    await openFile('left.md', { groupId: 'main', preview: false })
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    if (!secondaryId) throw new Error('missing secondary pane')
+    await openFile('right.md', { groupId: secondaryId, preview: false })
+    expect(activePath()).toBe('right.md')
+
+    const target = taskStatusMenuTarget('left.md', 1, 'todo')
+    await setTaskStatusAt(target.path, target.line, 'done')
+
+    const leftLines = state.session?.workspace.documents['left.md']?.content.split('\n')
+    expect(leftLines?.[0]).toBe('- [ ] left first')
+    expect(leftLines?.[1]).toMatch(/^- \[x\] left target/)
+    expect(state.session?.workspace.documents['right.md']?.content).toBe(right)
+    expect(activePath()).toBe('right.md')
+  })
+
+  it('wraps same-group reorder and cross-pane tab movement without copying documents', async () => {
+    const adapter = await emptyVault('move-tabs')
+    adapter.files.set('a.md', { content: 'a', stat: statFor('a', 1) })
+    adapter.files.set('b.md', { content: 'b', stat: statFor('b', 1) })
+    await openFile('a.md', { preview: false })
+    await openFile('b.md', { preview: false })
+    const main = state.session?.workspace.groups[0]
+    expect(main).toBeDefined()
+    expect(moveWorkspaceTab('main', main?.tabs[0].id ?? '', 'main', 1)).toBe(true)
+
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    expect(secondaryId).toBeTruthy()
+    const source = state.session?.workspace.groups.find((group) => group.id === 'main')
+    const secondary = state.session?.workspace.groups.find((group) => group.id === secondaryId)
+    const sourceTab = source?.tabs.find((tab) => tab.path === 'a.md')
+    const duplicate = secondary?.tabs.find((tab) => tab.path === 'a.md')
+    await closeTab(duplicate?.id ?? '', secondaryId ?? '')
+
+    expect(moveWorkspaceTab('main', sourceTab?.id ?? '', secondaryId ?? '', 0)).toBe(true)
+    expect(state.session?.workspace.activeGroupId).toBe(secondaryId)
+    expect(
+      state.session?.workspace.groups
+        .find((group) => group.id === secondaryId)
+        ?.tabs.some((tab) => tab.id === sourceTab?.id),
+    ).toBe(true)
+    expect(Object.keys(state.session?.workspace.documents ?? {}).sort()).toEqual(['a.md', 'b.md'])
+  })
+
+  it('forces a reread and conflict instead of reusing dirty content after a stat change', async () => {
+    const adapter = await emptyVault('stat-guard')
+    adapter.files.set('a.md', { content: 'disk a', stat: statFor('disk a', 1) })
+    adapter.files.set('b.md', { content: 'disk b', stat: statFor('disk b', 1) })
+    await openFile('a.md', { preview: false })
+    const revision = activeDocument()?.revision ?? 0
+    setDocContent('a.md', 'local a', revision)
+    await openFile('b.md', { preview: false })
+    adapter.files.set('a.md', { content: 'external a', stat: statFor('external a', 2) })
+    const aTab = state.session?.workspace.groups[0].tabs.find((tab) => tab.path === 'a.md')
+    expect(aTab).toBeDefined()
+
+    await activateWorkspaceTab(aTab?.id ?? '')
+
+    expect(activePath()).toBe('a.md')
+    expect(activeDocument()?.content).toBe('local a')
+    expect(activeDocument()?.conflict?.kind).toBe('external-change')
+    expect(activeDocument()?.conflict?.diskContent).toBe('external a')
+    expect(adapter.readCounts.get('a.md')).toBeGreaterThan(1)
+  })
+
+  it('keeps the newest open request active and supports close, reopen, and cycle', async () => {
+    const adapter = await emptyVault('tab-race')
+    adapter.files.set('a.md', { content: 'a', stat: statFor('a', 1) })
+    adapter.files.set('b.md', { content: 'b', stat: statFor('b', 1) })
+    adapter.deferredReadPaths.add('a.md')
+    adapter.deferredReadPaths.add('b.md')
+
+    const openingA = openFile('a.md', { preview: false })
+    await Promise.resolve()
+    const openingB = openFile('b.md', { preview: false })
+    await Promise.resolve()
+    adapter.resolveRead('b.md')
+    await openingB
+    adapter.resolveRead('a.md')
+    expect(await openingA).toBe(false)
+    expect(activePath()).toBe('b.md')
+
+    adapter.deferredReadPaths.clear()
+    expect(await openFile('a.md', { preview: false })).toBe(true)
+    expect(activePath()).toBe('a.md')
+    const closed = activeTab()
+    await closeTab(closed?.id ?? '')
+    expect(activePath()).toBe('b.md')
+    expect(await reopenClosedTab()).toBe(true)
+    expect(activePath()).toBe('a.md')
+    await cycleWorkspaceTab('previous')
+    expect(activePath()).toBe('b.md')
+  })
+
+  it('deletes every group reference and the exact draft after disk deletion', async () => {
+    const adapter = new TestVault('delete-all')
+    const diskStat = statFor('disk', 1)
+    adapter.files.set('note.md', { content: 'disk', stat: diskStat })
+    const session = restoredSession(adapter.vaultId, 'note.md', diskStat)
+    session.workspace.groups.push({
+      id: 'secondary',
+      activeTabId: 'tab-secondary',
+      tabs: [{ ...session.workspace.groups[0].tabs[0], id: 'tab-secondary' }],
+    })
+    session.workspace.layout = {
+      kind: 'split',
+      id: 'split-1',
+      orientation: 'vertical',
+      ratio: 0.5,
+      first: { kind: 'pane', groupId: 'main' },
+      second: { kind: 'pane', groupId: 'secondary' },
+    }
+    session.drafts['note.md'] = {
+      path: 'note.md',
+      content: 'draft',
+      revision: 1,
+      updatedAt: 1,
+      baseStat: diskStat,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    await openVault(adapter)
+
+    await deleteEntry('note.md')
+
+    expect(state.session?.workspace.groups.every((group) => group.tabs.length === 0)).toBe(true)
+    expect(state.session?.workspace.documents['note.md']).toBeUndefined()
+    expect(state.session?.drafts['note.md']).toBeUndefined()
+  })
+
+  it('hydrates the successor selected when discovery prunes a missing active tab', async () => {
+    const adapter = new TestVault('prune-successor')
+    const missingStat = statFor('gone', 1)
+    const successorStat = statFor('successor disk', 2)
+    adapter.files.set('successor.md', { content: 'successor disk', stat: successorStat })
+    const session = restoredSession(adapter.vaultId, 'missing.md', missingStat)
+    session.workspace.groups[0].tabs.push({
+      id: 'tab-successor',
+      path: 'successor.md',
+      pinned: true,
+      preview: false,
+      lastActiveAt: 0,
+      view: { scrollTop: 0, selection: { anchor: 0, head: 0 } },
+    })
+    session.workspace.documents['successor.md'] = {
+      path: 'successor.md',
+      content: '',
+      revision: 0,
+      savedRevision: 0,
+      baseStat: successorStat,
+      conflict: null,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+
+    await openVault(adapter)
+
+    expect(activePath()).toBe('successor.md')
+    expect(activeDocument()?.content).toBe('successor disk')
+    expect(adapter.readCounts.get('successor.md')).toBe(1)
+  })
+
+  it('retries prune hydration when a concurrent reorder changes the successor', async () => {
+    const adapter = new TestVault('prune-reorder')
+    const missingStat = statFor('gone', 1)
+    const bStat = statFor('disk b', 2)
+    const cStat = statFor('disk c', 3)
+    adapter.files.set('b.md', { content: 'disk b', stat: bStat })
+    adapter.files.set('c.md', { content: 'disk c', stat: cStat })
+    adapter.deferredReadPaths.add('b.md')
+    const session = restoredSession(adapter.vaultId, 'missing.md', missingStat)
+    for (const [id, path, stat] of [
+      ['tab-b', 'b.md', bStat],
+      ['tab-c', 'c.md', cStat],
+    ] as const) {
+      session.workspace.groups[0].tabs.push({
+        id,
+        path,
+        pinned: true,
+        preview: false,
+        lastActiveAt: 0,
+        view: { scrollTop: 0, selection: { anchor: 0, head: 0 } },
+      })
+      session.workspace.documents[path] = {
+        path,
+        content: '',
+        revision: 0,
+        savedRevision: 0,
+        baseStat: stat,
+        conflict: null,
+      }
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+
+    const opening = openVault(adapter)
+    await vi.waitFor(() => {
+      expect(adapter.pendingReads.get('b.md')).toHaveLength(1)
+    })
+    expect(moveWorkspaceTab('main', 'tab-c', 'main', 1)).toBe(true)
+    adapter.resolveRead('b.md')
+    await opening
+
+    expect(activePath()).toBe('c.md')
+    expect(activeDocument()?.content).toBe('disk c')
+    expect(adapter.readCounts.get('c.md')).toBe(1)
+  })
+
+  it('failed prehydration preserves concurrent edits and cross-pane moves', async () => {
+    const adapter = await emptyVault('open-rollback-concurrent')
+    adapter.files.set('a.md', { content: 'a', stat: statFor('a', 1) })
+    adapter.files.set('b.md', { content: 'b', stat: statFor('b', 2) })
+    adapter.files.set('bad.md', { content: 'bad', stat: statFor('bad', 3) })
+    await openFile('a.md', { preview: false })
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    expect(secondaryId).toBeTruthy()
+    await openFile('b.md', { groupId: secondaryId ?? '', preview: false })
+    const secondaryA = state.session?.workspace.groups
+      .find((group) => group.id === secondaryId)
+      ?.tabs.find((tab) => tab.path === 'a.md')
+    await closeTab(secondaryA?.id ?? '', secondaryId ?? '')
+    const mainA = state.session?.workspace.groups
+      .find((group) => group.id === 'main')
+      ?.tabs.find((tab) => tab.path === 'a.md')
+    adapter.deferredReadPaths.add('bad.md')
+
+    const opening = openFile('bad.md', { groupId: 'main', preview: false })
+    await vi.waitFor(() => {
+      expect(adapter.pendingReads.get('bad.md')).toHaveLength(1)
+    })
+    const bDocument = state.session?.workspace.documents['b.md']
+    expect(bDocument).toBeDefined()
+    expect(setDocContent('b.md', 'concurrent edit', bDocument?.revision)).toBe(true)
+    expect(moveWorkspaceTab('main', mainA?.id ?? '', secondaryId ?? '', 0)).toBe(true)
+    adapter.rejectRead('bad.md', new Error('read failed'))
+
+    expect(await opening).toBe(false)
+    expect(
+      state.session?.workspace.groups
+        .find((group) => group.id === 'main')
+        ?.tabs.some((tab) => tab.path === 'bad.md'),
+    ).toBe(false)
+    expect(state.session?.workspace.documents['b.md']?.content).toBe('concurrent edit')
+    expect(
+      state.session?.workspace.groups
+        .find((group) => group.id === secondaryId)
+        ?.tabs.some((tab) => tab.path === 'b.md'),
+    ).toBe(true)
+    expect(
+      state.session?.workspace.groups
+        .find((group) => group.id === secondaryId)
+        ?.tabs.some((tab) => tab.id === mainA?.id),
+    ).toBe(true)
+    expect(
+      state.session?.workspace.groups.flatMap((group) =>
+        group.tabs.filter((tab) => tab.id === mainA?.id),
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('recovers a draft when its backing file is missing', async () => {
+    const adapter = new TestVault('missing-draft')
+    const session = restoredSession(adapter.vaultId, 'missing.md', statFor('old', 1))
+    session.drafts['missing.md'] = {
+      path: 'missing.md',
+      content: 'surviving draft',
+      revision: 3,
+      updatedAt: 2,
+      baseStat: statFor('old', 1),
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+
+    await openVault(adapter)
+
+    expect(activeDocument()?.content).toBe('surviving draft')
+    expect(activeDocument()?.baseStat).toBeNull()
+    expect(activeDocument()?.revision).toBeGreaterThan(activeDocument()?.savedRevision ?? 0)
+    expect(state.session?.drafts['missing.md']?.content).toBe('surviving draft')
+  })
+
+  it('allows independent pane opens to complete in parallel', async () => {
+    const adapter = await emptyVault('parallel-pane-open')
+    adapter.files.set('left.md', { content: 'left', stat: statFor('left', 1) })
+    adapter.files.set('right.md', { content: 'right', stat: statFor('right', 1) })
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    if (!secondaryId) throw new Error('missing secondary pane')
+    adapter.deferredReadPaths.add('left.md')
+    adapter.deferredReadPaths.add('right.md')
+    const left = openFile('left.md', { groupId: 'main', preview: false })
+    const right = openFile('right.md', { groupId: secondaryId, preview: false })
+    await vi.waitFor(() => {
+      expect(adapter.pendingReads.get('left.md')).toHaveLength(1)
+      expect(adapter.pendingReads.get('right.md')).toHaveLength(1)
+    })
+    adapter.resolveRead('right.md')
+    adapter.resolveRead('left.md')
+
+    await expect(Promise.all([left, right])).resolves.toEqual([true, true])
+    expect(
+      state.session?.workspace.groups
+        .find((group) => group.id === 'main')
+        ?.tabs.find((tab) => tab.id === state.session?.workspace.groups[0].activeTabId)?.path,
+    ).toBe('left.md')
+    const secondary = state.session?.workspace.groups.find((group) => group.id === secondaryId)
+    expect(secondary?.tabs.find((tab) => tab.id === secondary.activeTabId)?.path).toBe('right.md')
+  })
+
+  it('abandons activation when its pane closes during hydration', async () => {
+    const adapter = await emptyVault('activate-close-pane-race')
+    adapter.files.set('a.md', { content: 'a', stat: statFor('a', 1) })
+    adapter.files.set('b.md', { content: 'b', stat: statFor('b', 1) })
+    await openFile('a.md', { preview: false })
+    await openFile('b.md', { preview: false })
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    const secondary = state.session?.workspace.groups.find((group) => group.id === secondaryId)
+    const target = secondary?.tabs.find((tab) => tab.path === 'a.md')
+    if (!secondaryId || !target) throw new Error('missing secondary target')
+    adapter.files.set('a.md', { content: 'external a', stat: statFor('external a', 2) })
+    adapter.deferredReadPaths.add('a.md')
+    const activation = activateWorkspaceTab(target.id, secondaryId)
+    await vi.waitFor(() => expect(adapter.pendingReads.get('a.md')).toHaveLength(1))
+    expect(closePane(secondaryId)).toBe(true)
+    adapter.resolveRead('a.md')
+
+    await expect(activation).resolves.toBeUndefined()
+    expect(state.session?.workspace.groups.some((group) => group.id === secondaryId)).toBe(false)
+  })
+  it('abandons activation when its tab moves to another pane during hydration', async () => {
+    const adapter = await emptyVault('activate-move-pane-race')
+    adapter.files.set('a.md', { content: 'a', stat: statFor('a', 1) })
+    adapter.files.set('b.md', { content: 'b', stat: statFor('b', 1) })
+    await openFile('a.md', { preview: false })
+    await openFile('b.md', { preview: false })
+    const target = state.session?.workspace.groups[0].tabs.find((tab) => tab.path === 'a.md')
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    if (!target || !secondaryId) throw new Error('missing activation target')
+    const copies =
+      state.session?.workspace.groups.find((group) => group.id === secondaryId)?.tabs ?? []
+    for (const copy of [...copies]) await closeTab(copy.id, secondaryId)
+
+    adapter.files.set('a.md', { content: 'external a', stat: statFor('external a', 2) })
+    adapter.deferredReadPaths.add('a.md')
+    const activation = activateWorkspaceTab(target.id, 'main')
+    await vi.waitFor(() => expect(adapter.pendingReads.get('a.md')).toHaveLength(1))
+    expect(moveWorkspaceTab('main', target.id, secondaryId, 0)).toBe(true)
+    adapter.resolveRead('a.md')
+
+    await expect(activation).resolves.toBeUndefined()
+    expect(
+      state.session?.workspace.groups
+        .find((group) => group.id === secondaryId)
+        ?.tabs.some((tab) => tab.id === target.id),
+    ).toBe(true)
+  })
+
+  it('abandons a prepared open when its target pane closes during hydration', async () => {
+    const adapter = await emptyVault('open-close-pane-race')
+    adapter.files.set('slow.md', { content: 'slow', stat: statFor('slow', 1) })
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    if (!secondaryId) throw new Error('missing secondary pane')
+    adapter.deferredReadPaths.add('slow.md')
+    const opening = openFile('slow.md', { groupId: secondaryId, preview: false })
+    await vi.waitFor(() => expect(adapter.pendingReads.get('slow.md')).toHaveLength(1))
+
+    expect(closePane(secondaryId)).toBe(true)
+    adapter.resolveRead('slow.md')
+
+    await expect(opening).resolves.toBe(false)
+    expect(state.session?.workspace.groups.some((group) => group.id === secondaryId)).toBe(false)
+    expect(state.session?.workspace.documents['slow.md']).toBeUndefined()
+  })
+
+  it('uses a fresh tab id when an existing tab moves during hydration', async () => {
+    const adapter = await emptyVault('open-moved-tab-race')
+    adapter.files.set('note.md', { content: 'initial', stat: statFor('initial', 1) })
+    await openFile('note.md', { preview: false })
+    const original = state.session?.workspace.groups[0].tabs.find((tab) => tab.path === 'note.md')
+    const secondaryId = splitPane('main', 'horizontal', 0.5)
+    if (!original || !secondaryId) throw new Error('missing tab or secondary pane')
+    const secondaryCopy = state.session?.workspace.groups
+      .find((group) => group.id === secondaryId)
+      ?.tabs.find((tab) => tab.path === 'note.md')
+    if (!secondaryCopy) throw new Error('missing cloned tab')
+    await closeTab(secondaryCopy.id, secondaryId)
+
+    adapter.files.set('note.md', { content: 'external', stat: statFor('external', 2) })
+    adapter.deferredReadPaths.add('note.md')
+    const opening = openFile('note.md', { groupId: 'main', preview: false })
+    await vi.waitFor(() => expect(adapter.pendingReads.get('note.md')).toHaveLength(1))
+    expect(moveWorkspaceTab('main', original.id, secondaryId, 0)).toBe(true)
+    adapter.resolveRead('note.md')
+
+    await expect(opening).resolves.toBe(true)
+    const noteTabs = state.session?.workspace.groups.flatMap((group) =>
+      group.tabs.filter((tab) => tab.path === 'note.md'),
+    )
+    expect(noteTabs).toHaveLength(2)
+    expect(new Set(noteTabs?.map((tab) => tab.id)).size).toBe(2)
+  })
+
+  it('rolls back the full workspace when a newly opened path cannot hydrate', async () => {
+    const adapter = await emptyVault('open-rollback')
+    adapter.files.set('kept.md', { content: 'kept', stat: statFor('kept', 1) })
+    await openFile('kept.md', { preview: false })
+    const beforeTabs = state.session?.workspace.groups[0].tabs.map((tab) => tab.id)
+
+    expect(await openFile('missing.md')).toBe(false)
+
+    expect(activePath()).toBe('kept.md')
+    expect(activeDocument()?.content).toBe('kept')
+    expect(state.session?.workspace.groups[0].tabs.map((tab) => tab.id)).toEqual(beforeTabs)
+    expect(state.session?.workspace.documents['missing.md']).toBeUndefined()
+  })
+
+  it('hydrates an unrestored successor before close makes it editable', async () => {
+    const adapter = new TestVault('close-hydrate')
+    const aStat = statFor('disk a', 1)
+    const bStat = statFor('disk b', 2)
+    adapter.files.set('a.md', { content: 'disk a', stat: aStat })
+    adapter.files.set('b.md', { content: 'disk b', stat: bStat })
+    const session = restoredSession(adapter.vaultId, 'a.md', aStat)
+    session.workspace.groups[0].tabs.push({
+      id: 'tab-b',
+      path: 'b.md',
+      pinned: true,
+      preview: false,
+      lastActiveAt: 0,
+      view: { scrollTop: 0, selection: { anchor: 0, head: 0 } },
+    })
+    session.workspace.documents['b.md'] = {
+      path: 'b.md',
+      content: '',
+      revision: 0,
+      savedRevision: 0,
+      baseStat: bStat,
+      conflict: null,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    await openVault(adapter)
+
+    await closeTab('tab-main')
+
+    expect(activePath()).toBe('b.md')
+    expect(activeDocument()?.content).toBe('disk b')
+    expect(adapter.readCounts.get('b.md')).toBe(1)
+  })
+
+  it('hydrates an unrestored successor before delete makes it editable', async () => {
+    const adapter = new TestVault('delete-hydrate')
+    const aStat = statFor('disk a', 1)
+    const bStat = statFor('disk b', 2)
+    adapter.files.set('a.md', { content: 'disk a', stat: aStat })
+    adapter.files.set('b.md', { content: 'disk b', stat: bStat })
+    const session = restoredSession(adapter.vaultId, 'a.md', aStat)
+    session.workspace.groups[0].tabs.push({
+      id: 'tab-b',
+      path: 'b.md',
+      pinned: true,
+      preview: false,
+      lastActiveAt: 0,
+      view: { scrollTop: 0, selection: { anchor: 0, head: 0 } },
+    })
+    session.workspace.documents['b.md'] = {
+      path: 'b.md',
+      content: '',
+      revision: 0,
+      savedRevision: 0,
+      baseStat: bStat,
+      conflict: null,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    await openVault(adapter)
+
+    await deleteEntry('a.md')
+
+    expect(activePath()).toBe('b.md')
+    expect(activeDocument()?.content).toBe('disk b')
+    expect(adapter.readCounts.get('b.md')).toBe(1)
+  })
+
+  it('preserves edits and restarts draft/save scheduling after delete fails', async () => {
+    const adapter = await emptyVault('delete-failure')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md', { preview: false })
+    adapter.deferRemove()
+    const deleting = deleteEntry('note.md')
+    await adapter.removeStarted
+    const revision = activeDocument()?.revision ?? 0
+    expect(setDocContent('note.md', 'typed during delete', revision)).toBe(true)
+    adapter.rejectRemove(new Error('remove failed'))
+    await deleting
+
+    await flushPendingDrafts()
+    expect(activeDocument()?.content).toBe('typed during delete')
+    expect(state.session?.drafts['note.md']?.content).toBe('typed during delete')
+    expect(await save('note.md')).toBe(true)
+    expect(adapter.files.get('note.md')?.content).toBe('typed during delete')
+  })
+
+  it('restarts draft/save scheduling after a pending move fails', async () => {
+    const adapter = await emptyVault('move-failure')
+    adapter.files.set('old.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('old.md', { preview: false })
+    adapter.deferMove()
+    const moving = renameEntry('old.md', 'new.md')
+    await adapter.moveStarted
+    const revision = activeDocument()?.revision ?? 0
+    expect(setDocContent('old.md', 'typed during move', revision)).toBe(true)
+    adapter.rejectMove(new Error('move failed'))
+    await moving
+
+    await flushPendingDrafts()
+    expect(state.session?.drafts['old.md']?.content).toBe('typed during move')
+    expect(await save('old.md')).toBe(true)
+    expect(adapter.files.get('old.md')?.content).toBe('typed during move')
+  })
+  it('surfaces journal evidence immediately after a move failure', async () => {
+    const adapter = await emptyVault('journaled-move-failure')
+    adapter.files.set('old.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('old.md', { preview: false })
+    persistence.journals = [
+      {
+        ...completedMoveJournal(adapter.vaultId, 'old.md', 'new.md'),
+        phase: 'committing',
+      },
+    ]
+    adapter.recoveryEvidence = {
+      source: 'matches',
+      destination: 'changed',
+      stage: 'matches',
+    }
+    adapter.deferMove()
+    const moving = renameEntry('old.md', 'new.md')
+    await adapter.moveStarted
+    adapter.files.set('new.md', { content: 'partial', stat: statFor('partial', 1) })
+    adapter.rejectMove(new Error('copy failed'))
+    await moving
+
+    expect(state.move.phase).toBe('needs-recovery')
+    expect(state.move.recoveries).toHaveLength(1)
+    expect(state.move.recoveries[0]?.evidence.destination).toBe('changed')
+    adapter.recoveryEvidence = {
+      source: 'matches',
+      destination: 'unknown',
+      stage: 'matches',
+    }
+    await resolveMoveRecovery('completed-move', 'discard-destination')
+    expect(adapter.files.has('new.md')).toBe(true)
+    expect(persistence.journals).toHaveLength(1)
+    adapter.files.set('.opal-moves/completed-move/payload/staged.md', {
+      content: 'staged',
+      stat: statFor('staged', 1),
+    })
+    adapter.recoveryEvidence = {
+      source: 'matches',
+      destination: 'changed',
+      stage: 'matches',
+    }
+    await resolveMoveRecovery('completed-move', 'preserve-both')
+    expect(adapter.files.has('old.md')).toBe(true)
+    expect(adapter.files.has('new.md')).toBe(true)
+    expect(persistence.journals).toEqual([])
+    expect(
+      [...adapter.files.keys()].some((path) => path.startsWith('.opal-moves/completed-move')),
+    ).toBe(false)
+  })
+
+  it('keeps typing into a note renamed to a prototype-shaped path', async () => {
+    const adapter = await emptyVault('prototype-path-typing')
+    adapter.files.set('plain.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('plain.md', { preview: false })
+    await renameEntry('plain.md', '__proto__')
+    expect(activePath()).toBe('__proto__')
+
+    for (const text of ['a', 'ab', 'abc']) {
+      expect(setDocContent('__proto__', text, activeDocument()?.revision)).toBe(true)
+      expect(documentForPath('__proto__')?.content).toBe(text)
+    }
+    expect(Object.getPrototypeOf(state.session?.workspace.documents)).toBe(Object.prototype)
+  })
+
+  it('finishes committed move and delete reconciliation when session persistence fails', async () => {
+    const adapter = await emptyVault('committed-persistence-failure')
+    adapter.files.set('old.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('old.md', { preview: false })
+    persistence.saveError = new Error('IndexedDB unavailable')
+
+    await renameEntry('old.md', 'new.md')
+    expect(activePath()).toBe('new.md')
+    expect(adapter.files.has('old.md')).toBe(false)
+    expect(adapter.files.has('new.md')).toBe(true)
+    expect(vaultTree()?.children.some((entry) => entry.path === 'new.md')).toBe(true)
+    expect(state.move.phase).toBe('idle')
+    expect(state.notice).toContain('Move completed')
+
+    await deleteEntry('new.md')
+    expect(adapter.files.has('new.md')).toBe(false)
+    expect(activePath()).toBeNull()
+    expect(vaultTree()?.children.some((entry) => entry.path === 'new.md')).toBe(false)
+    expect(state.notice).toContain('Delete completed')
+    persistence.saveError = null
+  })
+
+  it('surfaces background persistence failures while explicit flush still rejects', async () => {
+    const adapter = await emptyVault('persistence-failure')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md', { preview: false })
+    persistence.saveError = new Error('IndexedDB unavailable')
+    const revision = activeDocument()?.revision ?? 0
+    setDocContent('note.md', 'dirty', revision)
+
+    await vi.waitFor(() => {
+      expect(state.notice).toContain('Workspace recovery state could not be saved')
+    })
+    await expect(flushSessionPersistence()).rejects.toThrow('IndexedDB unavailable')
+    persistence.saveError = null
+  })
+
+  it('restores distinct canonical explorer, sidebar, and view preferences per vault', async () => {
+    const vaultA = await emptyVault('preferences-a')
+    toggleFolder('Area/Child')
+    toggleFolder('Area')
+    toggleLeft()
+    setLeftWidth(220)
+    setRightWidth(500)
+    setMode('source')
+    await flushSessionPersistence()
+
+    const vaultB = await emptyVault('preferences-b')
+    toggleFolder('Projects')
+    toggleRight()
+    setLeftWidth(480)
+    setRightWidth(240)
+    setMode('read')
+    await flushSessionPersistence()
+
+    await openVault(new TestVault(vaultA.vaultId))
+    expect(state.expanded).toEqual({ Area: true, 'Area/Child': true })
+    expect(state.ui).toMatchObject({ left: false, right: true })
+    expect(state.leftWidth).toBe(220)
+    expect(state.rightWidth).toBe(500)
+    expect(state.mode).toBe('source')
+    expect(state.session?.preferences.expandedFolders).toEqual(['Area', 'Area/Child'])
+
+    await openVault(new TestVault(vaultB.vaultId))
+    expect(state.expanded).toEqual({ Projects: true })
+    expect(state.ui).toMatchObject({ left: true, right: false })
+    expect(state.leftWidth).toBe(480)
+    expect(state.rightWidth).toBe(240)
+    expect(state.mode).toBe('read')
+    expect(state.session?.preferences.expandedFolders).toEqual(['Projects'])
+  })
+
+  it('aborts Forget without clearing state when a dirty document cannot save', async () => {
+    const adapter = await emptyVault('forget-failure')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md', { preview: false })
+    const revision = activeDocument()?.revision ?? 0
+    setDocContent('note.md', 'unsaved', revision)
+    adapter.writeError = new Error('write failed')
+
+    await expect(forgetVaultOnThisDevice()).rejects.toThrow('resolve every note conflict')
+
+    expect(persistence.clear).not.toHaveBeenCalled()
+    expect(state.session?.vaultId).toBe(adapter.vaultId)
+    expect(activeDocument()?.content).toBe('unsaved')
+    expect(state.session?.drafts['note.md']?.content).toBe('unsaved')
+  })
+
+  it('clears move journals before resetting the selected vault session', async () => {
+    const adapter = await emptyVault('forget')
+    persistence.sessions.set(
+      adapter.vaultId,
+      restoredSession(adapter.vaultId, 'note.md', statFor('', 1)),
+    )
+    persistence.journals = [completedMoveJournal(adapter.vaultId, 'old.md', 'new.md')]
+    const journalClearGate = Promise.withResolvers<void>()
+    persistence.journalClearGate = journalClearGate
+
+    const forgetting = forgetVaultOnThisDevice()
+    await vi.waitFor(() => {
+      expect(persistence.clearMoveJournals).toHaveBeenCalledWith(adapter.vaultId)
+    })
+    expect(state.session?.vaultId).toBe(adapter.vaultId)
+    expect(persistence.clear).not.toHaveBeenCalled()
+
+    journalClearGate.resolve()
+    await forgetting
+
+    expect(persistence.clear).toHaveBeenCalledWith(adapter.vaultId)
+    expect(persistence.sessions.has(adapter.vaultId)).toBe(false)
+    expect(persistence.journals).toEqual([])
+    expect(state.session).toBeNull()
+    expect(state.status).toBe('gate')
+  })
+  it('publishes a ready root before a deferred discovery scan completes', async () => {
+    const adapter = new TestVault('deferred-root')
+    adapter.files.set('note.md', { content: 'note', stat: statFor('note', 1) })
+    adapter.deferDiscoveryAfterRoot = true
+
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(state.discovery.phase).toBe('scanning'))
+
+    expect(state.status).toBe('ready')
+    expect(vaultTree()).toMatchObject({ path: '', children: [] })
+    adapter.discoveryGates[0]?.resolve(undefined)
+    await opening
+    expect(state.discovery.phase).toBe('complete')
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['note.md'])
+  })
+
+  it('resolves links against notes discovered after a partial tree was used', async () => {
+    const adapter = new TestVault('late-link-target')
+    adapter.files.set('note.md', { content: 'note', stat: statFor('note', 1) })
+    adapter.deferDiscoveryAfterRoot = true
+
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(state.discovery.phase).toBe('scanning'))
+    expect(resolveLink('note', resolveIndexForTree(vaultTree()))).toBeNull()
+
+    adapter.discoveryGates[0]?.resolve(undefined)
+    await opening
+    expect(resolveLink('note', resolveIndexForTree(vaultTree()))).toBe('note.md')
+  })
+
+  it('aborts a stale generation and suppresses its later batches', async () => {
+    const stale = new TestVault('stale')
+    stale.files.set('stale.md', { content: 'stale', stat: statFor('stale', 1) })
+    stale.deferDiscoveryAfterRoot = true
+    const staleOpening = openVault(stale)
+    await vi.waitFor(() => expect(stale.discoveryGates).toHaveLength(1))
+
+    const current = new TestVault('current')
+    current.files.set('current.md', { content: 'current', stat: statFor('current', 1) })
+    await openVault(current)
+    expect(stale.discoverySignals[0]?.aborted).toBe(true)
+
+    stale.discoveryGates[0]?.resolve(undefined)
+    await staleOpening
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['current.md'])
+  })
+
+  it('cancels stale discovery and patches an ordinary committed mutation incrementally', async () => {
+    const adapter = await emptyVault('rediscovery')
+    adapter.deferDiscoveryAfterRoot = true
+    const staleScan = restartVaultDiscovery()
+    await vi.waitFor(() => expect(adapter.discoveryGates).toHaveLength(1))
+    adapter.files.set('external.md', { content: 'external', stat: statFor('external', 1) })
+    const currentScan = restartVaultDiscovery()
+    await vi.waitFor(() => expect(adapter.discoveryGates).toHaveLength(2))
+    expect(adapter.discoverySignals.at(-2)?.aborted).toBe(true)
+    adapter.discoveryGates[0]?.resolve(undefined)
+    adapter.discoveryGates[1]?.resolve(undefined)
+    await Promise.all([staleScan, currentScan])
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['external.md'])
+
+    adapter.deferDiscoveryAfterRoot = false
+    const scansBeforeCreate = adapter.discoverySignals.length
+    expect(await createNote('', 'created')).toBe(true)
+    expect(adapter.discoverySignals.length).toBe(scansBeforeCreate)
+    expect(vaultTree()?.children.some((entry) => entry.path === 'created.md')).toBe(true)
+  })
+
+  it('prunes a clean restored tab only after matching discovery completes', async () => {
+    const adapter = new TestVault('prune-after-complete')
+    const missingStat = statFor('gone', 1)
+    persistence.sessions.set(
+      adapter.vaultId,
+      restoredSession(adapter.vaultId, 'gone.md', missingStat),
+    )
+    adapter.deferDiscoveryAfterRoot = true
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(adapter.discoveryGates).toHaveLength(1))
+
+    expect(activePath()).toBe('gone.md')
+    adapter.discoveryGates[0]?.resolve(undefined)
+    await opening
+    expect(activePath()).toBeNull()
+  })
+
+  it('does not let a later first discovered note override a user selection', async () => {
+    const adapter = new TestVault('first-note-selection')
+    adapter.files.set('a.md', { content: 'a', stat: statFor('a', 1) })
+    adapter.files.set('selected.md', { content: 'selected', stat: statFor('selected', 1) })
+    adapter.deferDiscoveryAfterRoot = true
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(adapter.discoveryGates).toHaveLength(1))
+
+    expect(await openFile('selected.md', { preview: false })).toBe(true)
+    adapter.discoveryGates[0]?.resolve(undefined)
+    await opening
+    expect(activePath()).toBe('selected.md')
+  })
+
+  it('finalizes waypoint membership, coalesces ancestors, and rebuilds from discovery', async () => {
+    const adapter = new WaypointVault('waypoint-runtime')
+    adapter.files.set('Area/Area.md', {
+      content: '# Area\n\n%% Waypoint %%\n',
+      stat: statFor('# Area\n\n%% Waypoint %%\n', 1),
+    })
+    adapter.files.set('Area/Child/Child.md', {
+      content: '# Child\n\n%% Waypoint %%\n',
+      stat: statFor('# Child\n\n%% Waypoint %%\n', 1),
+    })
+    const selectedStat = statFor('selected', 1)
+    adapter.files.set('selected.md', { content: 'selected', stat: selectedStat })
+    persistence.sessions.set(
+      adapter.vaultId,
+      restoredSession(adapter.vaultId, 'selected.md', selectedStat),
+    )
+    await openVault(adapter)
+
+    expect(state.waypoints.complete).toBe(true)
+    expect(state.waypoints.folders).toEqual(['Area', 'Area/Child'])
+    const generation = state.waypoints.generation
+    const scansBeforeCreate = adapter.discoverySignals.length
+    const areaReads = adapter.readCounts.get('Area/Area.md')
+    const childReads = adapter.readCounts.get('Area/Child/Child.md')
+    expect(await createNote('', 'new')).toBe(true)
+    expect(adapter.discoverySignals.length).toBe(scansBeforeCreate)
+    expect(adapter.readCounts.get('Area/Area.md')).toBe(areaReads)
+    expect(adapter.readCounts.get('Area/Child/Child.md')).toBe(childReads)
+
+    const childRefresh = refreshWaypointsFor('Area/Child')
+    const duplicateChildRefresh = refreshWaypointsFor('Area/Child')
+    const parentRefresh = refreshWaypointsFor('Area')
+    expect(duplicateChildRefresh).toBe(childRefresh)
+    expect(parentRefresh).toBe(childRefresh)
+    await childRefresh
+
+    await rebuildWaypointMembership()
+    expect(state.waypoints.complete).toBe(true)
+    expect(state.waypoints.generation).toBeGreaterThan(generation)
+    expect(state.waypoints.folders).toEqual(['Area', 'Area/Child'])
+  })
+
+  it('publishes root before deferred custom waypoint config and classifies with its flag', async () => {
+    const adapter = new TestVault('waypoint-custom-flag')
+    const configPath = '.obsidian/plugins/waypoint/data.json'
+    adapter.files.set(configPath, {
+      content: JSON.stringify({ waypointFlag: '%% Custom Map %%' }),
+      stat: statFor('config', 1),
+    })
+    adapter.files.set('index.md', {
+      content: '# Root\n\n%% Custom Map %%\n',
+      stat: statFor('custom', 1),
+    })
+    adapter.deferredReadPaths.add(configPath)
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(adapter.pendingReads.get(configPath)).toHaveLength(1))
+    expect(state.status).toBe('ready')
+    expect(state.discovery.phase).toBe('scanning')
+    expect(vaultTree()?.children).toEqual([])
+    adapter.resolveRead(configPath)
+    await opening
+    expect(state.waypoints.complete).toBe(true)
+    expect(state.waypoints.folders).toEqual([''])
+  })
+
+  it('keeps waypoint membership incomplete when a winning candidate read fails', async () => {
+    const adapter = new WaypointVault('waypoint-read-failure')
+    const area = '# Area\n\n%% Waypoint %%\n'
+    const child = '# Child\n\n%% Waypoint %%\n'
+    adapter.files.set('Area/Area.md', { content: area, stat: statFor(area, 1) })
+    adapter.files.set('Area/Child/Child.md', { content: child, stat: statFor(child, 1) })
+    const selectedStat = statFor('selected', 1)
+    adapter.files.set('selected.md', { content: 'selected', stat: selectedStat })
+    persistence.sessions.set(
+      adapter.vaultId,
+      restoredSession(adapter.vaultId, 'selected.md', selectedStat),
+    )
+    adapter.deferredReadPaths.add('Area/Area.md')
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(adapter.pendingReads.get('Area/Area.md')).toHaveLength(1))
+    adapter.rejectRead('Area/Area.md', new DOMException('Unreadable', 'NotReadableError'))
+    await opening
+    expect(state.discovery.phase).toBe('complete')
+    expect(state.waypoints.complete).toBe(false)
+    expect(state.waypoints.error).toContain('1 folder note')
+    expect(state.waypoints.folders).toEqual(['Area/Child'])
+    await deleteEntry('Area/Area.md')
+    expect(state.waypoints.complete).toBe(true)
+    expect(state.waypoints.error).toBeNull()
+  })
+  it('keeps incremental tree order and file extension identical to discovery', async () => {
+    const adapter = new WaypointVault('incremental-tree-identity')
+    const area = '# Area\n\n%% Waypoint %%\n'
+    const child = '# Child\n\n%% Waypoint %%\n'
+    adapter.files.set('Area/Area.md', { content: area, stat: statFor(area, 1) })
+    adapter.files.set('Area/Child/Child.md', { content: child, stat: statFor(child, 1) })
+    await openVault(adapter)
+    adapter.files.set('z10.md', { content: '', stat: statFor('', 1) })
+    adapter.files.set('z2.md', { content: '', stat: statFor('', 1) })
+    commitCreatedFiles(['z10.md', 'z2.md'])
+    expect(vaultTree()?.children.map((entry) => entry.path)).toEqual(['Area', 'z2.md', 'z10.md'])
+
+    const extensionAdapter = new TestVault('incremental-extension-identity')
+    extensionAdapter.files.set('asset.png', { content: 'bytes', stat: statFor('bytes', 1) })
+    await openVault(extensionAdapter)
+    await renameEntry('asset.png', 'asset.md')
+    expect(vaultTree()?.children.find((entry) => entry.path === 'asset.md')).toMatchObject({
+      kind: 'file',
+      ext: 'md',
+      basename: 'asset',
+    })
+  })
+
+  it('rediscovers after an external entry-kind change', async () => {
+    class KindChangingVault extends TestVault {
+      sourceIsFolder = false
+
+      override async stat(path: string): Promise<FileStat | null> {
+        if (this.sourceIsFolder && path === 'asset.png') return null
+        return super.stat(path)
+      }
+
+      override async exists(path: string): Promise<boolean> {
+        if (this.sourceIsFolder && path === 'asset.png') return true
+        return super.exists(path)
+      }
+    }
+
+    const adapter = new KindChangingVault('incremental-kind-change')
+    adapter.files.set('asset.png', { content: 'bytes', stat: statFor('bytes', 1) })
+    await openVault(adapter)
+    const discoveryCount = adapter.discoverySignals.length
+
+    adapter.sourceIsFolder = true
+    await renameEntry('asset.png', 'renamed')
+
+    expect(adapter.discoverySignals.length).toBeGreaterThan(discoveryCount)
+  })
+
+  it('isolates queued waypoint refreshes from a newly opened vault', async () => {
+    const oldVault = new WaypointVault('stale-waypoint-old')
+    const oldArea = '# Area\n\n%% Waypoint %%\n'
+    const oldChild = '# Child\n\n%% Waypoint %%\n'
+    oldVault.files.set('Area/Area.md', { content: oldArea, stat: statFor(oldArea, 1) })
+    oldVault.files.set('Area/Child/Child.md', { content: oldChild, stat: statFor(oldChild, 1) })
+    await openVault(oldVault)
+    oldVault.deferNextWrite()
+    const staleRefresh = refreshWaypointsFor('Area')
+    await oldVault.writeStarted
+    const oldWritesBeforeSwitch = oldVault.writes.length
+
+    const newVault = new WaypointVault('stale-waypoint-new')
+    const newArea = '# Area\n\n%% Waypoint %%\n'
+    const child = '# Child\n\n%% Waypoint %%\n'
+    newVault.files.set('Area/Area.md', { content: newArea, stat: statFor(newArea, 1) })
+    newVault.files.set('Area/Child/Child.md', { content: child, stat: statFor(child, 1) })
+    await openVault(newVault)
+    const currentRefresh = refreshWaypointsFor('Area')
+    oldVault.resolveWrite(statFor('old updated', 2))
+    await Promise.all([staleRefresh, currentRefresh])
+
+    // The already-started old-vault write may land, but no additional stale write may begin.
+    expect(oldVault.writes).toHaveLength(oldWritesBeforeSwitch)
+    expect(state.session?.vaultId).toBe(newVault.vaultId)
+  })
+
+  it('does not create a folder note after the owning vault changes', async () => {
+    const oldVault = new TestVault('stale-folder-note-old')
+    oldVault.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openVault(oldVault)
+    await openFile('note.md', { preview: false })
+    setDocContent('note.md', 'dirty', activeDocument()?.revision ?? 0)
+    oldVault.deferNextWrite()
+    const creating = createFolderNote('Folder')
+    await oldVault.writeStarted
+
+    const newVault = new TestVault('stale-folder-note-new')
+    await openVault(newVault)
+    oldVault.resolveWrite(statFor('dirty', 2))
+    await creating
+
+    expect(oldVault.files.has('Folder/Folder.md')).toBe(false)
+    expect(newVault.files.has('Folder/Folder.md')).toBe(false)
+    expect(state.session?.vaultId).toBe(newVault.vaultId)
+  })
+
+  it('does not let a stale delete touch or reconcile a newly opened vault', async () => {
+    const oldVault = new TestVault('stale-delete-old')
+    oldVault.files.set('same.md', { content: 'old', stat: statFor('old', 1) })
+    await openVault(oldVault)
+    oldVault.deferRemove()
+    const deleting = deleteEntry('same.md')
+    await oldVault.removeStarted
+
+    const newVault = new TestVault('stale-delete-new')
+    newVault.files.set('same.md', { content: 'new', stat: statFor('new', 2) })
+    await openVault(newVault)
+    oldVault.resolveRemove()
+    await deleting
+
+    expect(newVault.files.get('same.md')?.content).toBe('new')
+    expect(activePath()).toBe('same.md')
+    expect(vaultTree()?.children.some((entry) => entry.path === 'same.md')).toBe(true)
+  })
+  it('safely switches from a real vault and resets only the demo workspace', async () => {
+    const opfs = new MemoryFileSystem(
+      {
+        [DEMO_VAULT_DIR]: { 'Welcome.md': '# stale demo', 'Extra.md': '# stale' },
+        'unrelated-cache': { 'keep.txt': 'keep me' },
+      },
+      'opfs',
+    )
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { storage: { getDirectory: async () => opfs.root } },
+    })
+    const realVault = new TestVault('real-vault-id', 'fsa', 'My real vault')
+    realVault.files.set('Private.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openVault(realVault)
+    await openFile('Private.md', { preview: false })
+    setDocContent('Private.md', 'saved before switching', activeDocument()?.revision ?? 0)
+    persistence.sessions.set(
+      DEMO_VAULT_ID,
+      restoredSession(DEMO_VAULT_ID, 'Extra.md', statFor('# stale', 1)),
+    )
+
+    await switchToDemoVault({ reset: true })
+
+    expect(realVault.files.get('Private.md')?.content).toBe('saved before switching')
+    expect(realVault.writes).toContainEqual({
+      path: 'Private.md',
+      content: 'saved before switching',
+    })
+    expect(persistence.sessions.has('real-vault-id')).toBe(true)
+    expect(persistence.clear).toHaveBeenCalledWith(DEMO_VAULT_ID)
+    expect(persistence.clear).not.toHaveBeenCalledWith('real-vault-id')
+    expect(persistence.clearPersistedVault).not.toHaveBeenCalled()
+    expect(state).toMatchObject({
+      status: 'ready',
+      vaultName: 'Demo Vault',
+      vaultKind: 'opfs',
+      session: { vaultId: DEMO_VAULT_ID },
+    })
+    expect(activePath()).toBe('Welcome.md')
+    expect(opfs.text('unrelated-cache/keep.txt')).toBe('keep me')
+    expect(opfs.exists(`${DEMO_VAULT_DIR}/Extra.md`)).toBe(false)
+    expect(opfs.text(`${DEMO_VAULT_DIR}/Welcome.md`)).toBe(
+      DEMO_NOTES.find((note) => note.path === 'Welcome.md')?.content,
+    )
+  })
+
+  it('keeps the real vault active when its pending edit cannot be saved for a switch', async () => {
+    const opfs = new MemoryFileSystem(
+      { [DEMO_VAULT_DIR]: { 'Welcome.md': '# existing demo' } },
+      'opfs',
+    )
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { storage: { getDirectory: async () => opfs.root } },
+    })
+    const realVault = new TestVault('blocked-real-vault', 'fsa', 'Private')
+    realVault.files.set('Private.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openVault(realVault)
+    await openFile('Private.md', { preview: false })
+    setDocContent('Private.md', 'unsaved', activeDocument()?.revision ?? 0)
+    realVault.writeError = new Error('disk unavailable')
+
+    await expect(switchToDemoVault({ reset: true })).rejects.toThrow('resolve every note conflict')
+
+    expect(state.session?.vaultId).toBe('blocked-real-vault')
+    expect(activeDocument()?.content).toBe('unsaved')
+    expect(opfs.text(`${DEMO_VAULT_DIR}/Welcome.md`)).toBe('# existing demo')
+    expect(persistence.clear).not.toHaveBeenCalledWith(DEMO_VAULT_ID)
+    expect(persistence.clearPersistedVault).not.toHaveBeenCalled()
+  })
+})

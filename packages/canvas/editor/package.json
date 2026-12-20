@@ -1,0 +1,21 @@
+{
+  "name": "@opal/canvas-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./layout": "./src/layout.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@opal/canvas-model": "workspace:*",
+    "@opal/canvas-render": "workspace:*",
+    "@opal/canvas-assets": "workspace:*",
+    "@opal/canvas-recognize": "workspace:*",
+    "@opal/canvas-collab": "workspace:*"
+  }
+}

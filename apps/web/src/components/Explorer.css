@@ -1,0 +1,224 @@
+.explorer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.explorer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 6px 0 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.explorer-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.explorer-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 8px;
+}
+
+.explorer-list.root-drop {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: var(--radius-sm);
+}
+
+.ex-viewport {
+  position: relative;
+  width: 100%;
+}
+
+.ex-empty {
+  padding: 16px 12px;
+  font-size: 13px;
+  color: var(--text-faint);
+}
+
+.ex-row {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  padding-left: 8px;
+  cursor: pointer;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  user-select: none;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.ex-row:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.ex-row.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--accent) 72%, transparent);
+}
+
+.ex-row.dragging {
+  opacity: 0.45;
+}
+
+.ex-row.drop-target {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  color: var(--text);
+}
+
+.ex-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--text-muted);
+}
+
+.ex-chev:hover {
+  background: var(--surface-active);
+  color: var(--text);
+}
+
+.ex-chev-spacer {
+  flex: 0 0 auto;
+  width: 16px;
+}
+
+/* VS Code-style vertical indent guides: one 16px cell per nesting level.
+   margin-right cancels the row's 4px flex gap so the indent pitch stays exactly
+   16px and the chevron/icon/name keep the old `8 + depth*16` left offset. */
+.ex-guide {
+  position: relative;
+  flex: 0 0 auto;
+  width: 16px;
+  margin-right: -4px;
+  align-self: stretch;
+  pointer-events: none;
+}
+
+.ex-guide::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  opacity: 0.6;
+}
+
+.ex-icon {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+/* Material inlines self-coloured SVGs — just size them; `color` can't tint them. */
+.ex-icon-svg {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+}
+
+.ex-icon-svg svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+/* Minimal: monochrome lucide glyphs. */
+.explorer-list[data-icon-theme='minimal'] .ex-icon {
+  color: var(--text-faint);
+}
+
+.explorer-list[data-icon-theme='minimal'] .tone-folder {
+  color: var(--text-muted);
+}
+
+.explorer-list .ex-row.active .ex-icon {
+  color: var(--accent);
+}
+
+/* Colorful: lucide glyphs tinted per category. */
+.explorer-list[data-icon-theme='colorful'] .tone-default {
+  color: var(--text-faint);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-folder {
+  color: var(--ctp-sky);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-md {
+  color: var(--ctp-blue);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-image {
+  color: var(--ctp-green);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-pdf {
+  color: var(--ctp-red);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-code {
+  color: var(--ctp-yellow);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-data {
+  color: var(--ctp-peach);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-style {
+  color: var(--ctp-pink);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-media {
+  color: var(--ctp-mauve);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-archive {
+  color: var(--ctp-maroon);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-doc {
+  color: var(--ctp-sapphire);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-font {
+  color: var(--ctp-flamingo);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-db {
+  color: var(--ctp-teal);
+}
+.explorer-list[data-icon-theme='colorful'] .tone-lock {
+  color: var(--ctp-yellow);
+}
+
+.ex-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ex-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 5px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  outline: none;
+}

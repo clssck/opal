@@ -1,0 +1,638 @@
+import { isCanvasPath } from '@opal/core/modules'
+import {
+  ChevronDown,
+  ChevronRight,
+  FilePlus,
+  FileText,
+  FolderPlus,
+  Pencil,
+  SquareAxisVertical,
+  Trash as Trash2,
+} from '~/icons/lucide'
+import {
+  type Component,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onSettled,
+  Repeat,
+  Show,
+} from 'solid-js'
+import { buttonVariants } from '~/components/ui/buttonVariants'
+import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
+import { FileIcon } from '../icons/FileIcon'
+import { getIconTheme, loadIconTheme, resolveIconThemeId } from '../icons/registry'
+import type { PdfExportMode } from '../pdfExport'
+import {
+  activePath,
+  createFolderNote,
+  deleteEntry,
+  moveEntry,
+  notify,
+  openCreator,
+  openFile,
+  parentPath,
+  readNoteForExport,
+  renameEntry,
+  state,
+  toggleFolder,
+  vaultTree,
+} from '../store'
+import { flattenTree, folderNotePath } from '../tree'
+import type { TAbstractFile, TFolder } from '../types'
+import { ensureCanvasExt, nameOf } from '../vault/walk'
+import { ContextMenu, type MenuItem } from './ContextMenu'
+import { createExplorerVirtualizer, type ExplorerRowRef } from './createExplorerVirtualizer'
+import './Explorer.css'
+
+// Folder note per folder object. Tree snapshots share untouched folder objects, so
+// a discovery batch only recomputes the folders it actually replaced.
+const folderNoteCache = new WeakMap<TFolder, string | null>()
+
+function folderNoteOf(entry: TAbstractFile): string | null {
+  if (entry.kind !== 'folder') return null
+  const cached = folderNoteCache.get(entry)
+  if (cached !== undefined) return cached
+  const folderPath = entry.path
+  const primary = folderPath ? `${folderPath}/${nameOf(folderPath)}.md` : 'index.md'
+  const index = folderPath ? `${folderPath}/index.md` : null
+  let notePath: string | null = null
+  for (const child of entry.children) {
+    if (child.kind !== 'file') continue
+    if (child.path === primary) notePath = primary
+    else if (index && child.path === index && notePath === null) notePath = index
+  }
+  folderNoteCache.set(entry, notePath)
+  return notePath
+}
+
+export const Explorer: Component = () => {
+  let scrollEl: HTMLDivElement | undefined
+  const rows = createMemo(() => flattenTree(vaultTree(), state.expanded))
+  const active = createMemo(() => activePath())
+
+  const themeId = createMemo(() => resolveIconThemeId(state.settings.iconTheme))
+  const [iconTheme, setIconTheme] = createSignal(() => getIconTheme(themeId()))
+  createEffect(themeId, (id) => {
+    const loaded = loadIconTheme(id)
+    if (!(loaded instanceof Promise)) {
+      setIconTheme(loaded)
+      return
+    }
+    let current = true
+    void loaded.then(
+      (theme) => {
+        if (current) setIconTheme(theme)
+      },
+      () => {
+        // Keep the synchronous fallback if this theme could not be loaded.
+      },
+    )
+    return () => {
+      current = false
+    }
+  })
+
+  const [focused, setFocused] = createSignal<ExplorerRowRef | null>(null)
+  const [dragged, setDragged] = createSignal<ExplorerRowRef | null>(null)
+  const virtualizer = createExplorerVirtualizer(rows, () => scrollEl ?? null, focused, dragged)
+
+  // Reveal once per active note, after discovery/expansion makes its row
+  // available and the scroll area has dimensions. Do not yank the viewport
+  // back to the active note when the user later scrolls or collapses a folder.
+  const [reveal, setReveal] = createSignal(active)
+  createEffect(active, (path) => {
+    if (!path) return
+    const parts = path.split('/')
+    let prefix = ''
+    for (let i = 0; i < parts.length - 1; i++) {
+      prefix = prefix ? `${prefix}/${parts[i]}` : parts[i]
+      if (!state.expanded[prefix]) toggleFolder(prefix)
+    }
+  })
+  createEffect(
+    () => {
+      const path = reveal()
+      if (!path || !virtualizer.hasViewport()) return -1
+      const parent = parentPath(path)
+      const target = parent && folderNotePath(vaultTree(), parent) === path ? parent : path
+      return rows().findIndex((row) => row.entry.path === target)
+    },
+    (index) => {
+      if (index < 0) return
+      const frame = requestAnimationFrame(() => {
+        virtualizer.scrollToIndex(index, { align: 'auto' })
+        setReveal(null)
+      })
+      return () => cancelAnimationFrame(frame)
+    },
+  )
+
+  let focusRequest: string | null = null
+  const focusVisibleRow = (): void => {
+    if (focusRequest === null || !scrollEl) return
+    for (const row of scrollEl.querySelectorAll<HTMLElement>('.ex-row')) {
+      if (row.dataset.path !== focusRequest) continue
+      focusRequest = null
+      row.focus({ preventScroll: true })
+      return
+    }
+  }
+  createEffect(virtualizer.items, focusVisibleRow)
+
+  const focusRow = (index: number): void => {
+    const path = rows()[index]?.entry.path
+    if (path === undefined) return
+    focusRequest = path
+    setFocused({ path, index })
+    virtualizer.scrollToIndex(index, { align: 'auto' })
+    focusVisibleRow()
+  }
+
+  // --- context menu -------------------------------------------------------
+  const [menu, setMenu] = createSignal<{ x: number; y: number; items: MenuItem[] } | null>(null)
+
+  // --- inline rename ------------------------------------------------------
+  type Rename = { path: string; initial: string }
+  const [rename, setRename] = createSignal<Rename | null>(null)
+  let currentRename: Rename | null = null
+  const updateRename = (next: Rename | null): void => {
+    currentRename = next
+    setRename(next)
+  }
+
+  const startRename = (entry: TAbstractFile): void => {
+    setMenu(null)
+    updateRename({
+      path: entry.path,
+      initial:
+        entry.kind === 'file' && (entry.ext === 'md' || isCanvasPath(entry.path))
+          ? entry.basename
+          : entry.name,
+    })
+  }
+  const commitRename = (entry: TAbstractFile, value: string): void => {
+    if (currentRename?.path !== entry.path) return
+    updateRename(null)
+    const raw = value.trim()
+    if (!raw) return
+    let nextName = raw
+    if (entry.kind === 'file' && entry.ext === 'md' && !/\.md$/i.test(raw)) nextName = `${raw}.md`
+    else if (entry.kind === 'file' && isCanvasPath(entry.path)) nextName = ensureCanvasExt(raw)
+    const parent = parentPath(entry.path)
+    const to = parent ? `${parent}/${nextName}` : nextName
+    if (to !== entry.path) void renameEntry(entry.path, to)
+  }
+  const onRenameKey = (
+    event: KeyboardEvent,
+    entry: TAbstractFile,
+    input: HTMLInputElement,
+  ): void => {
+    event.stopPropagation()
+    if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+    event.preventDefault()
+    if (event.key === 'Enter') commitRename(entry, input.value)
+    else updateRename(null)
+    input.closest<HTMLElement>('.ex-row')?.focus({ preventScroll: true })
+  }
+
+  // --- delete -------------------------------------------------------------
+  const confirmDelete = (entry: TAbstractFile): void => {
+    setMenu(null)
+    const what =
+      entry.kind === 'folder'
+        ? `the folder "${entry.name}" and everything in it`
+        : `"${entry.name}"`
+    if (window.confirm(`Delete ${what}? This can't be undone.`)) void deleteEntry(entry.path)
+  }
+
+  const exportPdf = async (path: string, mode: PdfExportMode): Promise<void> => {
+    setMenu(null)
+    try {
+      const { content } = await readNoteForExport(path)
+      // Dynamic: the PDF stack (renderNote, KaTeX, highlight.js) loads only on export.
+      const { printNotePdf } = await import('../pdfExport')
+      await printNotePdf({
+        path,
+        content,
+        tree: vaultTree(),
+        mode,
+        modules: state.settings.modules,
+      })
+    } catch (err) {
+      notify(`Couldn't export ${path}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const pdfItems = (path: string): MenuItem[] => [
+    {
+      label: 'Export PDF (paginated)',
+      icon: FileText,
+      onSelect: () => void exportPdf(path, 'paginated'),
+    },
+    {
+      label: 'Export PDF (infinite scroll)',
+      icon: FileText,
+      onSelect: () => void exportPdf(path, 'scroll'),
+    },
+  ]
+
+  // --- context-menu builder ----------------------------------------------
+  const openMenu = (e: MouseEvent, entry: TAbstractFile): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    const folderNote = folderNoteOf(entry)
+    const items: MenuItem[] =
+      entry.kind === 'folder'
+        ? [
+            { label: 'New note', icon: FilePlus, onSelect: () => openCreator('note', entry.path) },
+            ...(state.settings.modules.canvas
+              ? [
+                  {
+                    label: 'New canvas',
+                    icon: SquareAxisVertical,
+                    onSelect: () => openCreator('canvas', entry.path),
+                  },
+                ]
+              : []),
+            {
+              label: 'New folder',
+              icon: FolderPlus,
+              onSelect: () => openCreator('folder', entry.path),
+            },
+            ...(folderNote
+              ? pdfItems(folderNote)
+              : [
+                  {
+                    label: 'Create folder note',
+                    icon: FileText,
+                    onSelect: () => void createFolderNote(entry.path),
+                  } as MenuItem,
+                ]),
+            { separator: true },
+            { label: 'Rename', icon: Pencil, onSelect: () => startRename(entry) },
+            { label: 'Delete', icon: Trash2, danger: true, onSelect: () => confirmDelete(entry) },
+          ]
+        : [
+            { label: 'Open', icon: FileText, onSelect: () => void openFile(entry.path) },
+            ...(entry.ext === 'md' ? pdfItems(entry.path) : []),
+            { separator: true },
+            { label: 'Rename', icon: Pencil, onSelect: () => startRename(entry) },
+            { label: 'Delete', icon: Trash2, danger: true, onSelect: () => confirmDelete(entry) },
+          ]
+    setMenu({ x: e.clientX, y: e.clientY, items })
+  }
+
+  const onRowClick = (entry: TAbstractFile): void => {
+    if (currentRename?.path === entry.path) return
+    if (entry.kind === 'folder') {
+      const note = folderNoteOf(entry)
+      if (note) void openFile(note)
+      else toggleFolder(entry.path)
+    } else {
+      void openFile(entry.path)
+    }
+  }
+
+  const onRowKey = (event: KeyboardEvent, entry: TAbstractFile, index: number): void => {
+    if (event.target !== event.currentTarget) return
+    switch (event.key) {
+      case 'Enter':
+      case ' ':
+        onRowClick(entry)
+        break
+      case 'ArrowUp':
+        focusRow(index - 1)
+        break
+      case 'ArrowDown':
+        focusRow(index + 1)
+        break
+      case 'Home':
+        focusRow(0)
+        break
+      case 'End':
+        focusRow(rows().length - 1)
+        break
+      case 'ArrowLeft':
+        if (entry.kind === 'folder' && state.expanded[entry.path]) toggleFolder(entry.path)
+        else {
+          const parent = parentPath(entry.path)
+          if (parent) focusRow(rows().findIndex((row) => row.entry.path === parent))
+        }
+        break
+      case 'ArrowRight':
+        if (entry.kind === 'folder') {
+          if (!state.expanded[entry.path]) toggleFolder(entry.path)
+          else if (rows()[index + 1]?.entry.path.startsWith(`${entry.path}/`)) focusRow(index + 1)
+        }
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+  }
+
+  // --- drag & drop --------------------------------------------------------
+  let dragPath: string | null = null
+  const [dropPath, setDropPath] = createSignal<string | null>(null)
+  const [rootDrop, setRootDrop] = createSignal(false)
+  let dropPathFrame: number | undefined
+  let dropTarget: string | null = null
+  let springTimer: number | undefined
+  let springFolder: string | null = null
+
+  const clearScheduledDropPath = (): void => {
+    if (dropPathFrame !== undefined) {
+      window.cancelAnimationFrame(dropPathFrame)
+      dropPathFrame = undefined
+    }
+    dropTarget = null
+  }
+  const clearDropTarget = (): void => {
+    clearScheduledDropPath()
+    setDropPath(null)
+  }
+  const scheduleDropPath = (path: string): void => {
+    dropTarget = path
+    if (dropPathFrame !== undefined) return
+    dropPathFrame = window.requestAnimationFrame(() => {
+      dropPathFrame = undefined
+      setDropPath(dropTarget)
+    })
+  }
+
+  const clearSpring = (): void => {
+    if (springTimer !== undefined) {
+      window.clearTimeout(springTimer)
+      springTimer = undefined
+    }
+    springFolder = null
+  }
+  // Spring-loaded folders: hovering a collapsed folder mid-drag expands it.
+  const scheduleSpring = (folderPath: string): void => {
+    if (springFolder === folderPath) return
+    clearSpring()
+    springFolder = folderPath
+    if (state.expanded[folderPath]) return
+    springTimer = window.setTimeout(() => {
+      if (springFolder === folderPath && !state.expanded[folderPath]) toggleFolder(folderPath)
+      springTimer = undefined
+    }, 650)
+  }
+
+  const canDrop = (from: string | null, folderPath: string): from is string =>
+    from !== null &&
+    folderPath !== from &&
+    !folderPath.startsWith(`${from}/`) &&
+    parentPath(from) !== folderPath
+
+  const onDragStart = (e: DragEvent, path: string, index: number): void => {
+    if (!e.dataTransfer) return
+    dragPath = path
+    setDragged({ path, index })
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', path)
+  }
+  const onDragEnd = (): void => {
+    dragPath = null
+    setDragged(null)
+    clearDropTarget()
+    setRootDrop(false)
+    clearSpring()
+  }
+  const onRowDragOver = (e: DragEvent, entry: TAbstractFile): void => {
+    if (entry.kind !== 'folder') return // files aren't drop targets; let it bubble to root
+    const from = dragPath
+    if (!canDrop(from, entry.path)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    scheduleDropPath(entry.path)
+    setRootDrop(false)
+    scheduleSpring(entry.path)
+  }
+  const onRowDragLeave = (e: DragEvent, path: string, row: HTMLElement): void => {
+    if (e.relatedTarget instanceof Node && row.contains(e.relatedTarget)) return
+    if (dropTarget === path) {
+      clearDropTarget()
+      clearSpring()
+    }
+  }
+  const onRowDrop = (e: DragEvent, entry: TAbstractFile): void => {
+    if (entry.kind !== 'folder') return
+    e.preventDefault()
+    e.stopPropagation()
+    const from = dragPath
+    onDragEnd()
+    if (canDrop(from, entry.path)) void moveEntry(from, entry.path)
+  }
+
+  const onRootDragOver = (e: DragEvent): void => {
+    const from = dragPath
+    if (from === null || parentPath(from) === '') return
+    if (e.target instanceof Element && e.target.closest('.ex-row')) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    setRootDrop(true)
+  }
+  const onRootDragLeave = (e: DragEvent): void => {
+    if (e.target === e.currentTarget) setRootDrop(false)
+  }
+  const onRootDrop = (e: DragEvent): void => {
+    const from = dragPath
+    onDragEnd()
+    if (from === null || parentPath(from) === '') return
+    if (e.target instanceof Element && e.target.closest('.ex-row')) return
+    e.preventDefault()
+    void moveEntry(from, '')
+  }
+
+  onSettled(() => () => {
+    clearSpring()
+    clearScheduledDropPath()
+  })
+
+  return (
+    <div class='explorer'>
+      <div class='explorer-head'>
+        <span class='explorer-title'>Files</span>
+        <span class='explorer-actions'>
+          <Tooltip>
+            <TooltipTrigger
+              class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+              aria-label='New note'
+              onClick={() => openCreator('note', '')}
+            >
+              <FilePlus size={16} />
+            </TooltipTrigger>
+            <TooltipContent>New note</TooltipContent>
+          </Tooltip>
+          <Show when={state.settings.modules.canvas}>
+            <Tooltip>
+              <TooltipTrigger
+                class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+                aria-label='New canvas'
+                onClick={() => openCreator('canvas', '')}
+              >
+                <SquareAxisVertical size={16} />
+              </TooltipTrigger>
+              <TooltipContent>New canvas</TooltipContent>
+            </Tooltip>
+          </Show>
+          <Tooltip>
+            <TooltipTrigger
+              class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+              aria-label='New folder'
+              onClick={() => openCreator('folder', '')}
+            >
+              <FolderPlus size={16} />
+            </TooltipTrigger>
+            <TooltipContent>New folder</TooltipContent>
+          </Tooltip>
+        </span>
+      </div>
+
+      <div
+        ref={scrollEl}
+        class={['explorer-list', { 'root-drop': rootDrop() }]}
+        role='tree'
+        aria-label='Files'
+        data-icon-theme={state.settings.iconTheme}
+        onDragOver={onRootDragOver}
+        onDragLeave={onRootDragLeave}
+        onDrop={onRootDrop}
+      >
+        <Show
+          when={rows().length > 0}
+          fallback={
+            <div class='ex-empty'>{vaultTree() ? 'This folder is empty' : 'No vault open'}</div>
+          }
+        >
+          <div class='ex-viewport' style={{ height: `${virtualizer.height()}px` }}>
+            <For each={virtualizer.items()} keyed={(row) => row.node.entry.path}>
+              {(row) => {
+                const entry = () => row().node.entry
+                const path = () => entry().path
+                const index = () => row().position.index
+                const isFolder = () => entry().kind === 'folder'
+                const expanded = () => !!state.expanded[path()]
+                const draft = () => {
+                  const value = rename()
+                  return value?.path === path() ? value : null
+                }
+                const label = () => {
+                  const en = entry()
+                  return en.kind === 'file' && en.ext === 'md' ? en.basename : en.name
+                }
+                return (
+                  <div
+                    class={[
+                      'ex-row',
+                      {
+                        // A folder without a note must not match "nothing open".
+                        active: isFolder()
+                          ? active() !== null && folderNoteOf(entry()) === active()
+                          : active() === path(),
+                        'drop-target': dropPath() === path(),
+                        dragging: dragged()?.path === path(),
+                      },
+                    ]}
+                    data-path={path()}
+                    role='treeitem'
+                    tabindex={0}
+                    aria-expanded={isFolder() ? (expanded() ? 'true' : 'false') : undefined}
+                    style={{
+                      transform: `translateY(${row().position.start}px)`,
+                      height: `${row().position.size}px`,
+                    }}
+                    draggable={draft() ? 'false' : 'true'}
+                    onFocusIn={() => {
+                      focusRequest = null
+                      setFocused({ path: path(), index: index() })
+                    }}
+                    onFocusOut={(e) => {
+                      if (
+                        e.relatedTarget instanceof Node &&
+                        e.currentTarget.contains(e.relatedTarget)
+                      )
+                        return
+                      const previous = path()
+                      setFocused((current) => (current?.path === previous ? null : current))
+                    }}
+                    onClick={() => onRowClick(entry())}
+                    onKeyDown={(e) => onRowKey(e, entry(), index())}
+                    onDblClick={(e) => {
+                      e.stopPropagation()
+                      startRename(entry())
+                    }}
+                    onContextMenu={(e) => openMenu(e, entry())}
+                    onDragStart={(e) => onDragStart(e, path(), index())}
+                    onDragEnd={onDragEnd}
+                    onDragOver={(e) => onRowDragOver(e, entry())}
+                    onDragLeave={(e) => onRowDragLeave(e, path(), e.currentTarget)}
+                    onDrop={(e) => onRowDrop(e, entry())}
+                  >
+                    <Repeat count={row().node.depth}>{() => <span class='ex-guide' />}</Repeat>
+                    <Show when={isFolder()} fallback={<span class='ex-chev-spacer' />}>
+                      <button
+                        type='button'
+                        class='ex-chev'
+                        tabindex={-1}
+                        aria-label={expanded() ? 'Collapse' : 'Expand'}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          toggleFolder(path())
+                        }}
+                      >
+                        <Show when={expanded()} fallback={<ChevronRight size={14} />}>
+                          <ChevronDown size={14} />
+                        </Show>
+                      </button>
+                    </Show>
+                    <Show
+                      when={entry().kind === 'file' && isCanvasPath(path())}
+                      fallback={
+                        <FileIcon entry={entry()} expanded={expanded()} theme={iconTheme()} />
+                      }
+                    >
+                      <SquareAxisVertical size={16} />
+                    </Show>
+                    <Show when={draft()} keyed fallback={<span class='ex-name'>{label()}</span>}>
+                      {(value) => (
+                        <input
+                          class='ex-rename'
+                          aria-label={`Rename ${label()}`}
+                          ref={(el) => {
+                            // The DOM owns the draft until commit. Row updates
+                            // (new indices, icons, etc.) must not reset typing.
+                            el.value = value.initial
+                            onSettled(() => {
+                              if (el.isConnected) {
+                                el.focus()
+                                el.select()
+                              }
+                            })
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          onDblClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => onRenameKey(e, entry(), e.currentTarget)}
+                          onBlur={(e) => commitRename(entry(), e.currentTarget.value)}
+                        />
+                      )}
+                    </Show>
+                  </div>
+                )
+              }}
+            </For>
+          </div>
+        </Show>
+      </div>
+
+      <Show when={menu()}>
+        {(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}
+      </Show>
+    </div>
+  )
+}

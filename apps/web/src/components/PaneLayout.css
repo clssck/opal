@@ -1,0 +1,232 @@
+/* Recursive split-pane layout. `.opal-panes` fills the shell body; a leaf
+   (`.opal-pane`) stacks its tab bar + controls over group-scoped editor/reading
+   content; a split (`.opal-split`) lays two children along one axis with a
+   pointer- and keyboard-operable separator. On narrow viewports only the active
+   pane renders, preceded by `.opal-pane-switcher` (the sidebar drawers live in
+   AppShell.css). */
+
+.opal-panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- Split container + separator -------------------------------------- */
+.opal-split {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.opal-split[data-orientation='horizontal'] {
+  flex-direction: row;
+}
+
+.opal-split[data-orientation='vertical'] {
+  flex-direction: column;
+}
+
+.opal-split-child {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.opal-split-separator {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  position: relative;
+  background: var(--border);
+  transition: background var(--dur) var(--ease);
+  z-index: 5;
+}
+
+.opal-split[data-orientation='horizontal'] > .opal-split-separator {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.opal-split[data-orientation='vertical'] > .opal-split-separator {
+  height: 1px;
+  cursor: row-resize;
+}
+
+/* Widen the pointer/hit target past the 1px seam without shifting layout. */
+.opal-split-separator::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.opal-split[data-orientation='horizontal'] > .opal-split-separator::before {
+  left: -3px;
+  right: -3px;
+}
+
+.opal-split[data-orientation='vertical'] > .opal-split-separator::before {
+  top: -3px;
+  bottom: -3px;
+}
+
+.opal-split-separator:hover {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.opal-split-separator:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+
+.opal-split.is-dragging {
+  user-select: none;
+}
+
+.opal-split.is-dragging[data-orientation='horizontal'] {
+  cursor: col-resize;
+}
+
+.opal-split.is-dragging[data-orientation='vertical'] {
+  cursor: row-resize;
+}
+
+/* ---- Pane leaf --------------------------------------------------------- */
+.opal-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Frame the active pane only when more than one is on screen — a lone pane needs
+   no focus affordance. */
+.opal-panes:has(.opal-split) .opal-pane.is-active-pane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  z-index: 4;
+}
+
+.opal-pane-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.opal-pane-bar .tab-strip-shell {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* The pane bar owns the full-width divider, so drop the strip's own edge. */
+  border-bottom: 0;
+}
+
+.opal-pane-controls {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  margin: 0 0 0 auto;
+}
+
+.opal-pane-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.opal-pane-control:hover:not(:disabled),
+.opal-pane-control:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+  outline: none;
+}
+
+.opal-pane-control:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.opal-pane-control:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.opal-pane-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ---- Narrow pane switcher --------------------------------------------- */
+.opal-pane-switcher {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.opal-pane-switch {
+  flex: 0 0 auto;
+  max-width: 45vw;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.85em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.opal-pane-switch:hover,
+.opal-pane-switch:focus-visible {
+  color: var(--text);
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.opal-pane-switch.active {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.opal-pane-switch:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+}

@@ -1,0 +1,265 @@
+import { emptyCanvas } from '@opal/canvas-ui/file'
+import {
+  CANVAS_EXTENSION,
+  isCanvasPath,
+  modules,
+  type ModuleId,
+  type ModuleSettings,
+  readModules,
+} from '@opal/core/modules'
+import { generateTocList, parseHeadings, TOC_BEGIN, TOC_END } from '@opal/core/toc'
+import { renderDiagram } from '@opal/diagrams'
+import { render } from '@solidjs/web'
+import {
+  type App,
+  FuzzySuggestModal,
+  MarkdownRenderChild,
+  Notice,
+  Plugin,
+  PluginSettingTab,
+  Setting,
+  type TFile,
+} from 'obsidian'
+import { CANVAS_VIEW, OpalCanvasView } from './canvas'
+import { createCanvasFile } from './vault'
+
+export default class OpalPlugin extends Plugin {
+  private moduleSettings = readModules(undefined)
+  private settingsWrites = Promise.resolve()
+  private running = false
+  private canvasRibbon?: HTMLElement
+  private canvasPicker?: CanvasPicker
+  private readonly diagrams = new Set<(enabled: boolean) => void>()
+
+  async onload() {
+    this.moduleSettings = readModules((await this.loadData())?.modules)
+    this.running = true
+
+    // Keep owning the extension when disabled: its source is never Markdown.
+    this.registerView(
+      CANVAS_VIEW,
+      (leaf) => new OpalCanvasView(leaf, () => this.running && this.moduleSettings.canvas),
+    )
+    this.registerExtensions([CANVAS_EXTENSION], CANVAS_VIEW)
+    this.canvasRibbon = this.addRibbonIcon('layout-dashboard', 'Open Opal canvas', () =>
+      this.showCanvasPicker(),
+    )
+    this.canvasRibbon.toggle(this.moduleSettings.canvas)
+
+    this.addCommand({
+      id: 'create-canvas',
+      name: 'Create Opal canvas',
+      checkCallback: (checking) => {
+        if (!this.moduleSettings.canvas) return false
+        if (!checking) void this.createCanvas()
+        return true
+      },
+    })
+
+    this.addCommand({
+      id: 'open-canvas',
+      name: 'Open Opal canvas',
+      checkCallback: (checking) => {
+        if (!this.moduleSettings.canvas) return false
+        if (!checking) this.showCanvasPicker()
+        return true
+      },
+    })
+
+    this.addCommand({
+      id: 'insert-toc',
+      name: 'Insert table of contents',
+      editorCheckCallback: (checking, editor, view) => {
+        if (!this.moduleSettings.toc || !view.file) return false
+        if (checking) return true
+        const headings = parseHeadings(editor.getValue())
+        if (!headings.length) {
+          new Notice('This note has no headings.')
+          return true
+        }
+        const list = generateTocList(headings, view.file.basename)
+        const line = editor.getCursor().line
+        editor.replaceRange(`${TOC_BEGIN}\n${list}\n${TOC_END}\n`, { line, ch: 0 })
+        return true
+      },
+    })
+
+    this.addSettingTab(
+      new OpalSettingsTab(
+        this,
+        () => this.moduleSettings,
+        (id, value) => this.setModule(id, value),
+      ),
+    )
+
+    // Obsidian already owns `mermaid`. Opt in to Pele without replacing it.
+    this.registerMarkdownCodeBlockProcessor('opal-mermaid', (source, el, context) => {
+      let dispose: (() => void) | undefined
+      const update = (enabled: boolean) => {
+        dispose?.()
+        dispose = undefined
+        el.empty()
+        el.toggleClass('opal-diagram', enabled)
+        if (!enabled) {
+          el.createEl('pre').createEl('code', { text: source })
+          return
+        }
+        dispose = render(() => {
+          try {
+            const { svg } = renderDiagram(source)
+            const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml')
+            if (parsed.documentElement.localName !== 'svg')
+              throw new Error('Invalid diagram output')
+            return parsed.documentElement
+          } catch (error) {
+            const message = el.ownerDocument.createElement('p')
+            message.textContent = error instanceof Error ? error.message : 'Invalid diagram'
+            const code = el.ownerDocument.createElement('pre')
+            code.textContent = source
+            return [message, code]
+          }
+        }, el)
+      }
+
+      // A pane can discard one block without unloading the plugin or the note.
+      const block = new MarkdownRenderChild(el)
+      context.addChild(block)
+      this.diagrams.add(update)
+      block.register(() => {
+        dispose?.()
+        this.diagrams.delete(update)
+      })
+      update(this.moduleSettings.diagrams)
+    })
+  }
+
+  onunload() {
+    this.running = false
+    this.canvasPicker?.close()
+    this.refreshCanvases(false)
+    for (const update of this.diagrams) update(false)
+    this.diagrams.clear()
+  }
+
+  private setModule(id: ModuleId, value: boolean) {
+    if (this.moduleSettings[id] === value) return
+    const modules = (this.moduleSettings = { ...this.moduleSettings, [id]: value })
+    if (id === 'canvas') {
+      this.canvasRibbon?.toggle(value)
+      if (!value) this.canvasPicker?.close()
+      this.refreshCanvases(value)
+    } else if (id === 'diagrams') {
+      for (const update of this.diagrams) update(value)
+    }
+
+    this.settingsWrites = this.settingsWrites
+      .then(() => this.saveData({ modules }))
+      .catch(() => {
+        new Notice('Could not save your Opal settings.')
+      })
+  }
+
+  private refreshCanvases(enabled: boolean) {
+    for (const leaf of this.app.workspace.getLeavesOfType(CANVAS_VIEW)) {
+      if (leaf.view instanceof OpalCanvasView) leaf.view.refreshModule(enabled)
+    }
+  }
+
+  private showCanvasPicker() {
+    if (!this.running || !this.moduleSettings.canvas || this.canvasPicker) return
+    const picker = new CanvasPicker(
+      this.app,
+      (file) => {
+        if (file) void this.openCanvas(file)
+        else void this.createCanvas()
+      },
+      () => {
+        this.canvasPicker = undefined
+      },
+    )
+    this.canvasPicker = picker
+    picker.open()
+  }
+
+  private async createCanvas() {
+    if (!this.running || !this.moduleSettings.canvas) return
+    try {
+      const title = 'Untitled canvas'
+      const source = this.app.workspace.getActiveFile()?.path ?? ''
+      const folder = this.app.fileManager.getNewFileParent(source)
+      const file = await createCanvasFile(this.app, folder.path, title, emptyCanvas())
+      await this.openCanvas(file)
+    } catch (error) {
+      new Notice(`Could not create an Opal canvas. ${error instanceof Error ? error.message : ''}`)
+    }
+  }
+
+  private async openCanvas(file: TFile) {
+    if (!this.running || !this.moduleSettings.canvas || !isCanvasPath(file.path)) return
+    try {
+      const { workspace } = this.app
+      const open = workspace
+        .getLeavesOfType(CANVAS_VIEW)
+        .find((leaf) => leaf.view instanceof OpalCanvasView && leaf.view.file === file)
+      if (open) await workspace.revealLeaf(open)
+      else
+        await workspace.getLeaf('tab').setViewState({
+          type: CANVAS_VIEW,
+          state: { file: file.path },
+          active: true,
+        })
+    } catch (error) {
+      new Notice(`Could not open ${file.path}. ${error instanceof Error ? error.message : ''}`)
+    }
+  }
+}
+
+class CanvasPicker extends FuzzySuggestModal<TFile | null> {
+  constructor(
+    app: App,
+    private readonly choose: (file: TFile | null) => void,
+    private readonly closed: () => void,
+  ) {
+    super(app)
+    this.setPlaceholder('Open or create an Opal canvas')
+  }
+
+  getItems() {
+    return [null, ...this.app.vault.getFiles().filter((file) => isCanvasPath(file.path))]
+  }
+
+  getItemText(file: TFile | null) {
+    return file?.path ?? 'Create new Opal canvas'
+  }
+
+  onChooseItem(file: TFile | null) {
+    this.choose(file)
+  }
+
+  onClose() {
+    super.onClose()
+    this.closed()
+  }
+}
+
+class OpalSettingsTab extends PluginSettingTab {
+  constructor(
+    plugin: OpalPlugin,
+    private readonly read: () => ModuleSettings,
+    private readonly change: (id: ModuleId, value: boolean) => void,
+  ) {
+    super(plugin.app, plugin)
+  }
+
+  display() {
+    this.containerEl.empty()
+    for (const { id, name, description } of modules) {
+      new Setting(this.containerEl)
+        .setName(name)
+        .setDesc(description)
+        .addToggle((toggle) =>
+          toggle.setValue(this.read()[id]).onChange((value) => this.change(id, value)),
+        )
+    }
+  }
+}

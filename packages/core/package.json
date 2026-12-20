@@ -1,0 +1,15 @@
+{
+  "name": "@opal/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./dataview": "./src/dataview/index.ts",
+    "./frontmatter": "./src/frontmatter.ts",
+    "./modules": "./src/modules.ts",
+    "./ngram": "./src/ngram.ts",
+    "./tasks": "./src/tasks.ts",
+    "./toc": "./src/toc.ts",
+    "./waypoint": "./src/waypoint.ts",
+    "./waypoint-membership": "./src/waypointMembership.ts"
+  }
+}
