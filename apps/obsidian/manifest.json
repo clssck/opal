@@ -3,7 +3,7 @@
   "name": "Opal",
   "version": "0.1.0",
   "minAppVersion": "1.5.7",
-  "description": "Edit Markdown tables and architecture canvases, calculate formulas, complete words locally, expand YAML snippets, render diagrams and insert linked tables of contents.",
+  "description": "Format notes with an editing toolbar, edit Markdown tables and canvases, calculate formulas, complete words locally, expand snippets, render diagrams and insert tables of contents.",
   "author": "clssck",
   "isDesktopOnly": false
 }

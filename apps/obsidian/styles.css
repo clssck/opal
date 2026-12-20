@@ -50,6 +50,66 @@
   color: var(--text-normal);
 }
 
+.cm-panels:has(> .opal-editing-toolbar) {
+  flex-shrink: 0;
+  max-block-size: 35%;
+  overflow: auto;
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border);
+}
+
+.opal-editing-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-2) var(--size-4-1);
+  padding: var(--size-4-1) var(--size-4-2);
+  background: var(--background-primary);
+}
+
+.opal-toolbar-group {
+  display: flex;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-1);
+}
+
+.opal-toolbar-group + .opal-toolbar-group {
+  padding-inline-start: var(--size-4-1);
+  border-inline-start: 1px solid var(--background-modifier-border);
+}
+
+.opal-editing-toolbar button.clickable-icon {
+  width: 28px;
+  height: 28px;
+  padding: var(--size-4-1);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  --icon-size: 16px;
+}
+
+.opal-editing-toolbar button[aria-pressed='true'] {
+  background: var(--background-modifier-hover);
+  color: var(--text-accent);
+  box-shadow: inset 0 -2px currentColor;
+}
+
+.opal-editing-toolbar button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.opal-editing-toolbar button:disabled {
+  opacity: 0.45;
+}
+
+.markdown-source-view.mod-cm6 .cm-scroller.opal-zoom {
+  --font-text-size: var(--opal-note-size);
+  font-size: var(--opal-note-size);
+}
+
 .opal-snippets-input {
   width: 100%;
   min-height: 12em;

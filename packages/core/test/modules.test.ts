@@ -6,13 +6,21 @@ test('partial or invalid settings do not disable unrelated modules', () => {
     canvas: false,
     diagrams: true,
     tables: true,
+    toolbar: true,
     toc: true,
   })
-  expect(readModules(null)).toEqual({ canvas: true, diagrams: true, tables: true, toc: true })
+  expect(readModules(null)).toEqual({
+    canvas: true,
+    diagrams: true,
+    tables: true,
+    toolbar: true,
+    toc: true,
+  })
   expect(readModules({ toc: false, diagrams: false, tables: false })).toEqual({
     canvas: true,
     diagrams: false,
     tables: false,
+    toolbar: true,
     toc: false,
   })
 })

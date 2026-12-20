@@ -8,6 +8,7 @@ import {
   createEffect,
   createMemo,
   createRoot,
+  createSignal,
   onSettled,
   Show,
   untrack,
@@ -159,12 +160,18 @@ createRoot(() => {
   )
 })
 
+// A cached tab can move between panes. Rebind its listener and editability to
+// the receiving pane instead of publishing updates to the pane it left.
+const listenerCompartment = new Compartment()
+const editableCompartment = new Compartment()
+
 // CodeMirror 6 editor: Catppuccin syntax theme, wikilink autocomplete, live
 // autosave through setDocContent, and external-edit conflict resolution.
 export const EditorPane: Component<{ group?: string }> = (props) => {
   const group = (): string => props.group ?? state.activePaneId
   let host: HTMLDivElement | undefined
   let view: EditorView | undefined
+  const [toolbarState, setToolbarState] = createSignal<EditorState>()
   // True while the doc is replaced programmatically (file switch / disk reload),
   // so the update listener doesn't echo that change back into the store.
   let applyingExternal = false
@@ -179,7 +186,6 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
   let codeLanguageFrame = 0
   let mergeInput: HTMLTextAreaElement | undefined
   const markdownCompartment = new Compartment()
-  const editableCompartment = new Compartment()
   // 'live' mode layers Live Preview decorations + the proportional reading font
   // onto the SAME EditorState; 'source' stays raw monospace. Both ride their own
   // Compartments so switching mode only reconfigures (no state recreation), so
@@ -191,6 +197,19 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
   let livePreviewLoadVersion = 0
   let codeLanguages: readonly LanguageDescription[] = []
   let codeLanguageLoadVersion = 0
+
+  const toolbarView = (): EditorView | undefined => {
+    const groupId = group()
+    const tab = activeTab(groupId)
+    if (
+      tab &&
+      groupId === currentGroupId &&
+      state.session?.vaultId === currentVaultId &&
+      tab.id === currentTabId &&
+      tab.path === currentPath
+    )
+      return view
+  }
 
   const configuration = createMemo<EditorConfiguration>(() => ({
     live: state.mode === 'live',
@@ -324,6 +343,27 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     viewCaptureTimer = window.setTimeout(captureView, 80)
   }
 
+  const paneListener = EditorView.updateListener.of((update) => {
+    if (update.docChanged && !applyingExternal && currentPath) {
+      const text = docText(update.state.doc)
+      const document = documentForPath(currentPath)
+      const previousContent = lastContent
+      // Mark this change as local so the store -> editor effect skips the echo.
+      lastContent = text
+      if (!document || !setDocContent(currentPath, text, document.revision)) {
+        lastContent = previousContent
+      }
+    }
+    if (update.selectionSet || update.docChanged) scheduleViewCapture()
+    if (
+      update.docChanged ||
+      (update.selectionSet && !update.startState.selection.eq(update.state.selection)) ||
+      update.startState.readOnly !== update.state.readOnly ||
+      update.startState.facet(EditorView.editable) !== update.state.facet(EditorView.editable)
+    )
+      setToolbarState(update.state)
+  })
+
   // The editor's full config. Rebuilt (with the current flavor) whenever we
   // create a fresh EditorState so each note gets its own undo history.
   const buildExtensions = ({ live, flavor, editable }: EditorConfiguration) => [
@@ -357,19 +397,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
         return true
       },
     }),
-    EditorView.updateListener.of((update) => {
-      if (update.docChanged && !applyingExternal && currentPath) {
-        const text = docText(update.state.doc)
-        const document = documentForPath(currentPath)
-        const previousContent = lastContent
-        // Mark this change as local so the store -> editor effect skips the echo.
-        lastContent = text
-        if (!document || !setDocContent(currentPath, text, document.revision)) {
-          lastContent = previousContent
-        }
-      }
-      if (update.selectionSet || update.docChanged) scheduleViewCapture()
-    }),
+    listenerCompartment.of(paneListener),
   ]
 
   onSettled(() => {
@@ -395,6 +423,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
         extensions: buildExtensions(configuration()),
       }),
     })
+    setToolbarState(view.state)
     lastContent = content
     view.scrollDOM.scrollTop = tab?.view.scrollTop ?? 0
     view.scrollDOM.addEventListener('scroll', scheduleViewCapture, { passive: true })
@@ -414,6 +443,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
       view?.scrollDOM.removeEventListener('scroll', scheduleViewCapture)
       view?.destroy()
       view = undefined
+      setToolbarState(undefined)
     }
   })
 
@@ -468,6 +498,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
             ),
             fontCompartment.reconfigure(editorFont(config.live)),
             editableCompartment.reconfigure(EditorView.editable.of(config.editable)),
+            listenerCompartment.reconfigure(paneListener),
           ])
           // Restoring a completion session asks its providers for a fresh snapshot.
           // Their results belong to CodeMirror, not to the document-sync effect.
@@ -484,6 +515,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
             }),
           )
         }
+        setToolbarState(editorView.state)
         lastContent = content
         applyingExternal = false
         scrollRestoreFrame = requestAnimationFrame(() => {
@@ -564,7 +596,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
 
   return (
     <div class='editor'>
-      <EditorToolbar getView={() => view} />
+      <EditorToolbar editorState={toolbarState()} getView={toolbarView} />
       <Show when={activeDocument(group())?.conflict}>
         {(conflict) => {
           const path = () => activePath(group()) ?? ''

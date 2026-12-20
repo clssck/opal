@@ -5,6 +5,7 @@
   "exports": {
     "./completion": "./src/completion.ts",
     "./dataview": "./src/dataview/index.ts",
+    "./format": "./src/format.ts",
     "./frontmatter": "./src/frontmatter.ts",
     "./modules": "./src/modules.ts",
     "./ngram": "./src/ngram.ts",
@@ -12,6 +13,7 @@
     "./tables": "./src/tables.ts",
     "./tasks": "./src/tasks.ts",
     "./toc": "./src/toc.ts",
+    "./toolbar": "./src/toolbar.ts",
     "./waypoint": "./src/waypoint.ts",
     "./waypoint-membership": "./src/waypointMembership.ts"
   },

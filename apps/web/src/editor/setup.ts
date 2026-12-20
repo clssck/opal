@@ -25,10 +25,10 @@ import {
   snippetCompletions,
   vaultWordCompletions,
 } from '@opal/core/completion'
+import { applyFormat, canFormat, type FormatAction } from '@opal/core/format'
 import { tableKeymap } from '@opal/core/tables'
 import { getMetadata, notify, state } from '../store'
 import { docText } from './docText'
-import { applyFormat, type FormatAction } from './format'
 import { wikilinkCompletions, wikilinkTrigger } from './wikilink'
 
 // Editor formatting shortcuts (Obsidian parity): Mod+B/I/K apply the same wrap/
@@ -38,6 +38,7 @@ import { wikilinkCompletions, wikilinkTrigger } from './wikilink'
 const formatBinding = (key: string, action: FormatAction): KeyBinding => ({
   key,
   run: (view) => {
+    if (state.editorMutationFrozen || !canFormat(view)) return false
     applyFormat(view, action)
     return true
   },

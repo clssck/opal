@@ -21,13 +21,16 @@ import {
   type TFile,
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
+import { sourceFocus } from './editor'
 import { registerTables } from './tables'
+import { registerToolbar } from './toolbar'
 import { createUniqueFile } from './vault'
 import { Writing } from './writing'
 
 export default class OpalPlugin extends Plugin {
   private moduleSettings = readModules(undefined)
   private writing!: Writing
+  private refreshToolbar!: () => void
   private settingsWrites = Promise.resolve()
   private running = false
   private canvasRibbon?: HTMLElement
@@ -38,8 +41,10 @@ export default class OpalPlugin extends Plugin {
     const saved = await this.loadData()
     this.moduleSettings = readModules(saved?.modules)
     this.running = true
+    this.registerEditorExtension(sourceFocus)
     // Table navigation must run before Writing's pending-completion Tab guard.
     registerTables(this, () => this.running && this.moduleSettings.tables)
+    this.refreshToolbar = registerToolbar(this, () => this.moduleSettings)
     this.writing = new Writing(this, saved?.writing, () => this.persistSettings())
 
     // Keep owning the extension when disabled: its source is never Markdown.
@@ -158,6 +163,8 @@ export default class OpalPlugin extends Plugin {
       this.refreshCanvases(value)
     } else if (id === 'diagrams') {
       for (const update of this.diagrams) update(value)
+    } else if (id === 'toolbar' || (id === 'tables' && this.moduleSettings.toolbar)) {
+      this.refreshToolbar()
     }
 
     this.persistSettings()

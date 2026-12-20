@@ -7,6 +7,8 @@ import { Slider } from '~/components/ui/slider'
 import { ICON_THEME_OPTIONS } from '../icons/ids'
 import {
   ACCENT_OPTIONS,
+  FONT_MAX,
+  FONT_MIN,
   FONT_OPTIONS,
   type SettingsWindowBounds,
   TAB_CLOSE_BEHAVIORS,
@@ -608,8 +610,8 @@ export const Settings: Component = () => {
                 <Slider
                   class='settings-slider'
                   aria-label={['Font size']}
-                  min={12}
-                  max={22}
+                  min={FONT_MIN}
+                  max={FONT_MAX}
                   step={1}
                   value={[state.settings.fontSize]}
                   onValueChange={({ value }) => setSetting('fontSize', value[0])}

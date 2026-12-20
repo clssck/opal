@@ -1,41 +1,44 @@
 .editor-toolbar {
   display: flex;
-  align-items: center;
-  gap: 2px;
   flex: 0 0 auto;
-  padding: 4px 8px;
+  max-block-size: min(35%, 108px);
+  overflow: auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  padding: 4px 6px;
   background: var(--bg);
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
+  border-block-end: 1px solid var(--border);
 }
 
 .editor-toolbar-group {
   display: flex;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 
-.editor-toolbar-group + .editor-toolbar-group {
-  margin-left: 6px;
-  padding-left: 6px;
-  border-left: 1px solid var(--border);
+.editor-toolbar-button[aria-pressed='true'] {
+  position: relative;
+  background: var(--surface);
+  color: var(--text);
 }
 
-@media (max-width: 430px) {
-  .editor-toolbar,
-  .editor-toolbar-group {
-    gap: 0;
-  }
-
-  .editor-toolbar-group + .editor-toolbar-group {
-    margin-left: 2px;
-    padding-left: 2px;
-  }
+.editor-toolbar-button[aria-pressed='true']::after {
+  position: absolute;
+  inset-block-end: 3px;
+  inset-inline: 8px;
+  border-block-end: 2px solid currentColor;
+  border-radius: 2px;
+  content: '';
+  pointer-events: none;
 }
 
 .editor-toolbar-size {
-  min-width: 2.5ch;
+  min-inline-size: 2.5ch;
   text-align: center;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }

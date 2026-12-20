@@ -429,7 +429,7 @@ const WIKILINK = /!?\[\[([^\]\n]+)\]\]/g
 // Standard markdown links/images [t](url) / ![a](url): collected (not styled —
 // live mode shows them raw) so a "#frag" in the destination is not pilled as a
 // tag, matching the reading view (its link rule consumes the destination).
-const MD_LINK = /!?\[[^\]\n]*\]\([^)\n]*\)/g
+const MD_LINK = /!?\[(?:\\.|[^\]\\\n])*\](\([^)\n]*\))/g
 // Two-char paired delimiters the grammar misses: ==highlight==, ~~strike~~.
 const HIGHLIGHT = /==([^=\n]+)==/g
 const STRIKE = /~~([^~\n]+)~~/g
@@ -701,7 +701,7 @@ function scanInline(
   while (mdLink) {
     // Exclude only the (destination); tags in the link TEXT still pill, matching
     // the reading view (which parses inline content, tags included, in link text).
-    const open = mdLink[0].indexOf('](') + 1
+    const open = mdLink[0].length - mdLink[1].length
     const matchStart = from + mdLink.index
     linkRanges.push({ from: matchStart + open, to: matchStart + mdLink[0].length })
     mdLink = MD_LINK.exec(text)

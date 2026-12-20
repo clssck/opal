@@ -2,7 +2,7 @@
 /** @jsxImportSource @solidjs/web */
 
 import { undo } from '@codemirror/commands'
-import { StateEffect } from '@codemirror/state'
+import { EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { render } from '@solidjs/web'
 import { type Component, createSignal, createStore, flush } from 'solid-js'
@@ -38,6 +38,7 @@ const [mockState, setMockState] = createStore({
   editorMutationFrozen: false,
   flavor: 'mocha' as const,
   mode: 'source' as const,
+  settings: { fontSize: 15, modules: { tables: true, toolbar: true } },
   session: {
     vaultId: 'editor-sync-test',
     workspace: {
@@ -101,6 +102,8 @@ beforeAll(async () => {
     commitCreatedFiles: vi.fn(),
     documentForPath: (documentPath: string) => (documentPath === path ? mockDocument() : null),
     getAdapter: () => null,
+    notify: vi.fn(),
+    openTablePalette: vi.fn(),
     overwriteConflict: vi.fn(),
     reloadFromDisk: vi.fn(),
     setDocContent: (documentPath: string, nextContent: string, expectedRevision: number) => {
@@ -109,12 +112,12 @@ beforeAll(async () => {
       publishDocument(documentPath, nextContent)
       return true
     },
+    setSetting: vi.fn(),
     state: mockState,
     updateTabView: vi.fn(),
     useRecoveredDraft: vi.fn(),
     vaultTree: () => null,
   }))
-  vi.doMock('../src/components/EditorToolbar', () => ({ EditorToolbar: () => null }))
   // Dynamic import is required so the non-hoisted store mock owns the component boundary.
   ;({ EditorPane } = await import('../src/components/EditorPane'))
 })
@@ -123,6 +126,7 @@ beforeEach(() => {
   const nextDocument = { ...documentSession }
   setMockState((draft) => {
     draft.activePaneId = 'main'
+    draft.settings.modules.toolbar = true
     draft.session = {
       vaultId: 'editor-sync-test',
       workspace: {
@@ -151,8 +155,76 @@ beforeEach(() => {
 })
 
 afterAll(() => {
-  vi.doUnmock('../src/components/EditorToolbar')
   vi.doUnmock('../src/store')
+})
+
+describe('EditorPane formatting toolbar', () => {
+  it('updates pressed state from the selection and remains tabbable when edits are disabled', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <EditorPane group='main' />, root)
+    const button = (label: string) => {
+      const match = root.querySelector<HTMLButtonElement>(
+        `[role="toolbar"] button[aria-label="${label}"]`,
+      )
+      assert(match)
+      return match
+    }
+
+    try {
+      await vi.waitFor(() => expect(root.querySelector('.cm-editor')).not.toBeNull())
+      const editor = root.querySelector<HTMLElement>('.cm-editor')
+      assert(editor)
+      const view = EditorView.findFromDOM(editor)
+      assert(view)
+      expect(button('Heading 2').getAttribute('aria-pressed')).toBe('true')
+
+      const anchor = content.indexOf('Paragraph')
+      view.dispatch({ selection: { anchor, head: anchor + 'Paragraph'.length } })
+      flush()
+      expect(button('Heading 2').getAttribute('aria-pressed')).toBe('false')
+      const bold = button('Bold')
+      const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      bold.dispatchEvent(mouseDown)
+      expect(mouseDown.defaultPrevented).toBe(true)
+      bold.click()
+      flush()
+      expect(bold.getAttribute('aria-pressed')).toBe('true')
+      expect(
+        view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to),
+      ).toBe('Paragraph')
+
+      setMockState((draft) => {
+        draft.settings.modules.toolbar = false
+      })
+      flush()
+      expect(root.querySelector('[role="toolbar"]')).toBeNull()
+      setMockState((draft) => {
+        draft.settings.modules.toolbar = true
+      })
+      flush()
+      expect(button('Bold').getAttribute('aria-pressed')).toBe('true')
+
+      view.contentDOM.blur()
+      view.dispatch({ effects: StateEffect.appendConfig.of(EditorState.readOnly.of(true)) })
+      flush()
+      expect(button('Bold').disabled).toBe(true)
+      const zoomOut = button('Decrease font size')
+      const zoomIn = button('Increase font size')
+      expect(zoomOut.tabIndex).toBe(0)
+      zoomOut.focus()
+      zoomOut.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      flush()
+      expect(document.activeElement).toBe(zoomIn)
+      expect(zoomIn.tabIndex).toBe(0)
+      expect(zoomOut.tabIndex).toBe(-1)
+      zoomIn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(document.activeElement).toBe(view.contentDOM)
+    } finally {
+      dispose()
+      root.remove()
+    }
+  })
 })
 
 describe('EditorPane content synchronization', () => {

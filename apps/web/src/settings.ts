@@ -13,6 +13,9 @@ import type { CatppuccinColor } from './theme/catppuccin'
 // and persisted locally. No remote/web fonts — only system stacks or a name the
 // user types, keeping the privacy guarantee intact.
 
+export const FONT_MIN = 12
+export const FONT_MAX = 22
+
 export const ACCENT_OPTIONS = [
   'default',
   'mauve',
@@ -140,7 +143,7 @@ const OpalSettingsSchema = v.object({
   ),
   fontSize: v.optional(
     v.fallback(
-      v.pipe(v.number(), v.finite(), v.integer(), v.minValue(12), v.maxValue(22)),
+      v.pipe(v.number(), v.finite(), v.integer(), v.minValue(FONT_MIN), v.maxValue(FONT_MAX)),
       DEFAULT_SETTINGS.fontSize,
     ),
     DEFAULT_SETTINGS.fontSize,

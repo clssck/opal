@@ -1,57 +1,23 @@
-import { EditorView, ViewPlugin } from '@codemirror/view'
+import { EditorView } from '@codemirror/view'
 import {
   canRunTable,
   isTableDraft,
   runTable,
+  type TableAction,
   tableCommands,
   tableCsv,
   tableKeymap,
 } from '@opal/core/tables'
 import {
-  editorEditorField,
-  editorInfoField,
   editorLivePreviewField,
   MarkdownView,
+  Menu,
   Notice,
   type Plugin,
   type TFile,
 } from 'obsidian'
+import { editableFile, hasVisibleSource } from './editor'
 import { createUniqueFile } from './vault'
-
-// The palette temporarily steals focus. Remember whether the Markdown source or
-// a widget was active so a command cannot edit the table at a stale host caret.
-const sourceFocus = ViewPlugin.fromClass(
-  class {
-    current: boolean
-
-    private readonly focus = (event: FocusEvent) => {
-      this.current = event.target === this.view.contentDOM
-    }
-
-    constructor(private readonly view: EditorView) {
-      const active = view.root.activeElement
-      this.current = !view.dom.contains(active) || active === view.contentDOM
-      view.dom.addEventListener('focusin', this.focus, true)
-    }
-
-    destroy() {
-      this.view.dom.removeEventListener('focusin', this.focus, true)
-    }
-  },
-)
-
-function editableFile(view: EditorView) {
-  const { state } = view
-  if (
-    state.field(editorEditorField, false) !== view ||
-    view.dom.parentElement?.closest('.cm-editor') ||
-    state.readOnly ||
-    !state.facet(EditorView.editable) ||
-    view.composing
-  )
-    return
-  return state.field(editorInfoField, false)?.file
-}
 
 function paneEditor(pane: MarkdownView) {
   // Obsidian calls both editing modes 'source'; the CM field distinguishes them.
@@ -59,17 +25,6 @@ function paneEditor(pane: MarkdownView) {
   const dom = pane.contentEl.querySelector<HTMLElement>('.cm-editor')
   const view = dom && EditorView.findFromDOM(dom)
   if (view && editableFile(view) === pane.file) return view
-}
-
-function hasVisibleSource(view: EditorView) {
-  const { head } = view.state.selection.main
-  const { from, to } = view.state.doc.lineAt(head)
-  return view.visibleRanges.some(
-    (range) =>
-      range.from <= head &&
-      head <= range.to &&
-      (from === to || (range.from < to && range.to > from)),
-  )
 }
 
 async function saveCsv(plugin: Plugin, file: TFile, csv: string) {
@@ -88,11 +43,45 @@ async function saveCsv(plugin: Plugin, file: TFile, csv: string) {
   }
 }
 
+const notify = (message: string) => new Notice(message)
+
+function execute(plugin: Plugin, view: EditorView, id: TableAction) {
+  const file = editableFile(view)
+  if (!file || !hasVisibleSource(view)) return false
+  if (id !== 'csv') return runTable(view, id, notify)
+  const csv = tableCsv(view)
+  if (csv === null) return false
+  void saveCsv(plugin, file, csv)
+  return true
+}
+
+export function tableTools(plugin: Plugin, view: EditorView, button: HTMLElement) {
+  if (canRunTable(view, 'insert')) {
+    if (execute(plugin, view, 'insert')) view.focus()
+    return
+  }
+  const commands = tableCommands.filter(({ id }) => canRunTable(view, id))
+  if (!commands.length) {
+    notify('Place the cursor in a Markdown table or on a line where you want to insert one.')
+    return
+  }
+  const menu = new Menu().setUseNativeMenu(false).setNoIcon()
+  const file = editableFile(view)
+  for (const { id, label } of commands) {
+    menu.addItem((item) =>
+      item.setTitle(label).onClick(() => {
+        if (!button.isConnected || editableFile(view) !== file) return
+        if (execute(plugin, view, id)) view.focus()
+      }),
+    )
+  }
+  const { left, bottom } = button.getBoundingClientRect()
+  menu.showAtPosition({ x: left, y: bottom }, button.ownerDocument)
+}
+
 export function registerTables(plugin: Plugin, enabled: () => boolean) {
   const { workspace } = plugin.app
-  const notify = (message: string) => new Notice(message)
-  plugin.registerEditorExtension([
-    sourceFocus,
+  plugin.registerEditorExtension(
     tableKeymap((view) => {
       if (!enabled() || !view.hasFocus || !editableFile(view)) return false
       // Native Live Preview owns its widgets; Opal can still finish a raw pipe header.
@@ -101,7 +90,7 @@ export function registerTables(plugin: Plugin, enabled: () => boolean) {
         (isTableDraft(view) && hasVisibleSource(view))
       )
     }, notify),
-  ])
+  )
 
   for (const { id, label } of tableCommands) {
     plugin.addCommand({
@@ -112,15 +101,8 @@ export function registerTables(plugin: Plugin, enabled: () => boolean) {
         const pane = workspace.getActiveViewOfType(MarkdownView)
         if (!pane?.file || pane.editor !== editor) return false
         const view = paneEditor(pane)
-        if (!view?.plugin(sourceFocus)?.current) return false
-        if (view.state.field(editorLivePreviewField, false) && !hasVisibleSource(view)) return false
-        if (!canRunTable(view, id)) return false
-        if (checking) return true
-        if (id !== 'csv') return runTable(view, id, notify)
-        const csv = tableCsv(view)
-        if (csv === null) return false
-        void saveCsv(plugin, pane.file, csv)
-        return true
+        if (!view || !hasVisibleSource(view) || !canRunTable(view, id)) return false
+        return checking || execute(plugin, view, id)
       },
     })
   }
