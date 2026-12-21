@@ -6,3 +6,4 @@ dist-ssr
 .vite
 *.tsbuildinfo
 .cache/asset-sources/
+tools/e2e/test-results/

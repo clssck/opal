@@ -1,0 +1,14 @@
+{
+  "name": "@opal/e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "web": "playwright test web.e2e.ts",
+    "obsidian": "playwright test obsidian.e2e.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^26.6.12",
+    "vite": "^8.4.4"
+  }
+}

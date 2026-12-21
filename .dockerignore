@@ -1,6 +1,7 @@
 **/node_modules
 **/dist
 **/dist-ssr
+tools/e2e/test-results
 assets
 fixtures
 .cache
