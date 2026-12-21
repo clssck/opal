@@ -81,7 +81,14 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
     searchPhases.push(await sample.jsonValue())
     await sample.dispose()
     await expect(hit).toContainText(name)
+    // A faster search must not just move the wait to opening the result.
+    const selecting = performance.now()
     await hit.click()
+    await page.waitForFunction(
+      (word) => document.querySelector('.editor-cm')?.textContent?.includes(word),
+      needle,
+    )
+    openHitMs.push(performance.now() - selecting)
     await expect(page.locator('.editor-cm')).toContainText(needle)
     await expect(cells).toHaveCount(0)
     const query = performance.now()
@@ -110,6 +117,7 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
       discoveryToReadyMs: index.scanMs,
       searchMs,
       searchPhases,
+      openHitMs,
       dataviewMs,
       mainThreadHeapAfterGC: { beforeBytes, indexedBytes, afterBytes },
     }),
