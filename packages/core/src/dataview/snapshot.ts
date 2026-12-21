@@ -26,7 +26,7 @@ let snapshotRevision = dateRevision()
 interface Memo<T> {
   revision: number
   // Flat [link path, resolved path, ...] pairs from the build.
-  trace: string[]
+  trace?: string[]
   value: T
 }
 
@@ -97,32 +97,42 @@ function normalizePath(path: string): string {
 
 export class Snapshot {
   private readonly paths = new Map<string, DvPage>()
-  private readonly folded = new Map<string, DvPage>()
-  private readonly names = new Map<string, DvPage[]>()
+  private folded?: Map<string, DvPage>
+  private names?: Map<string, DvPage[]>
   private readonly records = new Map<DvPage, PageRecord>()
   private readonly csvData = new Map<DvPage, DataObject[]>()
   private readonly outgoing = new Map<DvPage, Link[]>()
   private incoming?: Map<string, Set<DvPage>>
 
   constructor(private readonly pages: readonly DvPage[]) {
-    for (const page of pages) {
-      this.paths.set(page.path, page)
-      this.folded.set(page.path.toLowerCase(), page)
-      if (page.csv) continue
-      const key = page.name.toLowerCase()
-      const matches = this.names.get(key)
-      if (matches) matches.push(page)
-      else this.names.set(key, [page])
-    }
+    for (const page of pages) this.paths.set(page.path, page)
   }
 
+  // The origin and fully qualified links normally hit the exact path map.
+  // Don't rebuild two vault-wide fallback indexes for every field-only refresh.
   private find(path: string): DvPage | undefined {
-    return (
-      this.paths.get(path) ??
-      this.paths.get(`${path}.md`) ??
-      this.folded.get(path.toLowerCase()) ??
-      this.folded.get(`${path.toLowerCase()}.md`)
-    )
+    const exact = this.paths.get(path) ?? this.paths.get(`${path}.md`)
+    if (exact) return exact
+    if (!this.folded) {
+      this.folded = new Map()
+      for (const page of this.pages) this.folded.set(page.path.toLowerCase(), page)
+    }
+    const key = path.toLowerCase()
+    return this.folded.get(key) ?? this.folded.get(`${key}.md`)
+  }
+
+  private byName(name: string) {
+    if (!this.names) {
+      this.names = new Map()
+      for (const page of this.pages) {
+        if (page.csv) continue
+        const key = page.name.toLowerCase()
+        const matches = this.names.get(key)
+        if (matches) matches.push(page)
+        else this.names.set(key, [page])
+      }
+    }
+    return this.names.get(name)
   }
 
   resolve(target: string, origin: string): DvPage | undefined {
@@ -139,7 +149,7 @@ export class Snapshot {
       .slice(target.lastIndexOf('/') + 1)
       .replace(/\.md$/i, '')
       .toLowerCase()
-    const candidates = this.names.get(name)
+    const candidates = this.byName(name)
     if (!candidates) return
     let best: DvPage | undefined
     let bestScore = -1
@@ -179,16 +189,17 @@ export class Snapshot {
 
   private fresh(memo: Memo<unknown>, origin: string): boolean {
     if (memo.revision !== snapshotRevision) return false
+    if (!memo.trace) return true
     for (let i = 0; i < memo.trace.length; i += 2)
       if (this.destination(memo.trace[i], origin) !== memo.trace[i + 1]) return false
     return true
   }
 
   private build<T>(page: DvPage, make: (resolve: (link: Link) => Link) => T): Memo<T> {
-    const trace: string[] = []
+    let trace: string[] | undefined
     const value = make((link) => {
       const resolved = this.link(link, page.path)
-      trace.push(link.path, resolved.path)
+      ;(trace ??= []).push(link.path, resolved.path)
       return resolved
     })
     return { revision: snapshotRevision, trace, value }

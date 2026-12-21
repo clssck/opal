@@ -42,6 +42,21 @@ describe('page values reused across snapshots', () => {
     })
   })
 
+  it('preserves exact, folded and closest-basename precedence after a field-only query', () => {
+    const pages = [
+      parseDataviewPage('A/Dashboard.md', 'rank:: 1'),
+      parseDataviewPage('A/Case.md', ''),
+      parseDataviewPage('A/CASE.md', ''),
+      parseDataviewPage('B/Note.md', ''),
+      parseDataviewPage('A/Nested/Note.md', ''),
+    ]
+    const origin = 'A/Dashboard.md'
+    expect(table('TABLE WITHOUT ID rank WHERE rank', pages, origin)).toEqual([[1]])
+    expect(
+      table('TABLE WITHOUT ID [[Case]], [[case]], [[Note]] WHERE rank', pages, origin),
+    ).toEqual([['A/Case.md', 'A/CASE.md', 'A/Nested/Note.md']])
+  })
+
   it('re-resolves links when a target appears, moves closer or disappears', () => {
     const source = parseDataviewPage('A/S.md', '---\nref: "[[Note]]"\n---\n[[Note]]')
     const far = parseDataviewPage('X/Note.md', '')
