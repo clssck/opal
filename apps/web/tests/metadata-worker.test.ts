@@ -144,6 +144,30 @@ it('refreshes pages, tasks, FTS and backlinks on same-stat edits, folder moves a
   expect(await client.backlinks('Archive/Bravo.md')).toEqual([])
 })
 
+it('round trips nested task metadata and literal text through both bulk readers', async () => {
+  const parent =
+    '- [?] "Review" ❌ 2026-09-10 (@2026-09-11 08:15) 🆔 review ⛔ test, signoff 🏁 delete ^review'
+  const content = ['# Release', parent, '  - From the build log', '  - [X] 00123'].join('\n')
+  await client.init(new MemoryFileSystem({ 'Release.md': content }).root, vaultId)
+  const tasks = await client.tasks()
+  expect(tasks).toMatchObject([
+    {
+      marker: '?',
+      cancelled: '2026-09-10',
+      reminder: '2026-09-11T08:15',
+      id: 'review',
+      dependsOn: ['test', 'signoff'],
+      onCompletion: 'delete',
+      heading: 'Release',
+      blockLink: '^review',
+      source: parent,
+      bullets: [{ line: 2, text: 'From the build log', depth: 1 }],
+    },
+    { text: '00123', checked: true, parent: 1, isSubItem: true },
+  ])
+  expect((await client.pages())[0].tasks).toEqual(tasks)
+})
+
 it('skips redundant refreshes only for identical Markdown saves', async () => {
   await client.init(new MemoryFileSystem({ 'Source.md': before }).root, vaultId)
   const [page] = await client.pages()
