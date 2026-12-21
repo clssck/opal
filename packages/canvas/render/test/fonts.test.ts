@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test, vi } from "bun:test";
 import {
 	DEFAULT_STYLE,
 	type Element,
@@ -108,23 +108,7 @@ describe("static engine after fonts arrive", () => {
 	});
 });
 
-// A module instance of its own (the query string makes the specifier distinct): what it loads must not count as
-// loaded for the other test files, which share this process. A static import cannot name that second instance, and
-// the specifier is built at run time because TypeScript cannot resolve a query string.
-const freshSpecifier = ["../src/fonts.ts", "staged-loading"].join("?");
-const fonts = (await import(freshSpecifier)) as typeof Fonts;
-const { embeddedFontCss, isHandFontLoaded, loadHandFont, onHandFontLoaded } = fonts;
-
 describe("loading the faces", () => {
-	const real = {
-		fetch: globalThis.fetch,
-		FontFace: Reflect.get(globalThis, "FontFace"),
-		FontFaceSet: Reflect.get(globalThis, "FontFaceSet"),
-		fonts: Reflect.get(globalThis, "fonts"),
-	};
-	const fetched: string[] = [];
-	let failing = false;
-
 	class FakeFontFaceSet {
 		readonly added: string[] = [];
 		add(face: { unicodeRange: string }): void {
@@ -140,33 +124,39 @@ describe("loading the faces", () => {
 			return Promise.resolve(this);
 		}
 	}
-	const fontSet = new FakeFontFaceSet();
-	Reflect.set(globalThis, "FontFaceSet", FakeFontFaceSet);
-	Reflect.set(globalThis, "FontFace", FakeFontFace);
-	Reflect.set(globalThis, "fonts", fontSet);
-	Reflect.set(globalThis, "fetch", async (url: URL) => {
-		fetched.push(url.pathname.split("/").pop() ?? "");
-		if (failing) throw new Error("offline");
-		return new Response(new Uint8Array([1, 2, 3, 4]));
-	});
 
-	afterAll(() => {
-		Reflect.set(globalThis, "fetch", real.fetch);
-		for (const key of ["FontFace", "FontFaceSet", "fonts"] as const) {
-			if (real[key] === undefined) Reflect.deleteProperty(globalThis, key);
-			else Reflect.set(globalThis, key, real[key]);
-		}
-	});
+	async function fixture() {
+		// Bun keeps the module cache across --rerun-each, even when it resets this test file.
+		const fonts = (await import(`../src/fonts.ts?staged-loading=${crypto.randomUUID()}`)) as typeof Fonts;
+		const fontSet = new FakeFontFaceSet();
+		const fetched: string[] = [];
+		const arrivals: number[] = [];
+		const network = { offline: false };
+		vi.stubGlobal("FontFaceSet", FakeFontFaceSet);
+		vi.stubGlobal("FontFace", FakeFontFace);
+		vi.stubGlobal("fonts", fontSet);
+		vi.stubGlobal("fetch", async (url: URL) => {
+			fetched.push(url.pathname.split("/").pop() ?? "");
+			if (network.offline) throw new Error("offline");
+			return new Response(new Uint8Array([1, 2, 3, 4]));
+		});
+		fonts.onHandFontLoaded((faces) => arrivals.push(faces));
+		return { fonts, fontSet, fetched, arrivals, network };
+	}
 
-	const arrivals: number[] = [];
-	onHandFontLoaded((faces) => arrivals.push(faces));
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
 
 	test("a failed download leaves the fallback in place and a later call retries", async () => {
-		failing = true;
+		const { fonts, network, fetched, arrivals } = await fixture();
+		const { loadHandFont, isHandFontLoaded } = fonts;
+		network.offline = true;
 		await loadHandFont(LATIN_FACE);
+		expect(fetched).toEqual(["excalifont-latin.woff2"]);
 		expect(isHandFontLoaded(LATIN_FACE)).toBe(false);
 		expect(arrivals).toEqual([]);
-		failing = false;
+		network.offline = false;
 		fetched.length = 0;
 		await loadHandFont(LATIN_FACE);
 		expect(isHandFontLoaded(LATIN_FACE)).toBe(true);
@@ -175,6 +165,9 @@ describe("loading the faces", () => {
 	});
 
 	test("only the faces asked for are fetched, each once, and the Latin face always comes along", async () => {
+		const { fonts, fetched, arrivals } = await fixture();
+		const { loadHandFont, isHandFontLoaded, embeddedFontCss } = fonts;
+		await loadHandFont(LATIN_FACE);
 		fetched.length = 0;
 		await loadHandFont(LATIN_EXT);
 		await loadHandFont(handFontFacesFor("hűtő"));
@@ -186,10 +179,14 @@ describe("loading the faces", () => {
 	});
 
 	test("concurrent callers share a download and are told once; asking for everything fetches the rest", async () => {
+		const { fonts, fetched, arrivals, fontSet } = await fixture();
+		const { loadHandFont, isHandFontLoaded, embeddedFontCss } = fonts;
+		await loadHandFont(LATIN_EXT);
+		expect(fetched).toEqual(["excalifont-latin.woff2", "excalifont-latin-ext.woff2"]);
 		fetched.length = 0;
 		await Promise.all([loadHandFont(), loadHandFont(DIACRITICS), loadHandFont(COMBINING)]);
 		expect(fetched.sort()).toEqual(["excalifont-combining.woff2", "excalifont-diacritics.woff2"]);
-		expect(arrivals).toEqual([LATIN_FACE, LATIN_EXT, DIACRITICS | COMBINING]);
+		expect(arrivals).toEqual([LATIN_FACE | LATIN_EXT, DIACRITICS | COMBINING]);
 		expect(isHandFontLoaded()).toBe(true);
 		const css = embeddedFontCss();
 		expect(css.match(/@font-face/g)).toHaveLength(4);

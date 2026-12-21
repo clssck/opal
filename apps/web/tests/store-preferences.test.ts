@@ -58,6 +58,7 @@ vi.mock('../src/vault/ownership', () => ({
     start: vi.fn(),
     whenActive: () => Promise.resolve(),
     isActive: () => true,
+    holdsLock: () => true,
     dispose: vi.fn(),
   }),
 }))

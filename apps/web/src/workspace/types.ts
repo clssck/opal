@@ -190,6 +190,7 @@ const PaneLayoutNodeSchema: v.GenericSchema<PaneLayoutNode> = v.lazy(() =>
 const FileStatSchema = v.object({
   size: NonNegativeNumberSchema,
   mtimeMs: NonNegativeNumberSchema,
+  textDigest: v.optional(NonEmptyStringSchema),
 })
 
 const DocumentConflictSchema = v.object({
@@ -631,11 +632,31 @@ function parseDocumentSessionRecord(input: unknown): Record<string, DocumentSess
   return output
 }
 
-function parseCrashDraftRecord(input: unknown): Record<string, CrashDraft> | null {
+// Only the read boundary may salvage damaged records. Writes and migrations
+// still validate the complete envelope before committing anything.
+export function recoverSessionDrafts(input: unknown, vaultId: string): VaultSessionEnvelope | null {
+  if (
+    !isPathRecordInput(input) ||
+    input.vaultId !== vaultId ||
+    ![0, 1, 2, VAULT_SESSION_VERSION].includes(input.version as number)
+  )
+    return null
+  const drafts = parseCrashDraftRecord(input.drafts, true)
+  if (!drafts || !Object.keys(drafts).length) return null
+  try {
+    return parseVaultSession({ ...input, drafts }, vaultId)
+  } catch (error) {
+    if (!(error instanceof VaultSessionValidationError)) throw error
+    return { ...createEmptyVaultSession(vaultId), drafts }
+  }
+}
+
+function parseCrashDraftRecord(input: unknown, salvage = false): Record<string, CrashDraft> | null {
   if (!isPathRecordInput(input)) return null
   const output: Record<string, CrashDraft> = {}
   for (const [path, value] of Object.entries(input)) {
     const parsed = v.safeParse(CrashDraftSchema, value)
+    if (salvage && (!parsed.success || parsed.output.path !== path)) continue
     if (!parsed.success) return null
     definePathRecordValue(output, path, parsed.output)
   }

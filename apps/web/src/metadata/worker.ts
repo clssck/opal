@@ -17,13 +17,15 @@ import { buildResolveIndex, keyOf, type ResolveIndex, resolveLink } from './reso
 import { csvSnapshots } from './sqlite/csv'
 import {
   closeOpenedDb,
+  discardVaultDbFiles,
+  isCorruptDbError,
   type OpenedDb,
   openVaultDb,
   purgeAllVaultDbs,
   reopenVaultDb,
 } from './sqlite/db'
 import { ftsMatchQuery, ftsQueryTerms } from './sqlite/fts'
-import { ensureSchemaVersion } from './sqlite/migrate'
+import { assertCacheReadable, ensureSchemaVersion } from './sqlite/migrate'
 import {
   finalizeWriteStatements,
   makeWriteStatements,
@@ -102,6 +104,28 @@ interface CachedResolveIndex {
 interface HighlightedExcerpt {
   excerpt: string
   ranges: [number, number][]
+}
+
+// Live edits, removals and renames that arrived while a scan was reading the vault.
+// The scan's file snapshots predate them, so it must not write those paths; it
+// rescans instead, which sees the vault as it is now.
+interface LiveMutations {
+  paths: Set<string>
+  trees: string[]
+}
+let scanMutations: LiveMutations | null = null
+
+function noteLiveMutation(touched: { paths?: string[]; trees?: string[] }): void {
+  if (!scanMutations) return
+  for (const path of touched.paths ?? []) scanMutations.paths.add(path)
+  scanMutations.trees.push(...(touched.trees ?? []))
+}
+
+function isLiveMutation(mutations: LiveMutations, path: string): boolean {
+  return (
+    mutations.paths.has(path) ||
+    mutations.trees.some((tree) => path === tree || path.startsWith(`${tree}/`))
+  )
 }
 
 let cachedResolveIndex: CachedResolveIndex | null = null
@@ -183,17 +207,17 @@ async function handleResume(req: RequestOf<'resume'>): Promise<void> {
 }
 
 async function handleUpdate(req: RequestOf<'update'>): Promise<void> {
-  await mutateDb(req.id, (db) => {
+  await mutateDb(req.id, { paths: [req.path] }, (db) => {
     if (extOf(req.path) === 'md') updateNote(db, req.path, req.content, req.stat)
   })
 }
 
 async function handleRemove(req: RequestOf<'remove'>): Promise<void> {
-  await mutateDb(req.id, (db) => deleteNotePaths(db, [req.path]))
+  await mutateDb(req.id, { paths: [req.path] }, (db) => deleteNotePaths(db, [req.path]))
 }
 
 async function handleRename(req: RequestOf<'rename'>): Promise<void> {
-  await mutateDb(req.id, (db) => renameInDb(db, req.from, req.to))
+  await mutateDb(req.id, { trees: [req.from, req.to] }, (db) => renameInDb(db, req.from, req.to))
 }
 
 async function handleSearch(req: RequestOf<'search'>): Promise<void> {
@@ -252,10 +276,15 @@ async function handleWarmWords(req: RequestOf<'warm-words'>): Promise<void> {
   })
 }
 
-async function mutateDb(id: number, write: (db: Database) => void): Promise<void> {
+async function mutateDb(
+  id: number,
+  touched: { paths?: string[]; trees?: string[] },
+  write: (db: Database) => void,
+): Promise<void> {
   const db = await dbReady
   if (db) {
     write(db)
+    noteLiveMutation(touched)
     emitChanged()
   }
   respond(id, null)
@@ -325,24 +354,41 @@ async function reindexAll(
   }
   currentRoot = root
   onReady(db)
-  const entries = await collectMarkdownEntries(root)
-  if (cancelInitIfStale(id, token)) return
 
-  const total = entries.length
-  postProgress({ indexed: 0, total, done: total === 0 })
+  let total = 0
+  let indexed = 0
+  try {
+    // A rename can move files the scan hasn't indexed yet. Only that case needs
+    // a new walk: a live update or removal already supplies the complete change.
+    for (;;) {
+      const mutations: LiveMutations = { paths: new Set(), trees: [] }
+      scanMutations = mutations
+      const entries = await collectMarkdownEntries(root)
+      if (cancelInitIfStale(id, token)) return
 
-  const walkedFiles = await statMarkdownEntries(entries, token)
-  if (cancelInitIfStale(id, token)) return
-  if (!walkedFiles) throw new Error('Metadata file scan did not complete.')
+      total = entries.length
+      postProgress({ indexed: 0, total, done: total === 0 })
 
-  const plan = planReindex(walkedFiles, loadNoteKeys(db), total)
-  if (cancelInitIfStale(id, token)) return
-  deleteNotePaths(db, plan.evict)
-  if (plan.evict.length) emitChanged()
+      const walkedFiles = await statMarkdownEntries(entries, token)
+      if (cancelInitIfStale(id, token)) return
+      if (!walkedFiles) throw new Error('Metadata file scan did not complete.')
 
-  const indexed = await parseAndApplyChangedNotes(db, plan, total, token)
-  if (cancelInitIfStale(id, token)) return
-  if (indexed === null) throw new Error('Metadata indexing did not complete.')
+      const plan = planReindex(walkedFiles, loadNoteKeys(db), total)
+      if (cancelInitIfStale(id, token)) return
+      // A note a live edit just added is absent from this pass's walk; keep it.
+      const evict = plan.evict.filter((path) => !isLiveMutation(mutations, path))
+      deleteNotePaths(db, evict)
+      if (evict.length) emitChanged()
+
+      const pass = await parseAndApplyChangedNotes(db, plan, total, token, mutations)
+      if (cancelInitIfStale(id, token)) return
+      if (pass === null) throw new Error('Metadata indexing did not complete.')
+      indexed = pass
+      if (!mutations.trees.length) break
+    }
+  } finally {
+    if (token === indexToken) scanMutations = null
+  }
 
   postProgress({ indexed, total, done: true })
   respond(id, { count: indexed })
@@ -437,22 +483,32 @@ async function parseAndApplyChangedNotes(
   plan: ReindexPlan,
   total: number,
   token: number,
+  mutations: LiveMutations,
 ): Promise<number | null> {
   const pending: ParsedNote[] = []
+  const unreadable: string[] = []
   let indexed = plan.indexed
 
   for (let i = 0; i < plan.toRead.length; i += READ_CHUNK) {
-    const parsed = await Promise.all(plan.toRead.slice(i, i + READ_CHUNK).map(parseWalkedFile))
+    const chunk = plan.toRead.slice(i, i + READ_CHUNK)
+    const parsed = await Promise.all(chunk.map(parseWalkedFile))
     if (token !== indexToken) return null
-    for (const note of parsed) {
+    parsed.forEach((note, index) => {
       if (note) pending.push(note)
+      else unreadable.push(chunk[index].path)
       indexed = advanceReindexProgress(indexed, total)
-    }
-    if (pending.length >= WRITE_BATCH) flushParsedNotes(db, pending, plan.newPaths)
+    })
+    if (pending.length >= WRITE_BATCH) flushParsedNotes(db, pending, plan.newPaths, mutations)
     if (token !== indexToken) return null
   }
 
-  flushParsedNotes(db, pending, plan.newPaths)
+  flushParsedNotes(db, pending, plan.newPaths, mutations)
+  // A changed note that cannot be read must not keep serving its previous revision.
+  const stale = unreadable.filter((path) => !isLiveMutation(mutations, path))
+  if (stale.length) {
+    deleteNotePaths(db, stale)
+    emitChanged()
+  }
   return indexed
 }
 
@@ -473,23 +529,47 @@ async function parseWalkedFile(entry: WalkedFile): Promise<ParsedNote | null> {
   }
 }
 
-function flushParsedNotes(db: Database, pending: ParsedNote[], newPaths: Set<string>): void {
-  if (pending.length === 0) return
+function flushParsedNotes(
+  db: Database,
+  pending: ParsedNote[],
+  newPaths: Set<string>,
+  mutations: LiveMutations,
+): void {
+  const notes = pending.filter((note) => !isLiveMutation(mutations, note.path))
+  pending.length = 0
+  if (notes.length === 0) return
   applyParsedNotes(
     db,
-    pending,
-    pending.some((note) => newPaths.has(note.path)),
+    notes,
+    notes.some((note) => newPaths.has(note.path)),
   )
-  pending.length = 0
   emitChanged()
 }
 
-async function ensureVaultDb(vaultId: string, token: number): Promise<Database | null> {
+async function ensureVaultDb(
+  vaultId: string,
+  token: number,
+  recovered = false,
+): Promise<Database | null> {
   if (opened && currentVaultId === vaultId && opened.db.isOpen()) return opened.db
 
   if (opened) closeOpenedDb(opened)
 
-  const next = await openVaultDbWithRetry(vaultId)
+  // The cache is derived from the vault: a damaged one is discarded and rebuilt
+  // once. Anything else (a lock held by another tab, a full disk) is not damage.
+  const rebuild = async (err: unknown): Promise<Database | null> => {
+    if (token !== indexToken) return null
+    if (recovered || !isCorruptDbError(err)) throw err
+    await discardVaultDbFiles(vaultId)
+    return ensureVaultDb(vaultId, token, true)
+  }
+
+  let next: OpenedDb
+  try {
+    next = await openVaultDbWithRetry(vaultId)
+  } catch (err) {
+    return rebuild(err)
+  }
   if (token !== indexToken) {
     if (token <= purgeCutoffToken) {
       await purgeAllVaultDbs(next)
@@ -501,9 +581,10 @@ async function ensureVaultDb(vaultId: string, token: number): Promise<Database |
 
   try {
     ensureSchemaVersion(next.db)
+    assertCacheReadable(next.db)
   } catch (err) {
     closeOpenedDb(next)
-    throw err
+    return rebuild(err)
   }
 
   if (token !== indexToken) {
@@ -533,6 +614,7 @@ async function openVaultDbWithRetry(vaultId: string): Promise<OpenedDb> {
   const detail = lastError instanceof Error ? lastError.message : String(lastError)
   throw new Error(
     `Unable to open the metadata SQLite database. Another Opal tab may still hold the OPFS lock. ${detail}`,
+    { cause: lastError },
   )
 }
 
@@ -659,9 +741,10 @@ function makeDeleteStatements(db: Database): DeleteStatements {
 
 function renameInDb(db: Database, from: string, to: string): void {
   const prefix = `${from}/`
+  // SQLite counts characters, JavaScript counts UTF-16 units: let SQLite measure the prefix.
   const rows = db.selectObjects(
-    'SELECT path FROM notes WHERE path = ? OR substr(path, 1, ?) = ? ORDER BY length(path) DESC',
-    [from, prefix.length, prefix] as BindingSpec,
+    'SELECT path FROM notes WHERE path = ? OR substr(path, 1, length(?)) = ? ORDER BY length(path) DESC',
+    [from, prefix, prefix] as BindingSpec,
   )
   if (!rows.length) return
 

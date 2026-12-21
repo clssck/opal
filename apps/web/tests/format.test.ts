@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { history, undo } from '@codemirror/commands'
+import { history, redo, undo } from '@codemirror/commands'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { activeFormats, applyFormat, type FormatAction, formatChange } from '@opal/core/format'
@@ -400,6 +400,78 @@ describe('formatChange', () => {
 })
 
 describe('applyFormat', () => {
+  it('keeps format commands and later edits as separate undo and redo steps', () => {
+    const view = new EditorView({ doc: 'start ', selection: { anchor: 6 }, extensions: history() })
+    try {
+      applyFormat(view, 'bold')
+      view.dispatch({ ...view.state.replaceSelection('bold'), userEvent: 'input.type' })
+      expectDocAndSelection(view.state, 'start **bold**', 12)
+      expect(undo(view)).toBe(true)
+      expectDocAndSelection(view.state, 'start ****', 8)
+      expect(undo(view)).toBe(true)
+      expectDocAndSelection(view.state, 'start ', 6)
+      expect(redo(view)).toBe(true)
+      expectDocAndSelection(view.state, 'start ****', 8)
+      expect(redo(view)).toBe(true)
+      expect(view.state.doc.toString()).toBe('start **bold**')
+    } finally {
+      view.destroy()
+    }
+  })
+
+  it.each(['bold', 'italic', 'strike', 'highlight'] as const)(
+    'toggles %s off cleanly after undo and redo of text ending in an odd backslash run',
+    (action) => {
+      const text = 'term\\'
+      const view = new EditorView({
+        doc: text,
+        selection: EditorSelection.range(0, text.length),
+        extensions: history(),
+      })
+      try {
+        applyFormat(view, action)
+        const formatted = view.state.doc.toString()
+        expect(undo(view)).toBe(true)
+        expect(view.state.doc.toString()).toBe(text)
+        expect(redo(view)).toBe(true)
+        expect(view.state.doc.toString()).toBe(formatted)
+        applyFormat(view, action)
+        expect(view.state.doc.toString()).toBe(text)
+      } finally {
+        view.destroy()
+      }
+    },
+  )
+
+  it('removes only generated escapes after undo and redo of a mixed selection', () => {
+    const text = 'first\\\nsecond\\\\'
+    const view = new EditorView({
+      doc: text,
+      selection: EditorSelection.create([
+        EditorSelection.range(0, 6),
+        EditorSelection.range(text.length, 7),
+      ]),
+      extensions: [history(), EditorState.allowMultipleSelections.of(true)],
+    })
+    try {
+      applyFormat(view, 'bold')
+      const marked = '**first\\\\**\n**second\\\\**'
+      expect(view.state.doc.toString()).toBe(marked)
+      expect(undo(view)).toBe(true)
+      expect(view.state.doc.toString()).toBe(text)
+      expect(redo(view)).toBe(true)
+      expect(view.state.doc.toString()).toBe(marked)
+      applyFormat(view, 'bold')
+      expect(view.state.doc.toString()).toBe(text)
+      expect(undo(view)).toBe(true)
+      expect(view.state.doc.toString()).toBe(marked)
+      applyFormat(view, 'bold')
+      expect(view.state.doc.toString()).toBe(text)
+    } finally {
+      view.destroy()
+    }
+  })
+
   it('undoes a multiline action in one step and restores the backwards selection', () => {
     const view = new EditorView({
       doc: 'first\nsecond',

@@ -436,6 +436,7 @@ let selectionRequestSeq = 0
 const paneNavigationRequests = new Map<string, number>()
 let sessionPersistTimer: number | undefined
 let backgroundPersistenceWarningShown = false
+let workspaceStorageReadable = false
 const saveTimers = new Map<string, number>()
 const draftTimers = new Map<string, number>()
 const inFlightSaves = new Map<string, Promise<boolean>>()
@@ -565,6 +566,8 @@ function startMetadataClient(next: VaultAdapter): void {
 
 function initMetadataClient(client: MetadataClient, next: VaultAdapter): void {
   metadataInitFinished = false
+  // Invalidate planner responses from before this scan, including folder deletes.
+  plannerIndexRevision++
   const vaultId = next.vaultId
   const generation = ++metadataInitGeneration
   void client
@@ -777,7 +780,11 @@ function pathWithin(path: string | null, target: string): boolean {
 function sameStat(left: DocumentSession['baseStat'], right: DocumentSession['baseStat']): boolean {
   return (
     left === right ||
-    (left !== null && right !== null && left.size === right.size && left.mtimeMs === right.mtimeMs)
+    (left !== null &&
+      right !== null &&
+      left.size === right.size &&
+      left.mtimeMs === right.mtimeMs &&
+      (!left.textDigest || !right.textDigest || left.textDigest === right.textDigest))
   )
 }
 
@@ -915,6 +922,7 @@ async function persistSessionNow(): Promise<void> {
   const session = workspace.session
   const currentAdapter = adapter
   if (!session || !currentAdapter || session.vaultId !== currentAdapter.vaultId) return
+  if (!workspaceStorageReadable || !ownership?.holdsLock()) return
   await saveVaultSession(currentAdapter.vaultId, persistableSession(session))
 }
 
@@ -991,11 +999,19 @@ export async function switchToDemoVault(options: SwitchToDemoVaultOptions = {}):
 /** Close the current session without forgetting its folder handle or local data. */
 export async function showVaultSelector(): Promise<void> {
   if (!adapter) return
+  const generation = sessionGeneration
   await flushPendingDrafts()
-  if (!(await flushPendingSaveAsync())) {
+  if (generation !== sessionGeneration || !(await flushPendingSaveAsync())) {
     throw new Error('Save or resolve every note conflict before switching vaults.')
   }
   await flushSessionPersistence()
+  if (
+    generation !== sessionGeneration ||
+    Object.values(state.session?.workspace.documents ?? {}).some(
+      (document) => document.revision !== document.savedRevision,
+    )
+  )
+    throw new Error('The workspace changed while closing. Save your edits and try again.')
   resetVaultSession()
 }
 
@@ -1620,13 +1636,23 @@ async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<bool
       recommended === 'finish-source-removal' ||
       recommended === 'resume-commit'
     ) {
-      await currentAdapter.recoverMove(journal, {
+      const recovered = await currentAdapter.recoverMove(journal, {
         preserveJournalOnSuccess: true,
         onProgress: (progress) => {
           if (isCurrent()) setMoveProgress(progress)
         },
       })
       if (!isCurrent()) return changed
+      if (recovered === 'needs-recovery') {
+        // The disk changed since inspection: nothing was moved, so the workspace
+        // and journal must stay as they are for the user to decide.
+        recoveries.push({
+          journal,
+          evidence: await currentAdapter.inspectMoveRecovery(journal),
+          recommended: recovered,
+        })
+        continue
+      }
       let reconciled = false
       if (state.session) {
         try {
@@ -1668,6 +1694,7 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   invalidateNavigation()
   resetWaypointRefreshQueue()
   cancelAllSessionTimers()
+  inFlightSaves.clear()
   hydratedPaths.clear()
   folderNoteIO.clear()
   durableDraftWarnings.clear()
@@ -1706,14 +1733,39 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   }
 }
 
-async function activateVault(next: VaultAdapter, generation: number): Promise<void> {
+async function restoreWorkspace(next: VaultAdapter, generation: number): Promise<void> {
+  // Keep the vault usable when storage is unavailable, but never publish an
+  // empty session over unreadable recovery data. Recheck on the next open.
+  workspaceStorageReadable = false
   let restored: VaultSessionEnvelope | null = null
   try {
     restored = await loadVaultSession(next.vaultId)
+    if (generation !== sessionGeneration || adapter !== next) return
+    workspaceStorageReadable = true
   } catch (error) {
-    notify(`Stored workspace was ignored: ${errMsg(error)}`)
+    if (generation !== sessionGeneration || adapter !== next) return
+    notify(
+      `Couldn't read the workspace. Crash recovery is off until you reopen this vault: ${errMsg(error)}`,
+    )
   }
-  if (generation !== sessionGeneration || adapter !== next) return
+  const current = workspace.session
+  if (current) {
+    // Reacquiring a lock must preserve this window's layout and live buffers,
+    // but the outgoing owner may have left newer crash drafts.
+    if (!workspaceStorageReadable) return
+    const drafts = restored?.drafts ?? {}
+    for (const { path, revision, savedRevision } of Object.values(current.workspace.documents)) {
+      if (
+        revision !== savedRevision &&
+        Object.hasOwn(current.drafts, path) &&
+        !Object.hasOwn(drafts, path)
+      )
+        defineRecordValue(drafts, path, current.drafts[path])
+    }
+    replaceSession({ ...current, drafts }, false)
+    hydratedPaths.clear()
+    return
+  }
   const session = restored ?? createEmptyVaultSession(next.vaultId)
   const preferences = session.preferences
   createPlanner(next, generation, preferences.planner)
@@ -1733,15 +1785,20 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
   document.documentElement.style.setProperty('--sidebar-w', `${preferences.sidebar.leftWidth}px`)
   document.documentElement.style.setProperty('--right-w', `${preferences.sidebar.rightWidth}px`)
   scheduleSessionPersistence()
+}
+
+async function activateVault(next: VaultAdapter, generation: number): Promise<void> {
   let initialOwnershipAcquire = true
   const nextOwnership = createVaultOwnership(next.vaultId, {
     onAcquire: async () => {
+      // The outgoing owner flushes drafts and layout before releasing the lock.
+      // Reading or scheduling a write earlier can replace its last snapshot.
+      await restoreWorkspace(next, generation)
+      if (generation !== sessionGeneration || adapter !== next) return
       const client = metadata
       await client?.resume()
       if (generation !== sessionGeneration || adapter !== next) return
-      if (client && metadata === client && !metadataInitFinished) {
-        initMetadataClient(client, next)
-      }
+      if (client && metadata === client) initMetadataClient(client, next)
       try {
         await inspectPersistedMoves(next)
       } catch (error) {
@@ -1768,9 +1825,12 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
       if (generation !== sessionGeneration || adapter !== next) return
       ownershipReleasing = true
       try {
-        await flushPendingDrafts()
+        // Losing IndexedDB must not prevent the disk save or strand the next owner.
+        await flushPendingDrafts().catch(reportBackgroundPersistenceFailure)
+        if (generation !== sessionGeneration || adapter !== next) return
         await flushPendingSaveAsync()
-        await flushSessionPersistence()
+        if (generation !== sessionGeneration || adapter !== next) return
+        await flushSessionPersistence().catch(reportBackgroundPersistenceFailure)
         if (generation === sessionGeneration && adapter === next) await metadata?.pause()
       } finally {
         if (generation === sessionGeneration && adapter === next) ownershipReleasing = false
@@ -1790,17 +1850,7 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
   })
   ownership = nextOwnership
   nextOwnership.start()
-  try {
-    await nextOwnership.whenActive()
-  } catch (error) {
-    if (generation === sessionGeneration && adapter === next && ownership === nextOwnership) {
-      setState((s) => {
-        s.active = false
-      })
-      notify(`Vault ownership could not be acquired: ${errMsg(error)}`)
-    }
-    return
-  }
+  await nextOwnership.whenActive()
   if (generation !== sessionGeneration || adapter !== next || ownership !== nextOwnership) return
 
   void loadSnippets()
@@ -1815,7 +1865,7 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
     .catch(() => undefined)
 
   const restoredPaths = new Set(
-    (state.session ?? session).workspace.groups
+    (state.session?.workspace.groups ?? [])
       .map((group) => group.tabs.find((tab) => tab.id === group.activeTabId)?.path)
       .filter((path): path is string => Boolean(path)),
   )
@@ -1924,15 +1974,16 @@ async function hydrateDocument(path: string): Promise<void> {
     return
   }
   if (stat === null) {
-    if (isCanvasPath(path) && current.revision !== current.savedRevision) {
-      // The canvas already holds newer local edits than its last crash draft.
+    if (current.revision !== current.savedRevision) {
+      // Live edits can be newer than the last crash draft.
       if (current.baseStat !== null) recordExternalChange(path, null)
       return
     }
     recoverMissingDocumentFromDraft(path)
     return
   }
-  if (hydratedPaths.has(path) && sameStat(current.baseStat, stat)) return
+  if (hydratedPaths.has(path) && !current.baseStat?.textDigest && sameStat(current.baseStat, stat))
+    return
   const disk = await currentAdapter.read(path)
   if (isStale()) return
   const latest = documentForPath(path)
@@ -1983,13 +2034,17 @@ function mergeDiskRead(
   draft: CrashDraft | undefined,
   disk: ReadResult,
 ): void {
-  if (latest.revision !== latest.savedRevision && !sameStat(latest.baseStat, disk.stat)) {
-    target.conflict = {
-      kind: 'external-change',
-      diskContent: disk.content,
-      diskStat: disk.stat,
+  if (latest.revision !== latest.savedRevision) {
+    if (!sameStat(latest.baseStat, disk.stat)) {
+      target.conflict = {
+        kind: 'external-change',
+        diskContent: disk.content,
+        diskStat: disk.stat,
+      }
     }
-  } else if (draft && canRestoreDraft(draft, disk.stat)) {
+    return
+  }
+  if (draft && canRestoreDraft(draft, disk.stat)) {
     target.content = draft.content
     target.revision = Math.max(1, draft.revision)
     target.savedRevision = Math.min(target.savedRevision, target.revision - 1)
@@ -2384,14 +2439,20 @@ async function revalidateActiveDocuments(): Promise<void> {
       .map((group) => group.tabs.find((tab) => tab.id === group.activeTabId)?.path)
       .filter((path): path is string => Boolean(path)) ?? [],
   )
-  await Promise.all([...paths].map((path) => hydrateDocument(path)))
+  const generation = sessionGeneration
+  const results = await Promise.allSettled([...paths].map((path) => hydrateDocument(path)))
+  const failed = results.find((result) => result.status === 'rejected')
+  if (failed && generation === sessionGeneration)
+    notify(`Couldn't refresh open files: ${errMsg(failed.reason)}`)
 }
 
 export async function save(path: string | null = activePath()): Promise<boolean> {
   if (!path || !adapter) return true
   const pending = inFlightSaves.get(path)
   if (pending !== undefined) {
+    const generation = sessionGeneration
     const result = await pending
+    if (!result || generation !== sessionGeneration) return false
     const document = documentForPath(path)
     return document && document.revision !== document.savedRevision ? save(path) : result
   }
@@ -2421,12 +2482,10 @@ async function performSave(path: string): Promise<boolean> {
   const canvas = isCanvasPath(path)
   try {
     if (canvas) parseCanvas(content)
-    // A recovered draft for a missing board should not overwrite a file that has
-    // appeared at this path since the draft was loaded.
-    const stat =
-      canvas && !expected
-        ? await currentAdapter.create(path, content)
-        : await currentAdapter.write(path, content, expected)
+    // A missing file may have been recreated elsewhere since recovery.
+    const stat = expected
+      ? await currentAdapter.write(path, content, expected)
+      : await currentAdapter.create(path, content)
     if (generation !== sessionGeneration || adapter !== currentAdapter) return true
     if (!canvas) {
       updateMetadata(path, content, stat)
@@ -2463,12 +2522,17 @@ async function commitSavedRevision(
   if (!state.session || !latest) return
   const next = cloneSession(removeDraft(state.session, path, revision))
   const target = next.workspace.documents[path]
+  // Edits made while the write was pending now build on the committed version.
+  const newerDraft = next.drafts[path]
+  if (newerDraft && newerDraft.revision > revision) newerDraft.baseStat = stat
   target.baseStat = stat
   target.savedRevision = Math.max(target.savedRevision, revision)
   target.conflict = null
   replaceSession(next, false)
-  await flushSessionPersistence()
-  if (!workspace.settings.modules.toc || !isMarkdownPath(path)) return
+  const generation = sessionGeneration
+  await flushSessionPersistence().catch(reportBackgroundPersistenceFailure)
+  if (generation !== sessionGeneration || !workspace.settings.modules.toc || !isMarkdownPath(path))
+    return
   const current = documentForPath(path)
   if (current?.revision !== revision || current.content !== content || !hasToc(content)) return
   const list = generateTocList(parseHeadings(content), path.replace(/\.md$/i, ''))
@@ -2496,9 +2560,10 @@ async function recordSaveConflict(
   try {
     disk = await currentAdapter.read(path)
   } catch (error) {
-    // A deleted canvas still needs an explicit keep/reload decision.
-    if (!isCanvasPath(path) || !(error instanceof DOMException) || error.name !== 'NotFoundError')
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
+      if (generation === sessionGeneration) notify(`Couldn't check "${path}": ${errMsg(error)}`)
       return
+    }
     disk = null
   }
   if (generation === sessionGeneration) recordExternalChange(path, disk)
@@ -2508,9 +2573,14 @@ export async function reloadFromDisk(path: string | null = activePath()): Promis
   const currentAdapter = adapter
   const generation = sessionGeneration
   if (!currentAdapter || !path || state.editorMutationFrozen) return
+  const revision = documentForPath(path)?.revision
+  const stale = () =>
+    generation !== sessionGeneration ||
+    state.editorMutationFrozen ||
+    revision !== documentForPath(path)?.revision
   try {
     const disk = await currentAdapter.read(path)
-    if (generation !== sessionGeneration || state.editorMutationFrozen) return
+    if (stale()) return
     updateMetadata(path, disk.content, disk.stat)
     recordWaypointContent(path, disk.content)
     if (!state.session || !documentForPath(path)) return
@@ -2525,16 +2595,16 @@ export async function reloadFromDisk(path: string | null = activePath()): Promis
     hydratedPaths.add(path)
     replaceSession(next, false)
     refreshOpenedWaypoint(path, disk.content)
-    await flushSessionPersistence()
+    await flushSessionPersistence().catch(reportBackgroundPersistenceFailure)
   } catch (error) {
-    if (generation !== sessionGeneration || state.editorMutationFrozen) return
+    if (stale()) return
     if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
       notify(`Couldn't reload "${path}": ${errMsg(error)}`)
       return
     }
     removeMetadata(path)
     await restartVaultDiscovery()
-    if (generation !== sessionGeneration) return
+    if (stale()) return
     if (state.session)
       replaceSession(deleteSessionPath(state.session, path, state.settings.tabCloseBehavior))
     notify(`"${path}" was deleted on disk.`)
@@ -2570,13 +2640,25 @@ export function applyManualMerge(path: string, content: string): void {
   if (state.editorMutationFrozen || isCanvasPath(path)) return
   const document = documentForPath(path)
   if (!document) return
+  if (document.conflict?.kind !== 'recovered-draft') return
   const revision = document.revision
   if (!setDocContent(path, content, revision) || !state.session) return
   const next = cloneSession(state.session)
-  next.workspace.documents[path].baseStat =
-    next.workspace.documents[path].conflict?.diskStat ?? next.workspace.documents[path].baseStat
-  next.workspace.documents[path].conflict = null
-  replaceSession(next, false)
+  const target = next.workspace.documents[path]
+  target.baseStat = document.conflict.diskStat
+  target.conflict = null
+  // The chosen text may equal the disk version, or have a lower revision
+  // than the recovered draft. Neither should resurrect that draft on restart.
+  if (target.content === document.conflict.diskContent) {
+    target.savedRevision = target.revision
+    delete next.drafts[path]
+    replaceSession(next)
+  } else {
+    target.revision = Math.max(target.revision, (next.drafts[path]?.revision ?? 0) + 1)
+    replaceSession(next, false)
+    scheduleDraft(path, target.revision)
+    scheduleSave(path)
+  }
 }
 
 export async function overwriteConflict(path: string | null = activePath()): Promise<void> {
@@ -2590,10 +2672,13 @@ export async function overwriteConflict(path: string | null = activePath()): Pro
   const revision = document.revision
   const content = document.content
   const canvas = isCanvasPath(path)
-  if (canvas && document.conflict?.kind !== 'external-change') return
+  if (document.conflict?.kind !== 'external-change') return
+  const expected = document.conflict.diskStat
   try {
     if (canvas) parseCanvas(content)
-    const stat = await currentAdapter.write(path, content)
+    const stat = expected
+      ? await currentAdapter.write(path, content, expected)
+      : await currentAdapter.create(path, content)
     if (generation !== sessionGeneration || !state.session || !documentForPath(path)) return
     updateMetadata(path, content, stat)
     let next = removeDraft(state.session, path, revision)
@@ -2606,8 +2691,12 @@ export async function overwriteConflict(path: string | null = activePath()): Pro
     next.workspace.documents[path].conflict = null
     replaceSession(next, false)
     if (!canvas) refreshOpenedWaypoint(path, content)
-    await flushSessionPersistence()
+    await flushSessionPersistence().catch(reportBackgroundPersistenceFailure)
   } catch (error) {
+    if (error instanceof ConflictError || error instanceof ExistsError) {
+      await recordSaveConflict(currentAdapter, path, generation)
+      return
+    }
     notify(`Save failed: ${errMsg(error)}`)
   }
 }
@@ -2809,8 +2898,14 @@ async function inspectFailedMove(
       evidence.destination === 'matches' &&
       (recommended === 'clear' || recommended === 'cleanup-stage')
     ) {
-      await currentAdapter.recoverMove(journal)
-      return true
+      const recovered = await currentAdapter.recoverMove(journal)
+      if (recovered !== 'needs-recovery') return true
+      recoveries.push({
+        journal,
+        evidence: await currentAdapter.inspectMoveRecovery(journal),
+        recommended: recovered,
+      })
+      continue
     }
     recoveries.push({ journal, evidence, recommended })
   }
@@ -2835,16 +2930,23 @@ export async function renameEntry(from: string, to: string): Promise<void> {
   const generation = sessionGeneration
   await ownership?.whenActive()
   if (adapter !== currentAdapter || generation !== sessionGeneration) return
-  if (!(await saveBeforeRename(currentAdapter, from, to))) return
-  if (state.editorMutationFrozen) return
-  const sourceIsFolder =
-    (await currentAdapter.stat(from)) === null && (await currentAdapter.exists(from))
-  if (!sourceIsFolder && isCanvasPath(from) !== isCanvasPath(to)) {
-    notify('Renaming cannot change a canvas file’s type.')
+  let sourceIsFolder = false
+  let renameFolderNote = false
+  try {
+    if (!(await saveBeforeRename(currentAdapter, from, to))) return
+    if (state.editorMutationFrozen) return
+    sourceIsFolder =
+      (await currentAdapter.stat(from)) === null && (await currentAdapter.exists(from))
+    if (!sourceIsFolder && isCanvasPath(from) !== isCanvasPath(to)) {
+      notify('Renaming cannot change a canvas file’s type.')
+      return
+    }
+    renameFolderNote = sourceIsFolder && (await currentAdapter.exists(`${from}/${nameOf(from)}.md`))
+  } catch (error) {
+    // Permission loss or a disconnected handle: nothing has moved yet.
+    notify(`Couldn't move: ${errMsg(error)}`)
     return
   }
-  const renameFolderNote =
-    sourceIsFolder && (await currentAdapter.exists(`${from}/${nameOf(from)}.md`))
   if (
     state.editorMutationFrozen ||
     adapter !== currentAdapter ||
@@ -2996,15 +3098,15 @@ async function renameMovedFolderNote(
 ): Promise<void> {
   const renamedNote = `${to}/${nameOf(to)}.md`
   const candidate = `${to}/${nameOf(from)}.md`
-  if (
-    candidate === renamedNote ||
-    !(await currentAdapter.exists(candidate)) ||
-    (await currentAdapter.exists(renamedNote)) ||
-    !waypointContextIsCurrent(currentAdapter, generation)
-  ) {
-    return
-  }
   try {
+    if (
+      candidate === renamedNote ||
+      !(await currentAdapter.exists(candidate)) ||
+      (await currentAdapter.exists(renamedNote)) ||
+      !waypointContextIsCurrent(currentAdapter, generation)
+    ) {
+      return
+    }
     await currentAdapter.move(candidate, renamedNote, {
       signal: controller.signal,
       onProgress: (progress) => {
@@ -3150,12 +3252,15 @@ const MOVE_RECOVERY_HANDLERS: Record<MoveRecoveryChoice, MoveRecoveryHandler> = 
     if (classifyMoveRecovery(journal, evidence) === 'needs-recovery') {
       throw new Error('The current evidence is not safe to resume; both copies were preserved.')
     }
-    await currentAdapter.recoverMove(journal, {
+    const action = await currentAdapter.recoverMove(journal, {
       signal: controller.signal,
       onProgress: (progress) => {
         if (moveController === controller) setMoveProgress(progress)
       },
     })
+    if (action === 'needs-recovery') {
+      throw new Error('The on-disk evidence changed; both copies and the journal were preserved.')
+    }
     await reconcileRecoveredMove(journal, controller)
   },
 }
@@ -3180,11 +3285,15 @@ export async function deleteEntry(path: string): Promise<void> {
   const currentAdapter = adapter
   const generation = sessionGeneration
   const entry = findEntry(vaultTree(), path)
-  const isFolder =
-    entry?.kind === 'folder' ||
-    (entry == null &&
-      (await currentAdapter.stat(path)) === null &&
-      (await currentAdapter.exists(path)))
+  let isFolder = entry?.kind === 'folder'
+  if (entry == null) {
+    try {
+      isFolder = (await currentAdapter.stat(path)) === null && (await currentAdapter.exists(path))
+    } catch (error) {
+      notify(`Couldn't delete: ${errMsg(error)}`)
+      return
+    }
+  }
   if (!(await hydrateDeleteSuccessors(path, request))) return
   pendingDeletePaths.add(path)
   await settlePendingWritesWithin(path)
@@ -3265,6 +3374,7 @@ async function commitDelete(
   void refreshWaypointsFor(parentPath(path))
   if (isFolder) {
     forgetPendingMetadataPath(path)
+    forgetPlannerTasksUnder(path)
     reindexMetadata()
   } else {
     removeMetadata(path)
@@ -3479,6 +3589,7 @@ function applySettings(s: OpalSettings): void {
 
 export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSettings[K]): void {
   const foldersWereEnabled = workspace.settings.modules.folders
+  const tasksWereEnabled = workspace.settings.modules.tasks
   const settings = { ...workspace.settings, [key]: value }
   updateWorkspace({
     settings,
@@ -3490,7 +3601,7 @@ export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSett
   applySettings(workspace.settings)
   persistSettings()
   if (key === 'modules') {
-    applyPlannerActivation()
+    applyTaskModuleChange(tasksWereEnabled)
     applyFolderModuleChange(foldersWereEnabled)
   }
   if (key === 'snippetsPath') void loadSnippets()
@@ -3511,12 +3622,18 @@ export function setSettingsWindowBounds(bounds: SettingsWindowBounds | null): vo
 
 export function resetSettings(): void {
   const foldersWereEnabled = workspace.settings.modules.folders
+  const tasksWereEnabled = workspace.settings.modules.tasks
   updateWorkspace({ settings: { ...DEFAULT_SETTINGS } })
   applySettings(workspace.settings)
   persistSettings()
-  applyPlannerActivation()
+  applyTaskModuleChange(tasksWereEnabled)
   applyFolderModuleChange(foldersWereEnabled)
   void loadSnippets()
+}
+
+// An unrelated module toggle must not invalidate in-flight task edits.
+function applyTaskModuleChange(wasEnabled: boolean): void {
+  if (wasEnabled !== workspace.settings.modules.tasks) applyPlannerActivation()
 }
 
 function applyFolderModuleChange(wasEnabled: boolean): void {
@@ -3741,6 +3858,15 @@ function refreshPlannerTasks(): void {
       if (revision !== plannerIndexRevision) schedulePlannerTasks()
     },
   )
+}
+
+// A deleted folder is followed by a full reindex, during which the planner is not
+// refreshed. Drop its tasks now rather than showing them until the scan finishes.
+function forgetPlannerTasksUnder(path: string): void {
+  const instance = getTaskPlanner()
+  if (!instance || !indexedPlannerTasks) return
+  indexedPlannerTasks = indexedPlannerTasks.filter((task) => !pathWithin(task.path, path))
+  publishPlannerTasks(instance, indexedPlannerTasks, true)
 }
 
 function publishPlannerTasks(instance: TaskPlanner, indexed: TaskItem[], newIndex: boolean): void {
@@ -4399,10 +4525,13 @@ async function ensureFolderHome(
 
 function flushVisibilityBoundary(): void {
   if (document.visibilityState !== 'hidden') return
+  const generation = sessionGeneration
   void flushPendingDrafts()
+    .catch(reportBackgroundPersistenceFailure)
     .then(async () => {
+      if (generation !== sessionGeneration) return
       await flushPendingSaveAsync()
-      await flushSessionPersistence()
+      if (generation === sessionGeneration) await flushSessionPersistence()
     })
     .catch(reportBackgroundPersistenceFailure)
 }

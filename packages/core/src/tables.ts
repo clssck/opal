@@ -2,6 +2,7 @@ import { completionStatus } from '@codemirror/autocomplete'
 import { syntaxTree } from '@codemirror/language'
 import { type EditorState, type Extension, Prec } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
+import { recordSelection } from './historySelection'
 import { calculateTable } from './tableFormula'
 import { columnAt, editTable, isDivider, type TableAction, tableCells } from './tableModel'
 
@@ -190,6 +191,7 @@ function insertTable(view: EditorView) {
     userEvent: 'input.table',
     scrollIntoView: true,
   })
+  recordSelection(view)
 }
 
 export function runTable(
@@ -224,12 +226,14 @@ export function runTable(
   let offset = from
   for (let i = 0; i < edit.row + (exit ? formulas.length : 0); i++) offset += result[i]!.length + 1
   const insert = result.join('\n')
+  const changed = insert !== view.state.sliceDoc(from, to)
   view.dispatch({
-    changes: insert === view.state.sliceDoc(from, to) ? undefined : { from, to, insert },
+    changes: changed ? { from, to, insert } : undefined,
     selection: { anchor: offset + edit.anchor, head: offset + edit.head },
     userEvent: 'input.table',
     scrollIntoView: true,
   })
+  if (changed) recordSelection(view)
   return true
 }
 

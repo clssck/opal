@@ -1,6 +1,14 @@
 import type { Database } from '@sqlite.org/sqlite-wasm'
 import { SCHEMA_SQL, SCHEMA_VERSION } from './schema'
 
+// Touch every table a query depends on, so damage that SQLite only reports when a
+// page is read surfaces while the cache can still be discarded and rebuilt.
+const PROBED_TABLES = ['notes', 'links', 'tags', 'tasks', 'notes_fts_docsize']
+
+export function assertCacheReadable(db: Database): void {
+  for (const table of PROBED_TABLES) db.selectValue(`SELECT count(*) FROM ${table}`)
+}
+
 export function ensureSchemaVersion(db: Database): void {
   let version = ''
   try {

@@ -9,6 +9,7 @@ import {
   StateField,
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import { recordSelection } from './historySelection'
 
 const markers = {
   bold: '**',
@@ -217,17 +218,38 @@ function inlineParts(state: EditorState, range: SelectionRange, end: number) {
 // A delimiter after an odd run of backslashes needs one extra escape. The
 // resulting text alone can't distinguish it from a pair the author typed.
 const addEscapes = StateEffect.define<number[]>()
-const toolbarEscapes = StateField.define<readonly number[]>({
-  create: () => [],
-  update(positions, tr) {
-    if (!tr.docChanged) return positions
-    const next: number[] = []
-    for (const pos of positions) {
+interface Escapes {
+  // The inserted backslashes that are still in the document.
+  readonly live: readonly number[]
+  // Where an edit removed one. Undo and Redo can bring it back.
+  readonly dead: readonly number[]
+}
+const noEscapes: Escapes = { live: [], dead: [] }
+const MAX_REMOVED_ESCAPES = 64
+const toolbarEscapes = StateField.define<Escapes>({
+  create: () => noEscapes,
+  update(escapes, tr) {
+    if (!tr.docChanged) return escapes
+    const replay = tr.isUserEvent('undo') || tr.isUserEvent('redo')
+    const live: number[] = []
+    const dead: number[] = []
+    for (const pos of escapes.live) {
       const mapped = tr.changes.mapPos(pos, 1, MapMode.TrackAfter)
-      if (mapped !== null) next.push(mapped)
+      if (mapped !== null) live.push(mapped)
+      else dead.push(tr.changes.mapPos(pos, -1))
     }
-    for (const effect of tr.effects) if (effect.is(addEscapes)) next.push(...effect.value)
-    return next
+    for (const pos of escapes.dead) {
+      let restored = -1
+      if (replay) {
+        tr.changes.iterChanges((from, to, fromB, _toB, inserted) => {
+          if (from === pos && to === pos && inserted.sliceString(0, 1) === '\\') restored = fromB
+        })
+      }
+      if (restored >= 0) live.push(restored)
+      else dead.push(tr.changes.mapPos(pos, -1))
+    }
+    for (const effect of tr.effects) if (effect.is(addEscapes)) live.push(...effect.value)
+    return { live, dead: dead.slice(-MAX_REMOVED_ESCAPES) }
   },
 })
 
@@ -259,7 +281,7 @@ function inlineChange(state: EditorState, action: Inline) {
       if (removed.has(from)) return { range }
       removed.add(from)
       const close = to - width
-      const padded = state.field(toolbarEscapes, false)?.includes(close - 1)
+      const padded = state.field(toolbarEscapes, false)?.live.includes(close - 1)
       const changes = state.changes([
         { from, to: from + width },
         { from: padded ? close - 1 : close, to },
@@ -469,5 +491,6 @@ export function applyFormat(view: EditorView, action: FormatAction): void {
       userEvent: 'input.format',
     }),
   )
+  recordSelection(view)
   view.focus()
 }

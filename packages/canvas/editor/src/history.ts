@@ -88,12 +88,14 @@ export class History {
 		return true;
 	}
 
-	/** Run `fn` and record everything it changed as one step. */
+	/** Run `fn` and record everything it changed as one step, even when it throws part way through. */
 	transact<T>(label: string, fn: () => T, key?: string): T {
 		const before = this.snapshot();
-		const result = fn();
-		this.commit(label, before, key);
-		return result;
+		try {
+			return fn();
+		} finally {
+			this.commit(label, before, key);
+		}
 	}
 
 	undo(): boolean {
@@ -101,6 +103,7 @@ export class History {
 		if (!e) return false;
 		this.redoStack.push(e);
 		this.restore(e.before, e.after);
+		this.sealTop();
 		return true;
 	}
 
@@ -109,7 +112,14 @@ export class History {
 		if (!e) return false;
 		this.undoStack.push(e);
 		this.restore(e.after, e.before);
+		this.sealTop();
 		return true;
+	}
+
+	/** Whatever the user did before an undo or redo is finished: a later edit never joins it. */
+	private sealTop(): void {
+		const top = this.undoStack[this.undoStack.length - 1];
+		if (top) top.key = undefined;
 	}
 
 	clear(): void {

@@ -300,6 +300,35 @@ test('a matching user save expands the marker only in the open editor and never 
   expect(draft.getValue()).toBe(`\n${TOC_BEGIN}\n_(no headings)_\n${TOC_END}\n`)
 })
 
+test('undo and redo re-arm the refresh, and a stale undo save cannot consume a newer edit', async () => {
+  const f = fixture()
+  const file = f.note('Plan.md', marked('Before'))
+  const draft = f.open(file)
+  draft.change(marked('After'), 'input.type')
+  await f.save(file, draft.getValue())
+  expect(draft.getValue()).toBe(`# After\n\n${toc('Plan', 'After')}\n`)
+  expect(draft.writes).toBe(1)
+
+  // Undo restores the unexpanded marker, so the matching save expands it again.
+  draft.change(marked('After'), 'undo')
+  await f.save(file, draft.getValue())
+  expect(draft.getValue()).toBe(`# After\n\n${toc('Plan', 'After')}\n`)
+  draft.change(marked('Before'), 'undo')
+  await f.save(file, draft.getValue())
+  expect(draft.getValue()).toBe(`# Before\n\n${toc('Plan', 'Before')}\n`)
+  draft.change(marked('After'), 'redo')
+  await f.save(file, draft.getValue())
+  expect(draft.getValue()).toBe(`# After\n\n${toc('Plan', 'After')}\n`)
+
+  // The save of an undo target that is no longer the draft must not consume a newer edit.
+  draft.change(marked('Before'), 'undo')
+  draft.change(marked('Latest'), 'input.type')
+  await f.save(file, marked('Before'))
+  expect(draft.getValue()).toBe(marked('Latest'))
+  await f.save(file, draft.getValue())
+  expect(draft.getValue()).toBe(`# Latest\n\n${toc('Plan', 'Latest')}\n`)
+})
+
 test('a stale disk save cannot replace a newer draft or consume its later matching save', async () => {
   const f = fixture()
   const file = f.note('Plan.md', marked('Before'))

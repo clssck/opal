@@ -90,8 +90,35 @@ export interface OpenedDb {
 
 export function reopenVaultDb(pool: SAHPoolUtil, _vaultId: string): Database {
   const db = new pool.OpfsSAHPoolDb(DB_FILE)
-  configureConnection(db)
+  try {
+    configureConnection(db)
+  } catch (err) {
+    closeDb(db)
+    throw err
+  }
   return db
+}
+
+const SQLITE_CORRUPT = 11
+const SQLITE_NOTADB = 26
+
+/** True for SQLite's "damaged or not a database" results, including wrapped causes. */
+export function isCorruptDbError(err: unknown): boolean {
+  for (let current = err; current instanceof Error; current = current.cause) {
+    const code = (current as Error & { resultCode?: unknown }).resultCode
+    if (typeof code === 'number' && [SQLITE_CORRUPT, SQLITE_NOTADB].includes(code & 0xff)) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Drops one vault's database files so the next open starts empty. Close its db first. */
+export async function discardVaultDbFiles(vaultId: string): Promise<void> {
+  const pool = await poolPromises.get(vaultId)
+  if (!pool) return
+  if (pool.isPaused()) await pool.unpauseVfs()
+  for (const suffix of ['', '-journal', '-wal']) pool.unlink(`${DB_FILE}${suffix}`)
 }
 
 export async function openVaultDb(vaultId: string): Promise<OpenedDb> {

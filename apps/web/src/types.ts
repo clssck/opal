@@ -11,6 +11,8 @@ export interface FileStat {
   size: number
   /** Last-modified time, epoch milliseconds. Used for external-edit conflict detection. */
   mtimeMs: number
+  /** Text reads and saves also detect same-size edits with preserved timestamps. */
+  textDigest?: string
 }
 
 export interface TFile {

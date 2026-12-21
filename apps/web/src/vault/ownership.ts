@@ -18,6 +18,8 @@ export interface VaultOwnership {
   start(): void
   whenActive(): Promise<void>
   isActive(): boolean
+  /** Includes restoration and recovery before the editor becomes active. */
+  holdsLock(): boolean
   dispose(): void
 }
 
@@ -95,7 +97,7 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
         holding = true
         try {
           await hooks.onAcquire()
-          setActive(true)
+          if (!disposed) setActive(true)
           acquired.resolve()
           await release.promise
         } catch (err) {
@@ -132,7 +134,10 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
   const onChannelMessage = (event: MessageEvent<unknown>): void => {
     const data = event.data
     if (!isOwnershipMessage(data)) return
-    void releaseOwner().catch(() => undefined)
+    // A competing tab can request the lock while onAcquire is restoring
+    // the workspace. Its one request must not be lost during that await.
+    if (holding && !active && acquiring) void acquiring.then(releaseOwner).catch(() => undefined)
+    else void releaseOwner().catch(() => undefined)
   }
 
   return {
@@ -156,6 +161,10 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
 
     isActive(): boolean {
       return active
+    },
+
+    holdsLock(): boolean {
+      return holding && !disposed
     },
 
     dispose(): void {

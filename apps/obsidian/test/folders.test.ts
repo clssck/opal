@@ -50,6 +50,9 @@ function fixture() {
   const errors: unknown[] = []
   let editor: { file: TFile; editor: Editor } | null = null
   let beforeProcess: (() => void) | undefined
+  let readError: Error | undefined
+  let processError: Error | undefined
+  const leaves: { view: { file: TFile; editor: Editor; getMode: () => string } }[] = []
   let answer = async (_label: string, initial: string) => initial as string | null
   const vault = {
     getFileByPath: (path: string) => files.get(path) ?? null,
@@ -61,6 +64,7 @@ function fixture() {
       return addNote(path, text)
     },
     async read(file: Note) {
+      if (readError) throw readError
       return file.text
     },
     async cachedRead(file: Note) {
@@ -68,6 +72,7 @@ function fixture() {
     },
     async process(file: Note, transform: (text: string) => string) {
       beforeProcess?.()
+      if (processError) throw processError
       file.text = transform(file.text)
     },
   } as unknown as Vault
@@ -75,7 +80,7 @@ function fixture() {
     get activeEditor() {
       return editor
     },
-    getLeavesOfType: () => [],
+    getLeavesOfType: () => leaves,
   } as unknown as Workspace
   const automatic = new AutomaticTemplates(vault, workspace, {
     settings: () => ({
@@ -110,6 +115,15 @@ function fixture() {
     beforeProcess: (callback: () => void) => {
       beforeProcess = callback
     },
+    remove: (file: Note) => files.delete(file.path),
+    failReads: (error: Error | undefined) => {
+      readError = error
+    },
+    failWrites: (error: Error | undefined) => {
+      processError = error
+    },
+    openPane: (file: Note, buffer: Editor) =>
+      leaves.push({ view: { file: castFile(file), editor: buffer, getMode: () => 'source' } }),
   }
 }
 
@@ -307,4 +321,75 @@ test('template insertion keeps the sampled selection and refuses later cursor mo
   expect(stale.insert('new')).toBe(false)
   expect(captureTemplateSelection(editor)!.insert('replacement')).toBe(true)
   expect(source).toBe('Around the replacement. A draft.')
+})
+
+test('deleting the note or its template during a prompt writes nothing and resurrects nothing', async () => {
+  for (const victim of ['note', 'template']) {
+    const { automatic, addNote, vault, remove, create, answer, errors, castFile } = fixture()
+    const template = addNote('Templates/Parent.md', 'Hi {{prompt:Name|Reader}}')
+    const note = addNote('Projects/Gone.md')
+    const opened = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<string | null>()
+    answer(() => {
+      opened.resolve()
+      return reply.promise
+    })
+    create(note)
+    await vi.runAllTimersAsync()
+    await opened.promise
+    remove(victim === 'note' ? note : template)
+    automatic.deleted()
+    reply.resolve('Taylor')
+    await vi.runAllTimersAsync()
+    expect(note.text).toBe('')
+    expect(vault.getFileByPath('Projects/Gone.md')).toBe(victim === 'note' ? null : castFile(note))
+    expect(errors).toEqual([])
+  }
+})
+
+test('lost read or write permission is reported once and leaves the new note empty', async () => {
+  for (const denied of ['read', 'write']) {
+    const { addNote, create, failReads, failWrites, errors } = fixture()
+    const note = addNote('Projects/Locked.md')
+    const failure = new Error(`EACCES: ${denied} denied`)
+    if (denied === 'read') failReads(failure)
+    else failWrites(failure)
+    create(note)
+    await vi.runAllTimersAsync()
+    expect(errors).toEqual([failure])
+    expect(note.text).toBe('')
+    create(note)
+    await vi.runAllTimersAsync()
+    expect(errors).toEqual([failure])
+  }
+})
+
+test('split panes with diverging buffers are never seeded', async () => {
+  const { addNote, create, openPane, errors } = fixture()
+  const note = addNote('Projects/Split.md')
+  openPane(note, { getValue: () => '' } as Editor)
+  openPane(note, { getValue: () => 'Typed in the other pane' } as Editor)
+  create(note)
+  await vi.runAllTimersAsync()
+  expect(note.text).toBe('')
+  expect(errors).toEqual([])
+})
+
+test('simultaneous folder-note creation, or a sync tool winning the race, opens the one winning note', async () => {
+  const { vault, addFolder } = fixture()
+  const docs = addFolder('Docs')
+  const original = vault.create.bind(vault)
+  Object.assign(vault, {
+    async create(path: string, text: string) {
+      await Promise.resolve()
+      await Promise.resolve()
+      return original(path, text)
+    },
+  })
+  const [first, second] = await Promise.all([
+    ensureFolderNote(vault, docs, true),
+    ensureFolderNote(vault, docs, false),
+  ])
+  expect(second).toBe(first)
+  expect(first.path).toBe('Docs/Docs.md')
 })

@@ -4,6 +4,11 @@ function isFile(entry: TAbstractFile): entry is TFile {
   return 'extension' in entry
 }
 
+// A read can fail while another process still holds the file or sync is replacing
+// it. Retry a few times with growing delays, then wait for the next vault event.
+const READ_RETRIES = 3
+const READ_RETRY_MS = 100
+
 /** TFile follows moves. Keep one derived value per file, not per path. */
 export abstract class VaultIndex<T> {
   private readonly entries = new Map<TFile, T>()
@@ -19,6 +24,10 @@ export abstract class VaultIndex<T> {
   private dirty = false
   private extraDirty = false
   private extras = new Set<TFile>()
+  private readonly failedReads = new Map<
+    TFile,
+    { attempts: number; timer: ReturnType<typeof setTimeout> }
+  >()
 
   constructor(
     private readonly vault: Vault,
@@ -56,9 +65,33 @@ export abstract class VaultIndex<T> {
     this.files = undefined
     this.indexed = undefined
     this.pending.clear()
+    for (const { timer } of this.failedReads.values()) clearTimeout(timer)
+    this.failedReads.clear()
     this.entries.clear()
     this.extraDirty = false
     this.extras.clear()
+  }
+
+  private cancelRetry(file: TFile) {
+    const retry = this.failedReads.get(file)
+    if (!retry) return
+    clearTimeout(retry.timer)
+    this.failedReads.delete(file)
+  }
+
+  private retryRead(file: TFile, generation: number) {
+    const attempts = (this.failedReads.get(file)?.attempts ?? 0) + 1
+    this.cancelRetry(file)
+    if (attempts > READ_RETRIES) return
+    const timer = setTimeout(() => {
+      // A queued rename only moves cached metadata. Upgrade it to a read,
+      // but never replace a newer editor buffer or an already queued read.
+      const pending = this.pending.get(file)
+      if (generation !== this.generation || (pending !== undefined && pending !== false)) return
+      this.pending.set(file, true)
+      this.schedule()
+    }, READ_RETRY_MS * attempts)
+    this.failedReads.set(file, { attempts, timer })
   }
 
   private changed = (entry: TAbstractFile) => this.enqueue(entry, true)
@@ -67,6 +100,7 @@ export abstract class VaultIndex<T> {
   // Queuing the text also supersedes any disk read already in flight.
   protected enqueueText(file: TFile, text: string) {
     if (!this.refs.length) return
+    this.cancelRetry(file)
     this.pending.set(file, text)
     this.schedule(this.batchMs)
   }
@@ -156,6 +190,7 @@ export abstract class VaultIndex<T> {
       const path = file.path
       const previous = this.entries.get(file)
       if (!this.include(file) || this.vault.getFileByPath(path) !== file) {
+        this.cancelRetry(file)
         if (previous !== undefined) {
           this.entries.delete(file)
           this.remove?.(previous)
@@ -165,11 +200,13 @@ export abstract class VaultIndex<T> {
       }
 
       let text: string | undefined
+      let unreadable = false
       if (typeof change?.[1] === 'string') {
         text = change[1]
       } else if (change?.[1] || previous === undefined) {
-        // Keep the last good revision on read errors. A later edit retries it.
+        // Keep the last good revision while the read is retried.
         text = await this.vault.cachedRead(file).catch(() => undefined)
+        unreadable = text === undefined
         if (generation !== this.generation) return
         if (file.path !== path && typeof this.pending.get(file) !== 'string')
           this.pending.set(file, true)
@@ -178,8 +215,13 @@ export abstract class VaultIndex<T> {
           continue
       }
       let next = previous
-      if (text !== undefined) next = this.parse(file, text, previous)
-      else if (previous !== undefined && this.move) next = this.move(previous, file)
+      if (text !== undefined) {
+        this.cancelRetry(file)
+        next = this.parse(file, text, previous)
+      } else {
+        if (unreadable) this.retryRead(file, generation)
+        if (previous !== undefined && this.move) next = this.move(previous, file)
+      }
       if (next !== undefined && next !== previous) {
         this.entries.set(file, next)
         this.dirty = true

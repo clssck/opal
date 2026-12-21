@@ -21,7 +21,7 @@ import {
   type VaultAdapter,
   type VaultKind,
 } from './adapter'
-import { digestFile } from './digest'
+import { digestFile, digestText } from './digest'
 import { clearMoveJournal, saveMoveJournal } from './persist'
 import { discover, joinPath, nameOf, parentPath, resolveDir, resolveFile } from './walk'
 
@@ -76,6 +76,15 @@ function abortIfRequested(signal?: AbortSignal): void {
   if (!signal?.aborted) return
   if (typeof signal.throwIfAborted === 'function') signal.throwIfAborted()
   throw new DOMException('Move aborted', 'AbortError')
+}
+
+// A missing entry, or a path segment of the wrong kind, is the only failure that
+// proves the path is vacant.
+function isAbsent(error: unknown): boolean {
+  return (
+    error instanceof DOMException &&
+    (error.name === 'NotFoundError' || error.name === 'TypeMismatchError')
+  )
 }
 
 function statOf(file: File): FileStat {
@@ -136,7 +145,8 @@ export class HandleAdapter implements VaultAdapter {
 
   async read(path: string): Promise<ReadResult> {
     const file = await (await resolveFile(this.root, path)).getFile()
-    return { content: await file.text(), stat: statOf(file) }
+    const content = await file.text()
+    return { content, stat: { ...statOf(file), textDigest: digestText(content) } }
   }
 
   async readBinary(path: string): Promise<ReadBinaryResult> {
@@ -144,11 +154,14 @@ export class HandleAdapter implements VaultAdapter {
     return { data: await file.arrayBuffer(), stat: statOf(file) }
   }
 
+  // Only a definite "no such file" answer means null; permission loss, a
+  // disconnected handle or an unreadable entry must surface to the caller.
   async stat(path: string): Promise<FileStat | null> {
     try {
       return statOf(await (await resolveFile(this.root, path)).getFile())
-    } catch {
-      return null
+    } catch (error) {
+      if (isAbsent(error)) return null
+      throw error
     }
   }
 
@@ -158,27 +171,65 @@ export class HandleAdapter implements VaultAdapter {
     expected?: FileStat,
     createParents = true,
   ): Promise<FileStat> {
-    if (expected) {
-      const current = await this.stat(path)
-      if (!current || current.mtimeMs !== expected.mtimeMs || current.size !== expected.size) {
-        throw new ConflictError(path, current ?? expected)
-      }
+    let handle: FileSystemFileHandle
+    try {
+      handle = await resolveFile(this.root, path, !expected, !expected && createParents)
+    } catch (error) {
+      if (expected && isAbsent(error)) throw new ConflictError(path, expected)
+      throw error
     }
-    const handle = await resolveFile(this.root, path, true, createParents)
-    const writable = await handle.createWritable()
-    await writable.write(content)
-    await writable.close()
-    return statOf(await handle.getFile())
+    return this.commitFile(path, handle, content, expected)
   }
 
   async create(path: string, content: string): Promise<FileStat> {
-    if (await this.exists(path)) throw new ExistsError(path)
-    return this.write(path, content, undefined, false)
+    return this.createExclusive(path, content)
   }
 
   async createBinary(path: string, data: BinaryWriteData): Promise<FileStat> {
+    return this.createExclusive(path, data)
+  }
+
+  // The handle API has no exclusive create: getFileHandle({ create }) returns an
+  // existing file. Refuse any file that already has content, so a note created
+  // by another process between the probe and the open is never overwritten.
+  private async createExclusive(path: string, data: string | BinaryWriteData): Promise<FileStat> {
     if (await this.exists(path)) throw new ExistsError(path)
-    return this.writeBinary(path, data, false)
+    const handle = await resolveFile(this.root, path, true, false)
+    const initial = statOf(await handle.getFile())
+    if (initial.size !== 0) throw new ExistsError(path)
+    return this.commitFile(path, handle, data, initial)
+  }
+
+  private async commitFile(
+    path: string,
+    handle: FileSystemFileHandle,
+    data: string | BinaryWriteData,
+    expected?: FileStat,
+  ): Promise<FileStat> {
+    const writable = await handle.createWritable()
+    try {
+      await writable.write(data)
+      // Writes are staged until close. Recheck the live path as late as the
+      // handle API permits; it offers no atomic compare-and-swap.
+      if (expected) {
+        const current = expected.textDigest ? (await this.read(path)).stat : await this.stat(path)
+        if (
+          !current ||
+          current.mtimeMs !== expected.mtimeMs ||
+          current.size !== expected.size ||
+          current.textDigest !== expected.textDigest
+        )
+          throw new ConflictError(path, current ?? expected)
+      }
+    } catch (error) {
+      await writable.abort().catch(() => undefined)
+      if (expected && isAbsent(error)) throw new ConflictError(path, expected)
+      throw error
+    }
+    await writable.close()
+    const stat = statOf(await handle.getFile())
+    if (typeof data === 'string') stat.textDigest = digestText(data)
+    return stat
   }
 
   async createFolder(path: string): Promise<void> {
@@ -191,8 +242,9 @@ export class HandleAdapter implements VaultAdapter {
     try {
       await resolveDir(this.root, path)
       return true
-    } catch {
-      return false
+    } catch (error) {
+      if (isAbsent(error)) return false
+      throw error
     }
   }
 
@@ -490,8 +542,9 @@ export class HandleAdapter implements VaultAdapter {
   private async resolveFileIfPresent(path: string): Promise<FileSystemFileHandle | null> {
     try {
       return await resolveFile(this.root, path)
-    } catch {
-      return null
+    } catch (error) {
+      if (isAbsent(error)) return null
+      throw error
     }
   }
 
@@ -656,17 +709,5 @@ export class HandleAdapter implements VaultAdapter {
       await writable.abort(error).catch(() => undefined)
       throw error
     }
-  }
-
-  private async writeBinary(
-    path: string,
-    data: BinaryWriteData,
-    createParents = true,
-  ): Promise<FileStat> {
-    const handle = await resolveFile(this.root, path, true, createParents)
-    const writable = await handle.createWritable()
-    await writable.write(data)
-    await writable.close()
-    return statOf(await handle.getFile())
   }
 }

@@ -101,6 +101,12 @@ class Sha256 {
   }
 }
 
+export function digestText(content: string): string {
+  const digest = new Sha256()
+  digest.update(new TextEncoder().encode(content))
+  return digest.finish()
+}
+
 export async function digestFile(file: File, signal?: AbortSignal): Promise<string> {
   const digest = new Sha256()
   const reader = file.stream().getReader()

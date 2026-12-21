@@ -62,8 +62,16 @@ export async function ensureFolderNote(vault: Vault, folder: TFolder, project: b
   if (!currentFolder(vault, folder, path)) throw new Error('This folder no longer exists.')
   const existing = folderNote(vault, folder)
   if (existing) return existing
-  return vault.create(
-    path ? `${path}/${folder.name}.md` : 'index.md',
-    project ? projectHome(path) : folderHome(path),
-  )
+  try {
+    return await vault.create(
+      path ? `${path}/${folder.name}.md` : 'index.md',
+      project ? projectHome(path) : folderHome(path),
+    )
+  } catch (error) {
+    // A second click, another window or a sync tool can create the note between
+    // the lookup and the write; open that note and never replace or fail on it.
+    const winner = folderNote(vault, folder)
+    if (winner) return winner
+    throw error
+  }
 }

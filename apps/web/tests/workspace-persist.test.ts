@@ -155,6 +155,19 @@ describe('vault session persistence', () => {
     expect(storage.values.has(vaultSessionKey('vault-a'))).toBe(false)
   })
 
+  it('salvages valid drafts from a damaged layout only for their own vault and known version', async () => {
+    const storage = new MemoryStorage()
+    const persistence = new VaultSessionPersistence(storage)
+    const session = markedSession('my-vault', 'unsaved', 7)
+    const damaged = { ...session, workspace: null }
+    storage.values.set(vaultSessionKey('my-vault'), damaged)
+    expect((await persistence.load('my-vault'))?.drafts).toEqual(session.drafts)
+    storage.values.set(vaultSessionKey('another'), damaged)
+    await expect(persistence.load('another')).rejects.toThrow()
+    storage.values.set(vaultSessionKey('my-vault'), { ...damaged, version: 999 })
+    await expect(persistence.load('my-vault')).rejects.toThrow()
+  })
+
   it('rejects malformed data loaded from the storage boundary', async () => {
     const storage = new MemoryStorage()
     const persistence = new VaultSessionPersistence(storage)

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // happy-dom fires synchronous selectionchange during focus, reversing backward selections.
 
-import { history, undo } from '@codemirror/commands'
+import { history, redo, undo } from '@codemirror/commands'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -105,6 +105,28 @@ describe('Insert table of contents', () => {
     expect(view.state.doc.toString()).toBe(doc)
     expect(view.state.selection.eq(selection)).toBe(true)
     expect(undo(view)).toBe(false)
+  })
+
+  it('redoes the generated table with its caret and keeps typing in separate steps', async () => {
+    const doc = '# Overview\n\nbody'
+    const view = editor(doc, doc.length)
+    await runCommand(tocId)
+    const generated = view.state
+    expect(generated.doc.toString()).toContain('%% Begin TOC %%')
+    view.dispatch({ ...view.state.replaceSelection('!'), userEvent: 'input.type' })
+    const typed = view.state.doc.toString()
+
+    expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(generated.doc.toString())
+    expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(doc)
+    expect(view.state.selection.main.head).toBe(doc.length)
+    expect(redo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(generated.doc.toString())
+    expect(view.state.selection.eq(generated.selection)).toBe(true)
+    expect(redo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(typed)
+    expect(redo(view)).toBe(false)
   })
 
   it('refreshes the existing marker instead of inserting at the cursor and does not add a second history entry', async () => {

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { autocompletion, selectedCompletion, startCompletion } from '@codemirror/autocomplete'
-import { history, undo } from '@codemirror/commands'
+import { history, redo, undo } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, runScopeHandlers } from '@codemirror/view'
@@ -62,6 +62,42 @@ describe('Advanced Tables in CodeMirror', () => {
     expect(canRunTable(view, 'insert')).toBe(false)
     expect(undo(view)).toBe(true)
     expect(view.state.doc.toString()).toBe('BeforeAfter')
+  })
+
+  it('keeps table commands and later edits separate across undo, redo and branching', () => {
+    const view = editor('BeforeAfter', 6)
+    expect(runTable(view, 'insert', notify)).toBe(true)
+    const inserted = view.state
+    view.dispatch({ ...view.state.replaceSelection('Fruit'), userEvent: 'input.type' })
+    const named = view.state
+    expect(named.doc.line(3).text).toBe('| Fruit | Column 2 |')
+    expect(runTable(view, 'column-right', notify)).toBe(true)
+    const added = view.state
+    expect(added.doc.line(3).text).toMatch(/^\| Fruit +\| +\| Column 2 \|$/)
+    view.dispatch({ ...view.state.replaceSelection('Price'), userEvent: 'input.type' })
+    const priced = view.state
+    expect(priced.doc.line(3).text).toContain('Price')
+
+    for (const state of [added, named, inserted]) {
+      expect(undo(view)).toBe(true)
+      expect(view.state.doc.toString()).toBe(state.doc.toString())
+      expect(view.state.selection.eq(state.selection)).toBe(true)
+    }
+    expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe('BeforeAfter')
+    expect(view.state.selection.main.head).toBe(6)
+    for (const state of [inserted, named, added, priced]) {
+      expect(redo(view)).toBe(true)
+      expect(view.state.doc.toString()).toBe(state.doc.toString())
+      // CodeMirror owns the caret of ordinary typing; the table commands own theirs.
+      if (state === inserted || state === added) {
+        expect(view.state.selection.toJSON()).toEqual(state.selection.toJSON())
+      }
+    }
+    expect(undo(view)).toBe(true)
+    view.dispatch({ ...view.state.replaceSelection('Cost'), userEvent: 'input.type' })
+    expect(redo(view)).toBe(false)
+    expect(view.state.doc.line(3).text).toContain('Cost')
   })
 
   it('calculates from a formula line, keeps the annotation and restores everything on Undo', () => {

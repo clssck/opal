@@ -23,6 +23,7 @@ import type {
 } from '../src/vault/adapter'
 import { DEMO_NOTES, DEMO_VAULT_DIR, DEMO_VAULT_ID } from '../src/vault/demo'
 import { HandleAdapter } from '../src/vault/handleAdapter'
+import { loadVaultSession, VaultSessionPersistence } from '../src/workspace/persist'
 import {
   createEmptyVaultSession,
   parseVaultSession,
@@ -36,6 +37,7 @@ const persistence = vi.hoisted(() => ({
     persistence.sessions.delete(vaultId)
   }),
   saveError: null as Error | null,
+  saveGate: null as { started: Deferred<void>; finish: Deferred<void> } | null,
   journals: [] as MoveJournalV1[],
   clearMoveJournals: vi.fn(async (vaultId: string) => {
     persistence.journals = persistence.journals.filter((journal) => journal.vaultId !== vaultId)
@@ -90,13 +92,18 @@ vi.mock('@opal/core/template-ui', () => templateUI)
 const activeEditor = vi.hoisted(() => vi.fn())
 vi.mock('../src/plugins/editor', () => ({ activeEditor }))
 
-vi.mock('../src/workspace/persist', () => ({
+vi.mock(import('../src/workspace/persist'), async (original) => ({
+  ...(await original()),
   loadVaultSession: vi.fn(async (vaultId: string) => {
     const value = persistence.sessions.get(vaultId)
     return value ? structuredClone(value) : null
   }),
   saveVaultSession: vi.fn(async (vaultId: string, value: VaultSessionEnvelope) => {
     if (persistence.saveError) throw persistence.saveError
+    if (persistence.saveGate) {
+      persistence.saveGate.started.resolve()
+      await persistence.saveGate.finish.promise
+    }
     persistence.sessions.set(vaultId, structuredClone(value))
   }),
   clearVaultSession: persistence.clear,
@@ -133,12 +140,14 @@ vi.mock('../src/vault/ownership', () => ({
     },
   ) => {
     let active = false
+    let holding = false
     let acquiring: Promise<void> | null = null
     const whenActive = (): Promise<void> => {
       if (active) return Promise.resolve()
       if (acquiring) return acquiring
       const run = (async () => {
         await ownershipTest.gate?.promise
+        holding = true
         await hooks.onAcquire()
         active = true
         hooks.onChange?.(true)
@@ -152,6 +161,7 @@ vi.mock('../src/vault/ownership', () => ({
     const release = async (): Promise<void> => {
       if (!active) return
       await hooks.onRelease()
+      holding = false
       active = false
       hooks.onChange?.(false)
     }
@@ -161,6 +171,7 @@ vi.mock('../src/vault/ownership', () => ({
       start: () => void whenActive(),
       whenActive,
       isActive: () => active,
+      holdsLock: () => holding,
       dispose: () => {
         active = false
         hooks.onChange?.(false)
@@ -367,6 +378,8 @@ class TestVault implements VaultAdapter {
     destination: 'matches',
     stage: 'missing',
   }
+  recoverResult: MoveRecoveryAction = 'clear'
+  probeError: Error | null = null
 
   readonly kind: VaultKind
   readonly name: string
@@ -440,6 +453,7 @@ class TestVault implements VaultAdapter {
   }
 
   async stat(path: string): Promise<FileStat | null> {
+    if (this.probeError) throw this.probeError
     return this.files.get(path)?.stat ?? null
   }
 
@@ -521,6 +535,7 @@ class TestVault implements VaultAdapter {
     journal: MoveJournalV1,
     options: MoveOptions = {},
   ): Promise<MoveRecoveryAction> {
+    if (this.recoverResult === 'needs-recovery') return this.recoverResult
     if (!options.preserveJournalOnSuccess) {
       persistence.journals = persistence.journals.filter((candidate) => candidate.id !== journal.id)
     }
@@ -554,6 +569,7 @@ class TestVault implements VaultAdapter {
   }
 
   async exists(path: string): Promise<boolean> {
+    if (this.probeError) throw this.probeError
     return this.files.has(path)
   }
 }
@@ -708,6 +724,7 @@ describe('persisted workspace continuity store', () => {
     metadataTest.holdInit = false
     metadataTest.instances.length = 0
     persistence.saveError = null
+    persistence.saveGate = null
     persistence.clear.mockClear()
     templateUI.configureTemplates.mockReset()
     templateUI.chooseTemplate.mockReset()
@@ -1029,7 +1046,8 @@ describe('persisted workspace continuity store', () => {
     ownershipTest.gate = gate
 
     const opening = openVault(adapter)
-    await vi.waitFor(() => expect(state.session?.vaultId).toBe(adapter.vaultId))
+    await vi.waitFor(() => expect(ownershipTest.current).not.toBeNull())
+    expect(state.status).toBe('opening')
     expect(state.active).toBe(false)
     expect(persistence.journals).toHaveLength(1)
 
@@ -1039,6 +1057,98 @@ describe('persisted workspace continuity store', () => {
     expect(state.active).toBe(true)
     expect(activePath()).toBe('destination.md')
     expect(persistence.journals).toEqual([])
+  })
+
+  it('opens the snapshot flushed by the outgoing owner while waiting for the lock', async () => {
+    const adapter = new TestVault('handover')
+    const stat = statFor('disk', 1)
+    adapter.files.set('note.md', { content: 'disk', stat })
+    ownershipTest.gate = deferred<void>()
+    const opening = openVault(adapter)
+    await vi.waitFor(() => expect(ownershipTest.current).not.toBeNull())
+    const session = restoredSession(adapter.vaultId, 'note.md', stat)
+    session.drafts['note.md'] = {
+      path: 'note.md',
+      content: 'last edit',
+      revision: 3,
+      updatedAt: 2,
+      baseStat: stat,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    await flushSessionPersistence()
+    ownershipTest.gate.resolve()
+    await opening
+    expect(activeDocument()).toMatchObject({ content: 'last edit', revision: 3, conflict: null })
+  })
+
+  it('does not overwrite another owner’s crash draft from a background session', async () => {
+    const adapter = await emptyVault('inactive-flush')
+    await ownershipTest.current?.release()
+    const baseStat = statFor('disk', 1)
+    const session = restoredSession(adapter.vaultId, 'note.md', baseStat)
+    session.drafts['note.md'] = {
+      path: 'note.md',
+      content: 'other tab',
+      revision: 1,
+      updatedAt: 1,
+      baseStat,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    await flushSessionPersistence()
+    expect(persistence.sessions.get(adapter.vaultId)?.drafts['note.md']?.content).toBe('other tab')
+    vi.mocked(loadVaultSession).mockRejectedValueOnce(new Error('Storage unavailable'))
+    await ownershipTest.current?.acquire()
+    expect(state.active).toBe(true)
+    await flushSessionPersistence()
+    expect(persistence.sessions.get(adapter.vaultId)?.drafts['note.md']?.content).toBe('other tab')
+  })
+
+  it('imports the outgoing owner’s draft on reacquire before saving this window’s layout', async () => {
+    const adapter = await emptyVault('reacquire-drafts')
+    const stat = statFor('disk', 1)
+    adapter.files.set('note.md', { content: 'disk', stat })
+    await openFile('note.md')
+    await ownershipTest.current?.release()
+    const session = restoredSession(adapter.vaultId, 'note.md', stat)
+    const draft = {
+      path: 'note.md',
+      content: 'other tab',
+      revision: 3,
+      updatedAt: 2,
+      baseStat: stat,
+    }
+    session.drafts['note.md'] = draft
+    persistence.sessions.set(adapter.vaultId, session)
+    await ownershipTest.current?.acquire()
+    await flushSessionPersistence()
+    expect(persistence.sessions.get(adapter.vaultId)?.drafts['note.md']).toEqual(draft)
+    expect(activeDocument()).toMatchObject({ content: 'other tab', conflict: null })
+  })
+
+  it('refreshes same-size, same-time disk edits without reverting newer unsaved text', async () => {
+    const fs = new MemoryFileSystem({ 'note.md': 'αβγ' })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'same-stat-refresh'))
+    await openFile('note.md')
+    fs.putText('note.md', 'δεζ', true)
+    await openFile('note.md')
+    expect(activeDocument()?.content).toBe('δεζ')
+    setDocContent('note.md', 'live')
+    await openFile('note.md')
+    expect(activeDocument()).toMatchObject({ content: 'live', conflict: null })
+    fs.putText('note.md', 'ηθι', true)
+    await openFile('note.md')
+    expect(activeDocument()).toMatchObject({ content: 'live', conflict: { diskContent: 'ηθι' } })
+  })
+
+  it('rescans a finished index after another owner may have changed closed files', async () => {
+    const client = await startHeldMetadata('metadata-reacquire')
+    client.initAttempts[0].resolve({ count: 1 })
+    await vi.waitFor(() => expect(state.metadataHealth.status).toBe('ready'))
+    await ownershipTest.current?.release()
+    await ownershipTest.current?.acquire()
+    expect(client.initAttempts).toHaveLength(2)
+    client.initAttempts[1].resolve({ count: 2 })
+    await expect(client.search('note')).resolves.toEqual([{ path: 'note.md' }])
   })
 
   it('restarts cancelled metadata initialization on every ownership reacquire', async () => {
@@ -1082,6 +1192,67 @@ describe('persisted workspace continuity store', () => {
     expect(getMetadata()).toBeNull()
     expect(client.dispose).toHaveBeenCalledTimes(1)
     expect(metadataTest.instances).toEqual([client])
+  })
+
+  it.each([
+    { path: 'Bad.md', content: 42 },
+    { path: 'Bad.md', content: 'no revision', updatedAt: 1 },
+    { path: 'Other.md', content: 'wrong key', revision: 1, updatedAt: 1 },
+  ])(
+    'salvages valid drafts through open and flush despite a malformed sibling: %j',
+    async (bad) => {
+      const adapter = new TestVault('mixed-drafts')
+      const stat = statFor('disk', 1)
+      adapter.files.set('Good.md', { content: 'disk', stat })
+      const session = restoredSession(adapter.vaultId, 'Good.md', stat)
+      const good = {
+        path: 'Good.md',
+        content: 'unsaved text',
+        revision: 3,
+        updatedAt: 4,
+        baseStat: stat,
+      }
+      const reader = new VaultSessionPersistence({
+        get: async () => ({ ...session, drafts: { 'Good.md': good, 'Bad.md': bad } }),
+        set: async () => {
+          throw new Error('unexpected write on read')
+        },
+        del: async () => {
+          throw new Error('unexpected delete on read')
+        },
+      })
+      vi.mocked(loadVaultSession).mockImplementationOnce((id) => reader.load(id))
+      await openVault(adapter)
+      expect(activeDocument()).toMatchObject({ content: good.content, conflict: null })
+      await flushSessionPersistence()
+      expect(persistence.sessions.get(adapter.vaultId)?.drafts).toEqual({ 'Good.md': good })
+      expect(adapter.writes).toEqual([])
+    },
+  )
+
+  it('does not publish an empty session over unreadable recovery storage', async () => {
+    const adapter = new TestVault('unreadable')
+    const stat = statFor('disk', 1)
+    adapter.files.set('Good.md', { content: 'disk', stat })
+    const session = restoredSession(adapter.vaultId, 'Good.md', stat)
+    session.drafts['Good.md'] = {
+      path: 'Good.md',
+      content: 'saved draft',
+      revision: 3,
+      updatedAt: 4,
+      baseStat: stat,
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    vi.mocked(loadVaultSession).mockRejectedValueOnce(new Error('Read failed'))
+    await openVault(adapter)
+    expect(state.status).toBe('ready')
+    expect(state.notice).toContain('Crash recovery is off')
+    await flushSessionPersistence()
+    expect(persistence.sessions.get(adapter.vaultId)).toEqual(session)
+    await openVault(adapter)
+    expect(activeDocument()?.content).toBe('saved draft')
+    await save()
+    expect(persistence.sessions.get(adapter.vaultId)?.drafts).toEqual({})
   })
 
   it('recovers a matching-base draft as dirty canonical content', async () => {
@@ -1155,6 +1326,123 @@ describe('persisted workspace continuity store', () => {
     expect(state.session?.drafts['note.md']?.content).toBe('newer edit')
     expect(activeDocument()?.content).toBe('newer edit')
     expect(activeDocument()?.revision).toBeGreaterThan(activeDocument()?.savedRevision ?? 0)
+  })
+
+  it('recovers the next edit without a false conflict after a crash mid-save', async () => {
+    const adapter = await emptyVault('save-crash')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md')
+    setDocContent('note.md', 'first')
+    adapter.deferNextWrite()
+    const saving = save('note.md')
+    await adapter.writeStarted
+    setDocContent('note.md', 'second')
+    await flushPendingDrafts()
+    adapter.resolveWrite(statFor('first', 2))
+    expect(await saving).toBe(true)
+    await openVault(adapter)
+    expect(activeDocument()).toMatchObject({ content: 'second', conflict: null })
+    expect(adapter.files.get('note.md')?.content).toBe('first')
+  })
+
+  it('does not retry a rejected write just because two flushes overlapped', async () => {
+    const adapter = await emptyVault('save-failed')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md')
+    setDocContent('note.md', 'unsaved')
+    await flushPendingDrafts()
+    adapter.deferNextWrite()
+    const first = save('note.md')
+    await adapter.writeStarted
+    const second = save('note.md')
+    adapter.pendingWrite?.reject(new DOMException('Disconnected', 'NotReadableError'))
+    expect(await Promise.all([first, second])).toEqual([false, false])
+    expect(adapter.writes).toHaveLength(1)
+    expect(persistence.sessions.get(adapter.vaultId)?.drafts['note.md']?.content).toBe('unsaved')
+  })
+
+  it.each(['disk', 'manual text'])(
+    'does not revive a rejected draft after merging to %s',
+    async (merge) => {
+      const adapter = new TestVault('merge-draft')
+      const baseStat = statFor('old', 1)
+      const session = restoredSession(adapter.vaultId, 'note.md', baseStat)
+      session.drafts['note.md'] = {
+        path: 'note.md',
+        content: 'old draft',
+        revision: 20,
+        updatedAt: 3,
+        baseStat,
+      }
+      persistence.sessions.set(adapter.vaultId, session)
+      adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 2) })
+      await openVault(adapter)
+      expect(activeDocument()?.conflict?.kind).toBe('recovered-draft')
+      applyManualMerge('note.md', merge)
+      await flushPendingDrafts()
+      await flushSessionPersistence()
+      await openVault(adapter)
+      expect(activeDocument()).toMatchObject({ content: merge, conflict: null })
+      expect(await save('note.md')).toBe(true)
+      expect(adapter.files.get('note.md')?.content).toBe(merge)
+      expect(state.session?.drafts['note.md']).toBeUndefined()
+    },
+  )
+
+  it('ignores a late reload if editing continued while reading disk', async () => {
+    const adapter = await emptyVault('reload-race')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md')
+    adapter.deferredReadPaths.add('note.md')
+    const pending = reloadFromDisk()
+    setDocContent('note.md', 'new edit')
+    await flushPendingDrafts()
+    adapter.resolveRead('note.md')
+    await pending
+    expect(activeDocument()?.content).toBe('new edit')
+    expect(state.session?.drafts['note.md']?.content).toBe('new edit')
+  })
+
+  it('keeps unsaved text through deletion and a second external change during conflict resolution', async () => {
+    const path = 'Draft.md'
+    const fs = new MemoryFileSystem({ [path]: 'initial' })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'note-deleted'))
+    await openFile(path)
+    setDocContent(path, 'old edit')
+    await flushPendingDrafts()
+    setDocContent(path, 'latest edit')
+    fs.remove(path)
+    expect(await openFile(path)).toBe(true)
+    expect(activeDocument()).toMatchObject({ content: 'latest edit', conflict: { diskStat: null } })
+    fs.putText(path, 'reappeared')
+    await overwriteConflict(path)
+    expect(fs.text(path)).toBe('reappeared')
+    expect(activeDocument()?.conflict?.diskContent).toBe('reappeared')
+    fs.putText(path, 'another update')
+    await overwriteConflict(path)
+    expect(fs.text(path)).toBe('another update')
+    expect(activeDocument()?.conflict?.diskContent).toBe('another update')
+    await overwriteConflict(path)
+    expect(fs.text(path)).toBe('latest edit')
+    expect(activeDocument()?.conflict).toBeNull()
+  })
+
+  it('does not replace a reappearing note on autosave of its recovered draft', async () => {
+    const path = 'Missing.md'
+    const fs = new MemoryFileSystem()
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'draft-recreate')
+    const baseStat = statFor('old', 1)
+    const session = restoredSession(adapter.vaultId, path, baseStat)
+    session.drafts[path] = { path, baseStat, revision: 2, updatedAt: 1, content: 'my draft' }
+    persistence.sessions.set(adapter.vaultId, session)
+    await openVault(adapter)
+    fs.putText(path, 'their version')
+    expect(await save(path)).toBe(false)
+    expect(fs.text(path)).toBe('their version')
+    expect(activeDocument()).toMatchObject({
+      content: 'my draft',
+      conflict: { diskContent: 'their version' },
+    })
   })
 
   it('warns truthfully when a dirty draft exceeds the durable cap', async () => {
@@ -1329,6 +1617,32 @@ describe('persisted workspace continuity store', () => {
     await openVault(adapter)
     expect(getTaskPlanner()?.settings).toEqual(settings)
     await showVaultSelector()
+  })
+
+  it('drops deleted folder tasks without hiding siblings while the next index is pending', async () => {
+    metadataTest.holdInit = true
+    const fs = new MemoryFileSystem({
+      Area: { 'A.md': '- [ ] Lost' },
+      Area2: { 'B.md': '- [ ] Kept' },
+    })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'planner-delete'))
+    expect(await openFile('Area2/B.md')).toBe(true)
+    retryMetadata()
+    await vi.waitFor(() => expect(metadataTest.instances.at(-1)?.initAttempts.length).toBe(1))
+    const client = metadataTest.instances.at(-1)!
+    client.tasks.mockResolvedValue([
+      ...parseTasks('Area/A.md', '- [ ] Lost'),
+      ...parseTasks('Area2/B.md', '- [ ] Kept'),
+    ])
+    client.initAttempts[0].resolve({ count: 2 })
+    await vi.waitFor(() => expect(getTaskPlanner()?.state.tasks).toHaveLength(2))
+    await deleteEntry('Area')
+    expect(fs.exists('Area/A.md')).toBe(false)
+    expect(client.initAttempts, state.notice ?? 'Expected folder reindex').toHaveLength(2)
+    expect(getTaskPlanner()?.state.tasks?.map((task) => task.path)).toEqual(['Area2/B.md'])
+    client.tasks.mockResolvedValue(parseTasks('Area2/B.md', '- [ ] Kept'))
+    client.initAttempts[1].resolve({ count: 1 })
+    await vi.waitFor(() => expect(client.tasks).toHaveBeenCalledTimes(2))
   })
 
   it('notifies from this vault’s index and ignores a task snapshot after disabling the module', async () => {
@@ -2009,6 +2323,70 @@ describe('persisted workspace continuity store', () => {
     ).toBe(false)
   })
 
+  it('reports a denied preflight probe instead of moving or deleting', async () => {
+    const adapter = await emptyVault('denied-preflight')
+    adapter.files.set('old.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('old.md', { preview: false })
+    adapter.probeError = new DOMException('Permission revoked', 'NotAllowedError')
+
+    await renameEntry('old.md', 'new.md')
+    expect(state.notice).toContain('Permission revoked')
+    expect(adapter.files.has('old.md')).toBe(true)
+    expect(activePath()).toBe('old.md')
+    expect(state.move.phase).toBe('idle')
+
+    state.notice = null
+    await deleteEntry('absent.md')
+    expect(state.notice).toContain('Permission revoked')
+    expect(adapter.files.has('old.md')).toBe(true)
+
+    adapter.probeError = null
+    await renameEntry('old.md', 'new.md')
+    expect(activePath()).toBe('new.md')
+  })
+
+  it('keeps the workspace and journal when startup recovery finds changed evidence', async () => {
+    const adapter = new TestVault('startup-changed-evidence')
+    const stat = statFor('disk', 1)
+    adapter.files.set('source.md', { content: 'disk', stat })
+    adapter.files.set('destination.md', { content: 'disk', stat })
+    adapter.recoverResult = 'needs-recovery'
+    persistence.sessions.set(adapter.vaultId, restoredSession(adapter.vaultId, 'source.md', stat))
+    persistence.journals = [completedMoveJournal(adapter.vaultId, 'source.md', 'destination.md')]
+
+    await openVault(adapter)
+
+    expect(activePath()).toBe('source.md')
+    expect(persistence.journals).toHaveLength(1)
+    expect(state.move.phase).toBe('needs-recovery')
+    expect(state.move.recoveries).toHaveLength(1)
+  })
+
+  it('does not remap tabs when a manual resume finds the evidence changed', async () => {
+    const adapter = await emptyVault('resume-changed-evidence')
+    adapter.files.set('old.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('old.md', { preview: false })
+    persistence.journals = [
+      { ...completedMoveJournal(adapter.vaultId, 'old.md', 'new.md'), phase: 'committing' },
+    ]
+    adapter.recoveryEvidence = { source: 'matches', destination: 'changed', stage: 'matches' }
+    adapter.deferMove()
+    const moving = renameEntry('old.md', 'new.md')
+    await adapter.moveStarted
+    adapter.rejectMove(new Error('copy failed'))
+    await moving
+    expect(state.move.phase).toBe('needs-recovery')
+
+    adapter.recoveryEvidence = { source: 'matches', destination: 'missing', stage: 'matches' }
+    adapter.recoverResult = 'needs-recovery'
+    await resolveMoveRecovery('completed-move', 'resume')
+
+    expect(activePath()).toBe('old.md')
+    expect(persistence.journals).toHaveLength(1)
+    expect(state.move.phase).toBe('needs-recovery')
+    expect(state.move.error).toContain('evidence changed')
+  })
+
   it('keeps typing into a note renamed to a prototype-shaped path', async () => {
     const adapter = await emptyVault('prototype-path-typing')
     adapter.files.set('plain.md', { content: 'disk', stat: statFor('disk', 1) })
@@ -2043,6 +2421,54 @@ describe('persisted workspace continuity store', () => {
     expect(vaultTree()?.children.some((entry) => entry.path === 'new.md')).toBe(false)
     expect(state.notice).toContain('Delete completed')
     persistence.saveError = null
+  })
+
+  it('keeps edits made during the final session write instead of closing the vault', async () => {
+    const adapter = await emptyVault('switch-late-edit')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md')
+    persistence.saveGate = { started: deferred<void>(), finish: deferred<void>() }
+    const closing = showVaultSelector()
+    await persistence.saveGate.started.promise
+    expect(setDocContent('note.md', 'typed while closing')).toBe(true)
+    persistence.saveGate.finish.resolve()
+    await expect(closing).rejects.toThrow('workspace changed')
+    expect(activeDocument()?.content).toBe('typed while closing')
+    await showVaultSelector()
+    expect(adapter.files.get('note.md')?.content).toBe('typed while closing')
+    expect(state.status).toBe('gate')
+  })
+
+  it('retains the document and accepts a later refresh after access returns', async () => {
+    const adapter = await emptyVault('reconnect')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md')
+    await ownershipTest.current?.release()
+    adapter.probeError = new DOMException('Permission revoked', 'NotAllowedError')
+    await ownershipTest.current?.acquire()
+    expect(state.active).toBe(true)
+    expect(state.notice).toContain('Permission revoked')
+    expect(activeDocument()?.content).toBe('disk')
+    adapter.probeError = null
+    adapter.files.set('note.md', { content: 'updated', stat: statFor('updated', 2) })
+    await openFile('note.md')
+    expect(activeDocument()?.content).toBe('updated')
+  })
+
+  it('saves to disk and hands over ownership even when crash storage is full', async () => {
+    const adapter = await emptyVault('full-recovery-storage')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md')
+    setDocContent('note.md', 'last edit')
+    persistence.saveError = new DOMException('Storage full', 'QuotaExceededError')
+    try {
+      await ownershipTest.current?.release()
+      expect(adapter.files.get('note.md')?.content).toBe('last edit')
+      expect(state.active).toBe(false)
+      expect(state.notice).toContain('Workspace recovery state could not be saved')
+    } finally {
+      persistence.saveError = null
+    }
   })
 
   it('surfaces background persistence failures while explicit flush still rejects', async () => {

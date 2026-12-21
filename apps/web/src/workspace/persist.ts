@@ -1,5 +1,10 @@
 import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval'
-import { parseVaultSession, type VaultSessionEnvelope } from './types'
+import {
+  parseVaultSession,
+  recoverSessionDrafts,
+  type VaultSessionEnvelope,
+  VaultSessionValidationError,
+} from './types'
 
 const VAULT_SESSION_KEY_PREFIX = 'opal:vault-session:'
 
@@ -55,7 +60,14 @@ export class VaultSessionPersistence {
   async load(vaultId: string): Promise<VaultSessionEnvelope | null> {
     const stored = await this.#enqueueRead(vaultId)
     if (stored === undefined || stored === null) return null
-    return parseVaultSession(stored, vaultId)
+    try {
+      return parseVaultSession(stored, vaultId)
+    } catch (error) {
+      if (!(error instanceof VaultSessionValidationError)) throw error
+      const recovered = recoverSessionDrafts(stored, vaultId)
+      if (!recovered) throw error
+      return recovered
+    }
   }
 
   save(vaultId: string, envelope: VaultSessionEnvelope): Promise<void> {
