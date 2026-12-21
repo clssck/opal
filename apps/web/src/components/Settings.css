@@ -220,7 +220,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 3px;
+  padding: 2px;
   background: var(--bg-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius);
