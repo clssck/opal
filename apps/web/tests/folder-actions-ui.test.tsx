@@ -37,8 +37,9 @@ const tree: TFolder = {
           kind: 'folder',
           path: 'Projects/Archive',
           name: 'Archive',
-          children: [markdown('Projects/Archive/index.md')],
+          children: [markdown('Projects/Archive/index.md'), markdown('Projects/Archive/Old.md')],
         },
+        markdown('Projects/Field notes.md'),
       ],
     },
   ],
@@ -46,7 +47,7 @@ const tree: TFolder = {
 const [state, setState] = createStore({
   status: 'ready',
   editorMutationFrozen: false,
-  expanded: { Projects: true },
+  expanded: { Projects: true, 'Projects/Archive': false },
   flavor: 'mocha',
   settings: { ...DEFAULT_SETTINGS, modules: { ...DEFAULT_SETTINGS.modules } },
   ui: { planner: false },
@@ -59,6 +60,7 @@ const actions = {
   createFolderNote: vi.fn(async (_folder: string, _project?: boolean) => undefined),
   openCreator: vi.fn(),
   openFile: vi.fn(async (_path: string) => undefined),
+  renameEntry: vi.fn(),
   requestProjectFolder: vi.fn(async (_folder: string) => undefined),
   requestTemplatedNote: vi.fn(async (_folder: string) => undefined),
   toggleFolder: vi.fn(),
@@ -79,7 +81,6 @@ beforeAll(async () => {
     openSnippetsFile: vi.fn(),
     parentPath: (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/'))),
     readNoteForExport: vi.fn(),
-    renameEntry: vi.fn(),
     resetSettings: vi.fn(),
     setFlavor: vi.fn(),
     setSetting: vi.fn(),
@@ -110,6 +111,7 @@ beforeEach(() => {
     draft.settings.modules.folders = true
     draft.settings.modules.tasks = true
     draft.editorMutationFrozen = false
+    draft.expanded['Projects/Archive'] = false
   })
 })
 
@@ -145,6 +147,64 @@ function menuItem(root: HTMLElement, label: string): HTMLButtonElement | undefin
 }
 
 describe('Explorer folder actions', () => {
+  it('selects the note basename on double-click and cancels without renaming on blur', () => {
+    const root = mount(() => <Explorer />)
+    const note = row(root, 'Projects/Field notes.md')
+    note.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    flush()
+    const input = note.querySelector<HTMLInputElement>('input')!
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Field notes')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+    input.value = 'discard'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    flush()
+    expect(document.activeElement).toBe(note)
+    expect(note.querySelector('input')).toBeNull()
+    expect(actions.renameEntry).not.toHaveBeenCalled()
+  })
+
+  it('preserves the typed draft through row updates and adds the extension on blur', () => {
+    const root = mount(() => <Explorer />)
+    const note = row(root, 'Projects/Field notes.md')
+    note.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    flush()
+    const input = note.querySelector<HTMLInputElement>('input')!
+    input.value = 'Trip report'
+    setState((draft) => {
+      draft.expanded['Projects/Archive'] = true
+    })
+    flush()
+    expect(row(root, 'Projects/Archive/Old.md')).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Trip report')
+    row(root, 'Projects').focus()
+    flush()
+    expect(actions.renameEntry).toHaveBeenCalledExactlyOnceWith(
+      'Projects/Field notes.md',
+      'Projects/Trip report.md',
+    )
+  })
+
+  it('commits a context-menu rename exactly once when Enter also blurs the input', () => {
+    const root = mount(() => <Explorer />)
+    openFolderMenu(root, 'Projects/Empty')
+    menuItem(root, 'Rename')!.click()
+    flush()
+    const folder = row(root, 'Projects/Empty')
+    const input = folder.querySelector<HTMLInputElement>('input')!
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Empty')
+    input.value = 'Research'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    flush()
+    expect(actions.renameEntry).toHaveBeenCalledExactlyOnceWith(
+      'Projects/Empty',
+      'Projects/Research',
+    )
+    expect(document.activeElement).toBe(folder)
+  })
+
   it('creates projects at the root and from nested folders without replacing ordinary creation', () => {
     const root = mount(() => <Explorer />)
     const rootActions = root.querySelector<HTMLButtonElement>('[aria-label="More file actions"]')!

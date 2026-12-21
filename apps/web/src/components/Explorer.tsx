@@ -670,28 +670,28 @@ export const Explorer: Component = () => {
                       <SquareAxisVertical size={16} />
                     </Show>
                     <Show when={draft()} keyed fallback={<span class='ex-name'>{label()}</span>}>
-                      {(value) => (
-                        <input
-                          class='ex-rename'
-                          aria-label={`Rename ${label()}`}
-                          ref={(el) => {
-                            // The DOM owns the draft until commit. Row updates
-                            // (new indices, icons, etc.) must not reset typing.
-                            el.value = value.initial
-                            onSettled(() => {
-                              if (el.isConnected) {
-                                el.focus()
-                                el.select()
-                              }
-                            })
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          onDblClick={(e) => e.stopPropagation()}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => onRenameKey(e, entry(), e.currentTarget)}
-                          onBlur={(e) => commitRename(entry(), e.currentTarget.value)}
-                        />
-                      )}
+                      {(value) => {
+                        let input!: HTMLInputElement
+                        // Initialize once per rename, not on virtual row updates.
+                        onSettled(() => {
+                          if (!input.isConnected) return
+                          input.value = value.initial
+                          input.focus()
+                          input.select()
+                        })
+                        return (
+                          <input
+                            ref={input}
+                            class='ex-rename'
+                            aria-label={`Rename ${label()}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onDblClick={(e) => e.stopPropagation()}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => onRenameKey(e, entry(), e.currentTarget)}
+                            onBlur={(e) => commitRename(entry(), e.currentTarget.value)}
+                          />
+                        )
+                      }}
                     </Show>
                   </div>
                 )
