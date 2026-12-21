@@ -1,0 +1,106 @@
+import { stressVault } from './stress'
+import { expect, test } from './web'
+
+test('cold Web vault, full-text search and live Dataview', async ({ page, browser }) => {
+  test.setTimeout(180_000)
+  const { count, notes, dashboard, expected, needle, target } = stressVault()
+  await page.goto('/')
+  const open = page.getByRole('button', { name: 'Open demo vault', exact: true })
+  await expect(open).toBeVisible()
+  // Seed the empty OPFS origin before starting the timer. No picker or real vault.
+  await page.evaluate(
+    async ({ notes, dashboard, module }) => {
+      const { DEMO_VAULT_DIR } = await import(module)
+      const root = await navigator.storage.getDirectory()
+      const vault = await root.getDirectoryHandle(DEMO_VAULT_DIR, { create: true })
+      const folder = await vault.getDirectoryHandle('notes', { create: true })
+      async function write(dir: FileSystemDirectoryHandle, name: string, text: string) {
+        const handle = await dir.getFileHandle(name, { create: true })
+        const stream = await handle.createWritable()
+        await stream.write(text)
+        await stream.close()
+      }
+      await write(vault, 'Dashboard.md', dashboard)
+      const queue = notes.values()
+      await Promise.all(
+        Array.from({ length: 12 }, async () => {
+          for (const note of queue)
+            await write(folder, note.path.slice('notes/'.length), note.content)
+        }),
+      )
+    },
+    { notes, dashboard, module: '/src/vault/demo.ts' },
+  )
+
+  const cdp = await page.context().newCDPSession(page)
+  const heap = async () => {
+    await cdp.send('HeapProfiler.collectGarbage')
+    return (await cdp.send('Runtime.getHeapUsage')).usedSize
+  }
+  const beforeBytes = await heap()
+  const start = performance.now()
+  await open.click()
+  const board = page.getByRole('treeitem', { name: 'Dashboard', exact: true })
+  const store = '/src/store.ts'
+  const elapsed = () => performance.now() - start
+  const [explorerMs, indexReadyMs] = await Promise.all([
+    board.waitFor({ timeout: 60_000 }).then(elapsed),
+    page
+      .evaluate(async (module) => {
+        const { state } = await import(module)
+        while (state.metadataHealth.status !== 'ready') {
+          if (state.metadataHealth.status === 'failed') throw new Error('Vault indexing failed')
+          await new Promise(requestAnimationFrame)
+        }
+      }, store)
+      .then(elapsed),
+  ])
+  const indexedBytes = await heap()
+  const searchMs: number[] = []
+  const dataviewMs: number[] = []
+  const cells = page.locator('.dv-table tbody td')
+  const name = `Note ${target.slice('notes/n-'.length, -3)}`
+  for (let i = 0; i < 5; i++) {
+    await page.getByRole('button', { name: /^Search all notes/ }).click()
+    const input = page.getByRole('combobox', { name: 'Search all notes' })
+    await input.fill('nomatchingterm')
+    const hit = page.getByRole('option').filter({ hasText: needle })
+    await expect(hit).toHaveCount(0)
+    const search = performance.now()
+    await input.fill(needle)
+    await page.waitForFunction(
+      (word) => document.querySelector('.ov-search-item')?.textContent?.includes(word),
+      needle,
+    )
+    searchMs.push(performance.now() - search)
+    await expect(hit).toContainText(name)
+    await hit.click()
+    await expect(page.locator('.editor-cm')).toContainText(needle)
+    await expect(cells).toHaveCount(0)
+    const query = performance.now()
+    await board.click()
+    await page.waitForFunction(() => document.querySelectorAll('.dv-table tbody td').length === 10)
+    dataviewMs.push(performance.now() - query)
+    await expect(cells).toHaveText(expected)
+  }
+  const afterBytes = await heap()
+  // A correct top ten alone cannot prove that the middle of the vault was indexed.
+  const paths = await page.evaluate(async (module) => {
+    const { getMetadata } = await import(module)
+    const pages: { path: string }[] = await getMetadata().pages()
+    return pages.map((p) => p.path).sort()
+  }, store)
+  expect(paths).toEqual(['Dashboard.md', ...notes.map((n) => n.path)].sort())
+  console.log(
+    JSON.stringify({
+      host: 'Web',
+      chrome: browser.version(),
+      count,
+      explorerMs,
+      indexReadyMs,
+      searchMs,
+      dataviewMs,
+      mainThreadHeapAfterGC: { beforeBytes, indexedBytes, afterBytes },
+    }),
+  )
+})
