@@ -80,6 +80,105 @@ test('publishes ordered partial snapshots during a scan without mutating earlier
   }
 })
 
+// Each mocked clock read costs 5 ms, so every 4 ms slice indexes exactly one note.
+function oneNotePerSlice() {
+  let clock = 0
+  return vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+}
+
+// One fake-timer step runs two slices, so n steps index 2n notes.
+async function scanNotes(steps: number) {
+  for (let i = 0; i < steps; i++) await vi.advanceTimersToNextTimerAsync()
+}
+
+function createNotes(vault: FakeVault, count: number) {
+  return Array.from({ length: count }, (_, i) =>
+    vault.create(
+      `Note ${String(i).padStart(3, '0')}.md`,
+      `---\nrating: ${i}\n---\n- [ ] Task ${i}`,
+    ),
+  )
+}
+
+test.each([1, 10, 64])(
+  'a cold scan of %i notes publishes geometrically spaced previews and a complete final snapshot',
+  async (count) => {
+    const { vault, index, snapshots } = fixture()
+    createNotes(vault, count)
+    const now = oneNotePerSlice()
+    try {
+      index.start()
+      await vi.runAllTimersAsync()
+    } finally {
+      now.mockRestore()
+    }
+    const sizes = snapshots.map((pages) => pages.length)
+    expect(sizes.at(-1)).toBe(count)
+    expect(sizes).toEqual([...new Set(sizes)].sort((a, b) => a - b))
+    // Every preview must grow by at least half again, so total consumer work stays
+    // linear instead of rerunning queries and the planner after every slice.
+    for (let i = 2; i < sizes.length - 1; i++) {
+      expect(sizes[i]).toBeGreaterThanOrEqual(sizes[i - 1] * 1.5)
+    }
+    if (count === 64) expect(sizes.length).toBeLessThanOrEqual(12)
+    expect(snapshots.at(-1)?.flatMap((page) => page.tasks.map((task) => task.text))).toEqual(
+      Array.from({ length: count }, (_, i) => `Task ${i}`),
+    )
+    expect(vault.reads).toHaveLength(count)
+  },
+)
+
+test('a live edit during a cold scan publishes at the next slice instead of waiting for the next preview', async () => {
+  const { vault, index, snapshots } = fixture()
+  const notes = createNotes(vault, 40)
+  const now = oneNotePerSlice()
+  try {
+    index.start()
+    await scanNotes(5)
+    // Previews were published at 1, 2, 3, 5 and 8 notes, so 10 is below the next threshold.
+    expect(vault.reads).toHaveLength(10)
+    expect(snapshots.map((pages) => pages.length)).toEqual([1, 2, 3, 5, 8])
+
+    index.edited(notes[0] as unknown as TFile, '---\nrating: 100\n---\n- [ ] Edited')
+    await vi.advanceTimersToNextTimerAsync()
+    expect(snapshots).toHaveLength(6)
+    expect(snapshots[5]).toHaveLength(10)
+    expect(snapshots[5][0].tasks[0].text).toBe('Edited')
+    expect(snapshots[4][0].tasks[0].text).toBe('Task 0')
+
+    await vi.runAllTimersAsync()
+    expect(snapshots.at(-1)).toHaveLength(40)
+    expect(snapshots.at(-1)?.[0].tasks[0].text).toBe('Edited')
+    expect(vault.reads).toHaveLength(40)
+  } finally {
+    now.mockRestore()
+  }
+})
+
+test('a restarted cold scan previews from its first slice and never publishes the stopped scan', async () => {
+  const { vault, index, snapshots } = fixture()
+  createNotes(vault, 30)
+  const now = oneNotePerSlice()
+  try {
+    index.start()
+    await scanNotes(5)
+    expect(snapshots.map((pages) => pages.length)).toEqual([1, 2, 3, 5, 8])
+    index.stop()
+    const stopped = snapshots.length
+
+    index.start()
+    await vi.advanceTimersToNextTimerAsync()
+    expect(snapshots.length).toBeGreaterThan(stopped)
+    expect(snapshots[stopped]).toHaveLength(1)
+
+    await vi.runAllTimersAsync()
+    expect(snapshots.at(-1)).toHaveLength(30)
+    expect(snapshots.slice(0, stopped).map((pages) => pages.length)).toEqual([1, 2, 3, 5, 8])
+  } finally {
+    now.mockRestore()
+  }
+})
+
 test('coalesces repeated edits in collator ties without changing the prior snapshot', async () => {
   const { vault, index, snapshots } = fixture()
   const first = vault.create('note 02.md', '---\nrating: 1\n---')

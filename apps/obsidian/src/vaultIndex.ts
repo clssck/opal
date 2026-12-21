@@ -22,6 +22,8 @@ export abstract class VaultIndex<T> {
   private files?: ArrayIterator<TFile>
   private indexed?: MapIterator<TFile>
   private dirty = false
+  // Entry count at which a partial scan may next publish; live changes reset it.
+  private nextPreview = 0
   private extraDirty = false
   private extras = new Set<TFile>()
   private readonly failedReads = new Map<
@@ -51,7 +53,7 @@ export abstract class VaultIndex<T> {
     ]
     this.rescan = true
     this.dirty = true // Publish even an empty initial index.
-    this.schedule()
+    this.scheduleUpdate(0)
   }
 
   stop(): void {
@@ -89,7 +91,7 @@ export abstract class VaultIndex<T> {
       const pending = this.pending.get(file)
       if (generation !== this.generation || (pending !== undefined && pending !== false)) return
       this.pending.set(file, true)
-      this.schedule()
+      this.scheduleUpdate(0)
     }, READ_RETRY_MS * attempts)
     this.failedReads.set(file, { attempts, timer })
   }
@@ -102,7 +104,7 @@ export abstract class VaultIndex<T> {
     if (!this.refs.length) return
     this.cancelRetry(file)
     this.pending.set(file, text)
-    this.schedule(this.batchMs)
+    this.scheduleUpdate()
   }
 
   protected refreshExtras(): void {
@@ -134,11 +136,17 @@ export abstract class VaultIndex<T> {
       this.rescan = true
       this.extraDirty = true
     }
-    this.schedule(this.batchMs)
+    this.scheduleUpdate()
   }
 
   private include(file: TFile): boolean {
     return file.extension.toLowerCase() === 'md' || this.extras.has(file)
+  }
+
+  // Live changes and recovered reads must not wait for scan progress.
+  private scheduleUpdate(delay = this.batchMs) {
+    this.nextPreview = 0
+    this.schedule(delay)
   }
 
   private schedule(delay = 0) {
@@ -232,9 +240,13 @@ export abstract class VaultIndex<T> {
     if (this.rescan || this.files || this.indexed || this.pending.size || this.extraDirty) {
       this.schedule()
     }
-    if (this.dirty && !this.rescan && !this.extraDirty && !this.pending.size) {
-      this.dirty = false
-      this.publish?.(this.entries.values())
-    }
+    if (!this.dirty || this.rescan || this.extraDirty || this.pending.size) return
+    // Every preview reruns queries and the planner over the whole snapshot.
+    // Grow previews geometrically to bound total pages visited across slices,
+    // but always flush the final snapshot even below the next threshold.
+    if ((this.files || this.indexed) && this.entries.size < this.nextPreview) return
+    this.nextPreview = this.entries.size * 1.5
+    this.dirty = false
+    this.publish?.(this.entries.values())
   }
 }
