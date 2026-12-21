@@ -1,0 +1,84 @@
+/// <reference types="bun" />
+import { afterEach, expect, test, vi } from 'bun:test'
+import type { App } from 'obsidian'
+import { createIndexCache } from '../src/indexCache'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+function device(id: unknown = null) {
+  const local = new Map([['opal-index-id', id]])
+  return {
+    loadLocalStorage: (key: string) => local.get(key),
+    saveLocalStorage: (key: string, value: unknown) => local.set(key, value),
+  } as unknown as App
+}
+
+// Bun has no IndexedDB. Control just the open request to exercise failure paths
+// that are difficult to reproduce with a healthy browser profile.
+function opening() {
+  vi.useFakeTimers()
+  const names: string[] = []
+  const abort = vi.fn()
+  const close = vi.fn()
+  const request: {
+    transaction: { abort(): void }
+    result: { close(): void }
+    onblocked?: () => void
+    onerror?: () => void
+    onsuccess?: () => void
+    onupgradeneeded?: () => void
+  } = { transaction: { abort }, result: { close } }
+  vi.stubGlobal('IDBKeyRange', class {})
+  vi.stubGlobal('indexedDB', {
+    open(name: string) {
+      names.push(name)
+      return request
+    },
+  })
+  return { names, request, abort, close }
+}
+
+test('a malformed device ID cannot address another vault and its replacement survives reload', () => {
+  const { names, request } = opening()
+  const first = device('shared')
+  const second = device('shared')
+  for (const app of [first, second, first]) {
+    const cache = createIndexCache(app)
+    request.onerror?.()
+    cache?.close()
+  }
+  expect(names[0]).toMatch(/^opal-index-[0-9a-f-]{36}$/)
+  expect(names[0]).not.toBe(names[1])
+  expect(names[0]).toBe(names[2])
+})
+
+test.each(['blocked', 'error', 'timeout', 'unload'])(
+  'a %s during open releases both indexes and cannot recreate stores later',
+  async (reason) => {
+    const { names, request, abort, close } = opening()
+    const cache = createIndexCache(device())!
+    const accept = vi.fn(() => true)
+    cache.pages.put({ path: 'a.md', mtime: 1, ctime: 1, size: 2, data: 'a' })
+    const loading = Promise.all([cache.pages.load(accept), cache.words.load(accept)])
+    if (reason === 'blocked') request.onblocked?.()
+    if (reason === 'error') request.onerror?.()
+    if (reason === 'timeout') await vi.advanceTimersByTimeAsync(2000)
+    if (reason === 'unload') {
+      cache.close()
+      request.onupgradeneeded?.()
+    }
+    await loading
+    if (reason !== 'unload') request.onupgradeneeded?.()
+    request.onsuccess?.()
+    cache.close()
+    cache.words.remove('a.md')
+    await cache.words.flush()
+    expect(names).toHaveLength(1)
+    expect(accept).not.toHaveBeenCalled()
+    expect(abort).toHaveBeenCalled()
+    expect(close).toHaveBeenCalled()
+  },
+)
