@@ -3,6 +3,7 @@ import { DataviewError, type DvPage } from './types'
 import type { Source } from './vendor/data-index/source'
 import { type DataObject, Link } from './vendor/data-model/value'
 import type { LinkHandler } from './vendor/expression/context'
+import { markAccessorRow } from './vendor/util/dictionary'
 import {
   csvFields,
   dateRevision,
@@ -51,6 +52,7 @@ const fileDescriptor = {
   configurable: true,
 }
 
+const lazyFields = ['file'] as const
 class PageRecord {
   constructor(
     readonly data: DataObject,
@@ -58,6 +60,7 @@ class PageRecord {
   ) {
     fileLoaders.set(data, load)
     Object.defineProperty(data, 'file', fileDescriptor)
+    markAccessorRow(data, lazyFields)
   }
   get tasks() {
     return this.load().tasks

@@ -6,7 +6,7 @@ import { type BinaryOpHandler, createBinaryOps } from './binaryop'
 import { type Field, Fields } from './field'
 import { DEFAULT_FUNCTIONS, type FunctionImpl } from './functions'
 import type { QuerySettings } from '../settings'
-import { dictionary, fieldKey } from '../util/dictionary'
+import { dictionary, fieldKey, lazyDictionary, mergedValue } from '../util/dictionary'
 
 const EMPTY_ROW: Readonly<Record<string, Literal>> = Object.freeze(dictionary<Literal>())
 
@@ -105,7 +105,7 @@ export class Context {
         // Just relying on JS to capture 'data' for us implicitly; unsure
         // if this is correct thing to do. Could cause weird behaviors.
         return Result.success((ctx: Context, ...args: Literal[]) => {
-          let copy = dictionary(data)
+          let copy = lazyDictionary(data)
           for (let arg = 0; arg < Math.min(args.length, field.arguments.length); arg++) {
             copy[field.arguments[arg]] = args[arg]
           }
@@ -153,10 +153,14 @@ export class Context {
         let index = checkedIndex.value
         if (Values.isNull(index)) return Result.success(null)
 
-        let checkedObject =
-          field.object.type == 'variable' && field.object.name == 'row'
-            ? Result.success<Literal, string>(dictionary(this.globals, data))
-            : this.evaluate(field.object, data)
+        // `row.name` reads one field of the globals-plus-row object; don't copy
+        // (and evaluate every lazy field of) the whole row for each access.
+        if (field.object.type == 'variable' && field.object.name == 'row') {
+          if (!Values.isString(index))
+            return Result.failure('can only index into objects with strings (a.b or a["b"])')
+          return Result.success(mergedValue(this.globals, data, index) ?? null)
+        }
+        let checkedObject = this.evaluate(field.object, data)
         if (!checkedObject.successful) return checkedObject
 
         let object = Values.wrapValue(checkedObject.value)

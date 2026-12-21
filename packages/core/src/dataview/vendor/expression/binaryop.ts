@@ -33,6 +33,7 @@ export class BinaryOpHandler {
     BinaryOp,
     Map<LiteralTypeOrAll, Map<LiteralTypeOrAll, BinaryOpImpl<Literal, Literal> | null>>
   >()
+  private defaultOrder?: CompareImpl<Literal>
 
   public static create() {
     return new BinaryOpHandler()
@@ -51,6 +52,7 @@ export class BinaryOpHandler {
     // The registry dispatches only after matching the two operand type tags.
     this.map.set(BinaryOpHandler.repr(op, left, right), func as BinaryOpImpl<Literal, Literal>)
     this.dispatch.clear()
+    if (op === '<' || op === '>') this.defaultOrder = undefined
     return this
   }
 
@@ -70,12 +72,27 @@ export class BinaryOpHandler {
     type: T,
     compare: CompareImpl<LiteralReprAll<T>>,
   ): BinaryOpHandler {
-    return this.register(type, '<', type, (a, b, ctx) => compare(a, b, ctx) < 0)
+    const universal = type === '*' && this.map.size === 0
+    this.register(type, '<', type, (a, b, ctx) => compare(a, b, ctx) < 0)
       .register(type, '<=', type, (a, b, ctx) => compare(a, b, ctx) <= 0)
       .register(type, '>', type, (a, b, ctx) => compare(a, b, ctx) > 0)
       .register(type, '>=', type, (a, b, ctx) => compare(a, b, ctx) >= 0)
       .register(type, '=', type, (a, b, ctx) => compare(a, b, ctx) == 0)
       .register(type, '!=', type, (a, b, ctx) => compare(a, b, ctx) != 0)
+    if (universal) this.defaultOrder = compare as CompareImpl<Literal>
+    return this
+  }
+
+  // The standard registry starts with a single comparator for every type.
+  // An override of either ordering operator restores normal dispatch.
+  public order(left: Literal, right: Literal, ctx: Context): -1 | 0 | 1 {
+    if (this.defaultOrder) {
+      const result = this.defaultOrder(left, right, ctx)
+      return result < 0 ? -1 : result > 0 ? 1 : 0
+    }
+    if (Values.isTruthy(this.evaluate('<', left, right, ctx).orElse(false))) return -1
+    if (Values.isTruthy(this.evaluate('>', left, right, ctx).orElse(false))) return 1
+    return 0
   }
 
   /** Attempt to evaluate the given binary operator on the two literal fields. */

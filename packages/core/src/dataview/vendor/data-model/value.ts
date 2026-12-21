@@ -174,6 +174,12 @@ export namespace Values {
     else if (val1 === null) return -1
     else if (val2 === null) return 1
 
+    // Primitives of one type need no wrapper to be ordered.
+    if (typeof val1 === 'string' && typeof val2 === 'string')
+      return val1 === val2 ? 0 : val1.localeCompare(val2)
+    if (typeof val1 === 'number' && typeof val2 === 'number')
+      return val1 === val2 ? 0 : val1 < val2 ? -1 : 1
+
     // A non-null value now which we can wrap & compare on.
     let wrap1 = wrapValue(val1)
     let wrap2 = wrapValue(val2)

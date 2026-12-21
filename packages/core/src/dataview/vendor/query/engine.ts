@@ -4,7 +4,7 @@ import { type DataObject, type Literal, Values } from '../data-model/value'
 import type { QueryOperation } from './query'
 import { Result } from '../api/result'
 import type { Field } from '../expression/field'
-import { dictionary } from '../util/dictionary'
+import { dictionary, lazyDictionary } from '../util/dictionary'
 
 export type Datarow<T> = { id: Literal; data: T }
 
@@ -66,10 +66,16 @@ export function executeCore(
         break
       case 'sort':
         let sortFields = op.fields
-        let taggedData: { data: Pagerow; fields: Literal[] }[] = []
+        // A key that is entirely numeric text sorts by its number; parse it once per row, not per comparison.
+        let taggedData: {
+          data: Pagerow
+          fields: Literal[]
+          numbers: (number | undefined)[] | undefined
+        }[] = []
         outer: for (let index = 0; index < rows.length; index++) {
           let row = rows[index]
           let rowSorts: Literal[] = []
+          let numbers: (number | undefined)[] | undefined
           for (let sIndex = 0; sIndex < sortFields.length; sIndex++) {
             let value = context.evaluate(sortFields[sIndex].field, row.data)
             if (!value.successful) {
@@ -78,34 +84,29 @@ export function executeCore(
             }
 
             rowSorts.push(value.value)
+            if (typeof value.value === 'string' && numericString.test(value.value)) {
+              numbers ??= new Array(sortFields.length)
+              numbers[sIndex] = Number(value.value)
+            }
           }
 
-          taggedData.push({ data: row, fields: rowSorts })
+          taggedData.push({ data: row, fields: rowSorts, numbers })
         }
 
         // Sort rows by the sort fields, and then return the finished result.
+        const sortOps = context.binaryOps
         taggedData.sort((a, b) => {
           for (let index = 0; index < sortFields.length; index++) {
             let factor = sortFields[index].direction === 'ascending' ? 1 : -1
-            const left = a.fields[index]
-            const right = b.fields[index]
-            if (
-              typeof left === 'string' &&
-              typeof right === 'string' &&
-              numericString.test(left) &&
-              numericString.test(right)
-            ) {
-              const aNumber = Number(left)
-              const bNumber = Number(right)
+            const aNumber = a.numbers?.[index]
+            const bNumber = b.numbers?.[index]
+            if (aNumber !== undefined && bNumber !== undefined) {
               if (aNumber < bNumber) return -factor
               if (aNumber > bNumber) return factor
               continue
             }
-            let le = context.binaryOps.evaluate('<', left, right, context).orElse(false)
-            if (Values.isTruthy(le)) return factor * -1
-
-            let ge = context.binaryOps.evaluate('>', left, right, context).orElse(false)
-            if (Values.isTruthy(ge)) return factor * 1
+            const order = sortOps.order(a.fields[index], b.fields[index], context)
+            if (order !== 0) return factor * order
           }
 
           return 0
@@ -141,15 +142,8 @@ export function executeCore(
         }
 
         // Sort by the key, which we will group on shortly.
-        groupData.sort((a, b) => {
-          let le = context.binaryOps.evaluate('<', a.key, b.key, context).orElse(false)
-          if (Values.isTruthy(le)) return -1
-
-          let ge = context.binaryOps.evaluate('>', a.key, b.key, context).orElse(false)
-          if (Values.isTruthy(ge)) return 1
-
-          return 0
-        })
+        const groupOps = context.binaryOps
+        groupData.sort((a, b) => groupOps.order(a.key, b.key, context))
 
         // Then walk through and find fields that are equal.
         let finalGroupData: { key: Literal; rows: DataObject[]; [groupKey: string]: Literal }[] = []
@@ -193,7 +187,7 @@ export function executeCore(
 
           let datapoints = Values.isArray(value.value) ? value.value : [value.value]
           for (let v of datapoints) {
-            const data = dictionary(row.data)
+            const data = lazyDictionary(row.data)
             data[op.field.name] = v
             flattenResult.push({ id: row.id, data })
           }
