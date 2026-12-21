@@ -6,6 +6,7 @@ import {
   createMemo,
   createSignal,
   For,
+  onCleanup,
   onSettled,
   Show,
 } from 'solid-js'
@@ -43,6 +44,60 @@ export function focusPaneActiveTab(groupId: string): void {
       (tab ? document.getElementById(tabDomId(tab.id)) : null) ??
       document.getElementById(tabPanelDomId(groupId))
     target?.focus()
+  })
+}
+
+// Keep native summary activation and Tab order. Like the other menus, allow
+// arrow navigation without selecting a file and dismiss on Escape or exit.
+function bindOpenFilesMenu(details: HTMLDetailsElement): void {
+  const closeOutside = (event: Event) => {
+    if (!details.contains(event.target as Node)) details.open = false
+  }
+  const unlisten = () => {
+    details.ownerDocument.removeEventListener('pointerdown', closeOutside, true)
+    details.ownerDocument.removeEventListener('focusin', closeOutside)
+  }
+  const toggle = () => {
+    if (!details.open) return unlisten()
+    // The ref can still belong to a template document before mounting.
+    const doc = details.ownerDocument
+    doc.addEventListener('pointerdown', closeOutside, true)
+    doc.addEventListener('focusin', closeOutside)
+  }
+  const onKey = (event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return
+    const { key } = event
+    if (key === 'Escape' && details.open) {
+      event.preventDefault()
+      details.open = false
+      details.querySelector('summary')?.focus()
+      return
+    }
+    const down = key === 'ArrowDown'
+    if (!down && key !== 'ArrowUp' && !(details.open && (key === 'Home' || key === 'End'))) return
+    event.preventDefault()
+    details.open = true
+    const menu = details.querySelector('[role=menu]')!
+    const current = event.target as HTMLElement
+    const next = down ? current.nextElementSibling : current.previousElementSibling
+    const edge = down || key === 'Home' ? menu.firstElementChild : menu.lastElementChild
+    const target =
+      current.parentElement === menu && (down || key === 'ArrowUp') ? (next ?? edge) : edge
+    if (target instanceof HTMLElement) target.focus()
+  }
+  details.addEventListener('toggle', toggle)
+  details.addEventListener('keydown', onKey)
+  onCleanup(() => {
+    unlisten()
+    details.removeEventListener('toggle', toggle)
+    details.removeEventListener('keydown', onKey)
   })
 }
 
@@ -312,7 +367,7 @@ export const TabStrip: Component<{ group?: string }> = (props) => {
         </For>
       </div>
       <Show when={tabs().length > 0}>
-        <details class='tab-overflow'>
+        <details class='tab-overflow' ref={bindOpenFilesMenu}>
           <summary aria-label='List all open files' title='List all open files'>
             <ChevronDown size={14} />
           </summary>
