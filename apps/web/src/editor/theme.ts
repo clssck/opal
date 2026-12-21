@@ -58,6 +58,13 @@ export function catppuccinEditorTheme(p: Palette, dark: boolean): Extension {
       '.cm-panels': { backgroundColor: p.mantle, color: p.text },
       '.cm-panels.cm-panels-top': { borderBottom: `1px solid ${p.surface0}` },
       '.cm-panels.cm-panels-bottom': { borderTop: `1px solid ${p.surface0}` },
+      // Wrapped Find controls must leave the match visible even in a short split.
+      '.cm-panels:has(.cm-search)': {
+        flexShrink: 0,
+        maxHeight: '55%',
+        overflowY: 'auto',
+        scrollPaddingBlock: '3px',
+      },
       // CodeMirror separates Find and Replace with a <br>. Inline controls
       // respect that break while still wrapping within a narrow split pane.
       '.cm-panel.cm-search': {
