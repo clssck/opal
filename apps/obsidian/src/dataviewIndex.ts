@@ -1,10 +1,11 @@
-import type { DvPage } from '@opal/core/dataview'
+import type { DvListItem, DvPage } from '@opal/core/dataview'
 import {
   dataviewNote,
   dataviewPath,
   localCsvPaths,
   parseCsvPage,
-  parseMetadata,
+  parseIndexedMetadata,
+  parseLists,
 } from '@opal/core/metadata'
 import type { TFile, Vault } from 'obsidian'
 import { VaultIndex } from './vaultIndex'
@@ -34,6 +35,45 @@ function sameValue(a: unknown, b: unknown): boolean {
     if (Object.hasOwn(right, key) && --count < 0) return false
   }
   return true
+}
+
+// A page whose list tree is not built yet keeps only its note here: the source
+// until the first read, then the tree. Pages never hold a closure or the
+// vault, so an old snapshot cannot pin anything beyond its own text. The shared
+// descriptor is added to a page that has no `lists` key; redefining a data
+// property as an accessor would turn every page into a dictionary object.
+const lazyLists = new WeakMap<DvPage, string | DvListItem[]>()
+const listsDescriptor: PropertyDescriptor = {
+  get(this: DvPage) {
+    const state = lazyLists.get(this)!
+    if (typeof state !== 'string') return state
+    const lists = parseLists(state)
+    lazyLists.set(this, lists)
+    return lists
+  },
+  enumerable: true,
+  configurable: true,
+}
+
+function deferLists(page: DvPage, state: string | DvListItem[]): void {
+  lazyLists.set(page, state)
+  Object.defineProperty(page, 'lists', listsDescriptor)
+}
+
+// A spread or destructure would read the accessor and build the tree.
+function withoutLists(page: DvPage): Omit<DvPage, 'lists'> {
+  const copy: Record<string, unknown> = {}
+  const source = page as unknown as Record<string, unknown>
+  for (const key of Object.keys(page)) if (key !== 'lists') copy[key] = source[key]
+  return copy as unknown as Omit<DvPage, 'lists'>
+}
+
+function samePage(a: DvPage, b: DvPage): boolean {
+  // The same note always builds the same tree: compare around it.
+  const source = lazyLists.get(a)
+  if (typeof source === 'string' && source === lazyLists.get(b))
+    return sameValue(withoutLists(a), withoutLists(b))
+  return sameValue(a, b)
 }
 
 type PageListener = (pages: readonly DvPage[]) => void
@@ -85,7 +125,7 @@ export class DataviewIndex extends VaultIndex<DvPage> {
     if (file.extension.toLowerCase() === 'csv') {
       page = parseCsvPage(path, text)
     } else {
-      const metadata = parseMetadata(text, undefined, path)
+      const metadata = parseIndexedMetadata(text, path)
       const sources = this.sources.get(path)
       if (metadata.csvSources.length) {
         if (!sameValue(sources, metadata.csvSources)) {
@@ -96,12 +136,13 @@ export class DataviewIndex extends VaultIndex<DvPage> {
         this.refreshExtras()
       }
       page = dataviewNote(path, metadata)
+      if (metadata.listSource !== undefined) deferLists(page, metadata.listSource)
     }
     if (file.stat) {
       const { ctime, mtime, size } = file.stat
       Object.assign(page, { ctime, mtime, size })
     }
-    if (previous && sameValue(previous, page)) return previous
+    if (previous && samePage(previous, page)) return previous
     if (this.pages && !this.orderDirty) {
       if (previous) {
         const root = this.roots.get(previous) ?? previous
@@ -123,11 +164,14 @@ export class DataviewIndex extends VaultIndex<DvPage> {
       this.sources.set(path, sources)
       this.refreshExtras()
     }
-    return {
-      ...page,
+    const state = lazyLists.get(page)
+    const moved: DvPage = {
+      ...(state === undefined ? page : withoutLists(page)),
       ...dataviewPath(path),
       tasks: page.tasks.length ? page.tasks.map((task) => ({ ...task, path })) : page.tasks,
     }
+    if (state !== undefined) deferLists(moved, state)
+    return moved
   }
 
   protected remove(page: DvPage): void {

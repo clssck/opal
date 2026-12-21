@@ -4,6 +4,8 @@ import {
   localCsvPaths,
   parseCsvPage,
   parseDataviewPage,
+  parseIndexedMetadata,
+  parseLists,
   parseMetadata,
 } from '@opal/core/metadata'
 import { describe, expect, it } from 'bun:test'
@@ -244,6 +246,61 @@ describe('parseDataviewPage', () => {
       expect(page.tags).toEqual(['kept'])
       expect(page.tasks.map((task) => task.text)).toEqual(['Done'])
     }
+  })
+})
+
+describe('parseIndexedMetadata', () => {
+  const text = [
+    '---',
+    'tags: [fm]',
+    'rating: 3',
+    '---',
+    '# Part',
+    '- plain [kind:: a] ^plain',
+    '  continued [more:: b] [[Linked]]',
+    '  - nested #tag [kind:: c]',
+    '- [ ] Task [due:: 2026-01-02] 📅 2026-01-03 [[Task link]] #todo ^t1',
+    '  - [x] Child ✅ 2026-01-04 [owner:: me]',
+    '',
+    '## Second',
+    '1. Numbered [Key:: one]',
+    '```dataview',
+    'LIST FROM csv("Data.csv")',
+    '```',
+    '- `[skipped:: x]` and [[Last]]',
+    '> - quoted [q:: 1]',
+  ].join('\n')
+
+  it('defers only the list tree and keeps every page-level result', () => {
+    const { lists, ...page } = parseMetadata(text, undefined, 'Note.md')
+    const indexed = parseIndexedMetadata(text, 'Note.md')
+    expect(lists.length).toBeGreaterThan(5)
+    expect(Object.hasOwn(indexed, 'lists')).toBe(false)
+    expect(indexed).toEqual({ ...page, listSource: text })
+    expect(page.inline).toMatchObject({ kind: ['a', 'c'], more: ['b'], Key: ['one'], q: ['1'] })
+    expect(page.csvSources).toEqual(['Data.csv'])
+    expect(parseLists(text)).toEqual(lists)
+    expect(parseLists('---\nbroken: [\n---\n' + text)).toEqual(
+      parseMetadata('---\nbroken: [\n---\n' + text).lists,
+    )
+  })
+
+  it('builds the tree when the note is large next to its list, or has no list', () => {
+    const large = `- one [k:: v]\n${'prose '.repeat(500)}`
+    const eager = parseMetadata(large, undefined, 'Large.md')
+    expect(parseIndexedMetadata(large, 'Large.md')).toEqual(eager)
+    expect(parseIndexedMetadata('Just text', 'Plain.md')).toEqual(
+      parseMetadata('Just text', undefined, 'Plain.md'),
+    )
+    // Looks like a list to a line count, but is code.
+    const fenced = '```\n- not a list\n```'
+    const indexed = parseIndexedMetadata(fenced, 'Fence.md')
+    expect(indexed.lists).toEqual([])
+    expect(indexed.listSource).toBeUndefined()
+    const mixed = `- real\n\`\`\`\n${'- sample\n'.repeat(300)}\`\`\``
+    expect(parseIndexedMetadata(mixed, 'Mixed.md')).toEqual(
+      parseMetadata(mixed, undefined, 'Mixed.md'),
+    )
   })
 })
 

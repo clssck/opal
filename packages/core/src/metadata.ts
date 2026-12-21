@@ -198,13 +198,71 @@ export interface NoteMetadata {
   tasks: TaskItem[]
 }
 
+type VisitLine = (raw: string, masked: string, line: number) => void
+
+// `defer` counts list items without building the tree. `only` rebuilds it
+// without parsing YAML or collecting page-level fields.
+type ListMode = 'build' | 'defer' | 'only'
+
 // Web collects its outline and backlink records in the same pass.
-export function parseMetadata(
+export function parseMetadata(content: string, visitLine?: VisitLine, path?: string): NoteMetadata {
+  return scanMetadata(content, 'build', visitLine, path).metadata
+}
+
+// Bound retained source text in proportion to the tree it replaces.
+const DEFERRED_CHARS_PER_ITEM = 1024
+const LIST_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/gm
+
+function deferrable(content: string): boolean {
+  const needed = content.length / DEFERRED_CHARS_PER_ITEM
+  if (needed <= 1) return true
+  LIST_LINE.lastIndex = 0
+  let count = 0
+  while (LIST_LINE.exec(content)) if (++count >= needed) return true
+  return false
+}
+
+export interface IndexedMetadata extends Omit<NoteMetadata, 'lists'> {
+  /** Built list tree, or undefined while `parseLists(listSource)` can still produce it. */
+  lists?: DvListItem[]
+  listSource?: string
+}
+
+/**
+ * Keep the source instead of the list tree for list-dense notes. Tasks, tags,
+ * links, fields and CSV sources are always available immediately.
+ */
+export function parseIndexedMetadata(content: string, path: string): IndexedMetadata {
+  if (!deferrable(content)) return scanMetadata(content, 'build', undefined, path).metadata
+  const { metadata, listCount } = scanMetadata(content, 'defer', undefined, path)
+  // The cheap prefilter also counts YAML and fenced examples. Only real
+  // Markdown items justify retaining the source.
+  if (!listCount) return metadata
+  if (content.length > listCount * DEFERRED_CHARS_PER_ITEM) {
+    metadata.lists = parseLists(content)
+    return metadata
+  }
+  const { lists: _unbuilt, ...page } = metadata
+  return { ...page, listSource: content }
+}
+
+/** The list tree of `content`, exactly as `parseMetadata(content).lists`. */
+export function parseLists(content: string): DvListItem[] {
+  return scanMetadata(content, 'only').metadata.lists
+}
+
+function scanMetadata(
   content: string,
-  visitLine?: (raw: string, masked: string, line: number) => void,
+  mode: ListMode,
+  visitLine?: VisitLine,
   path?: string,
-): NoteMetadata {
-  const { data: frontmatter, body, lineOffset } = parseFrontmatter(content)
+): { metadata: NoteMetadata; listCount: number } {
+  // List items depend on the body alone; skip YAML when nothing else is wanted.
+  const {
+    data: frontmatter,
+    body,
+    lineOffset,
+  } = mode === 'only' ? { data: null, ...splitFrontmatter(content) } : parseFrontmatter(content)
   const tags = new Set<string>()
   const outlinks = new Set<string>()
   const csvSources = new Set<string>()
@@ -214,6 +272,7 @@ export function parseMetadata(
   const inline: InlineFields = Object.create(null)
   const fieldKeys = new Map<string, string>()
   const lists: DvListItem[] = []
+  let listCount = 0
   const tasks: TaskItem[] = []
   const collectTasks = path === undefined ? undefined : collectTaskLines(path, tasks)
   const bodyOffset = content.length - body.length
@@ -222,12 +281,17 @@ export function parseMetadata(
     body,
     lineOffset,
     (raw, masked, line, offset, textStart, node) => {
-      visitLine?.(raw, masked, line)
-      collectTags(masked, tags)
-      collectTasks?.(raw, masked, line, textStart, node)
+      if (mode === 'only') {
+        if (!node) return
+      } else {
+        visitLine?.(raw, masked, line)
+        collectTags(masked, tags)
+        collectTasks?.(raw, masked, line, textStart, node)
+      }
       if (!masked.trim()) return
 
-      if (node?.line === line) {
+      if (node?.line === line) listCount++
+      if (mode !== 'defer' && node?.line === line) {
         const markerStart = node.markerStart
         const item: DvListItem = {
           line,
@@ -254,13 +318,16 @@ export function parseMetadata(
       const context = node?.data
       const item = context?.item
       collectOutlinks(masked, outlinks, item)
+      // A task's fields stay on its item. Only a plain list item or paragraph
+      // contributes page fields, and without any fields there is nothing left.
+      if (mode === 'defer' && (node?.marker !== undefined || !masked.includes('::'))) return
+      const block = node && BLOCK_ID.exec(fieldText)
+      if (block) {
+        if (item) item.blockId = block[1].slice(1)
+        text = text.slice(0, block.index)
+        fieldText = fieldText.slice(0, block.index)
+      }
       if (context && item) {
-        const block = BLOCK_ID.exec(fieldText)
-        if (block) {
-          item.blockId = block[1].slice(1)
-          text = text.slice(0, block.index)
-          fieldText = fieldText.slice(0, block.index)
-        }
         const trimmed = text.trim()
         if (item.line === line) item.text = trimmed
         else if (trimmed) item.text += `\n${trimmed}`
@@ -268,8 +335,9 @@ export function parseMetadata(
         item.position!.end = { line, col: raw.length, offset: bodyOffset + offset + raw.length }
         collectTags(fieldText, context.tags, item.tags)
       }
+      const status = node?.marker
       const hasFields = fieldText.includes('::')
-      if (!hasFields && item?.status === undefined) return
+      if (!hasFields && status === undefined) return
       const addField = (key: string, value: string) => {
         if (context && item) {
           addInline(
@@ -279,13 +347,13 @@ export function parseMetadata(
             value,
           )
         }
-        if (item?.status === undefined) {
+        if (mode !== 'only' && status === undefined) {
           addInline(inline, fieldKeys, key, value)
           if (value) legacy[key.toLowerCase()] = value
         }
       }
       const wrapped = hasFields ? wrappedFields(text, fieldText) : undefined
-      if (item?.status !== undefined) {
+      if (status !== undefined) {
         let next = 0
         let inside = -1
         for (const date of fieldText.matchAll(INLINE_TASK_DATE)) {
@@ -328,14 +396,17 @@ export function parseMetadata(
     }
   }
   return {
-    frontmatter,
-    tags: [...tags],
-    fields,
-    lists,
-    inline,
-    outlinks: [...outlinks],
-    csvSources: [...csvSources],
-    tasks,
+    metadata: {
+      frontmatter,
+      tags: [...tags],
+      fields,
+      lists,
+      inline,
+      outlinks: [...outlinks],
+      csvSources: [...csvSources],
+      tasks,
+    },
+    listCount,
   }
 }
 
@@ -363,11 +434,11 @@ export function parseDataviewPage(path: string, content: string): DvPage {
 
 export function dataviewNote(
   path: string,
-  { fields, tags, tasks, lists, inline, outlinks, frontmatter }: NoteMetadata,
+  { fields, tags, tasks, lists, inline, outlinks, frontmatter }: IndexedMetadata,
 ): DvPage {
   return {
     ...dataviewPage(path, fields, tags, tasks),
-    lists,
+    ...(lists && { lists }),
     inline,
     outlinks,
     frontmatter: frontmatter ?? undefined,

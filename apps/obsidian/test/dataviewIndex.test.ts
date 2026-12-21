@@ -1,5 +1,6 @@
 /// <reference types="bun" />
-import type { DvPage } from '@opal/core/dataview'
+import { evaluate, parseDql, type DvPage } from '@opal/core/dataview'
+import { parseDataviewPage } from '@opal/core/metadata'
 import { afterEach, expect, test, vi } from 'bun:test'
 import type { TFile, Vault } from 'obsidian'
 import { DataviewIndex } from '../src/dataviewIndex'
@@ -396,6 +397,142 @@ test('indexes native file stats and updates changed list data without rereading 
   })
   expect(snapshots[0][0].mtime).toBe(20)
   expect(vault.reads).toEqual(['Book.md', 'Other.md', 'Book.md'])
+})
+
+const listNotes: Record<string, string> = {
+  'Books/Plain.md': [
+    '---',
+    'rating: 4',
+    '---',
+    '# Reading',
+    '- Chapter one [kind:: prose] ^c1',
+    '  continues with [pages:: 12] and [[Linked Note]]',
+    '  - Nested #idea',
+    '- [ ] Review [due:: 2026-02-03] 📅 2026-02-04 ^r1',
+    '  - [x] Child ✅ 2026-02-05',
+    '',
+    '## Later',
+    '1. Numbered [kind:: list]',
+  ].join('\n'),
+  'Books/Empty.md': '---\nrating: 1\n---\nNo lists here.',
+  // Far more text than its single item is worth keeping, so the tree is built.
+  'Books/Prose.md': `- Only bullet [kind:: lone]\n${'prose '.repeat(600)}`,
+  'Tasks.md': '- [ ] One\n- [/] Two [reminder:: 2026-03-01]\n  - Plain child [x:: 1]',
+}
+
+const listQueries = [
+  'TABLE length(file.lists) AS n, file.lists.text AS items, file.lists.kind AS kinds, kind FROM "Books" SORT file.path',
+  'TABLE file.lists.position AS positions, file.lists.outlinks AS links, file.tasks.text AS tasks',
+  'LIST WITHOUT ID file.name WHERE rating',
+  'TASK WHERE due OR reminder OR completed',
+  'TASK',
+]
+
+test('native list trees are built on demand, once, and match full parsing without rereading', async () => {
+  const { vault, index, snapshots } = fixture()
+  for (const [path, text] of Object.entries(listNotes)) vault.create(path, text)
+  index.start()
+  await vi.runAllTimersAsync()
+  const pages = snapshots.at(-1)!
+  const expected = Object.entries(listNotes)
+    .map(([path, text]) => parseDataviewPage(path, text))
+    .sort((a, b) => a.path.localeCompare(b.path))
+  const reads = vault.reads.length
+
+  expect(
+    evaluate(parseDql('TABLE WITHOUT ID rating WHERE rating SORT rating'), pages),
+  ).toMatchObject({ rows: [[1], [4]] })
+
+  for (const query of listQueries) {
+    const ast = parseDql(query)
+    const result = evaluate(ast, pages)
+    expect(result).toEqual(evaluate(ast, expected))
+  }
+  expect(evaluate(parseDql(listQueries[0]), pages)).toMatchObject({
+    rows: [
+      [expect.anything(), 0, [], [], null],
+      [
+        expect.anything(),
+        5,
+        [
+          'Chapter one [kind:: prose]\ncontinues with [pages:: 12] and [[Linked Note]]',
+          'Nested #idea',
+          'Review [due:: 2026-02-03] 📅 2026-02-04',
+          'Child ✅ 2026-02-05',
+          'Numbered [kind:: list]',
+        ],
+        ['prose', null, null, null, 'list'],
+        ['prose', 'list'],
+      ],
+      [expect.anything(), 1, [expect.stringMatching(/^Only bullet/)], ['lone'], 'lone'],
+    ],
+  })
+  expect(evaluate(parseDql('TASK'), pages)).toMatchObject({
+    tasks: expect.arrayContaining([expect.objectContaining({ task: expect.anything() })]),
+  })
+  expect(pages.map((page) => page.lists)).toEqual(expected.map((page) => page.lists))
+  expect(pages.map((page) => ({ ...page }))).toEqual(expected)
+  for (const page of pages) expect(page.lists).toBe(page.lists)
+  expect(pages.find((page) => page.path === 'Books/Plain.md')?.lists?.[0]).toMatchObject({
+    text: 'Chapter one [kind:: prose]\ncontinues with [pages:: 12] and [[Linked Note]]',
+    blockId: 'c1',
+    inline: { kind: ['prose'], pages: ['12'] },
+    outlinks: [{ target: 'Linked Note' }],
+  })
+  expect(vault.reads).toHaveLength(reads)
+})
+
+test('a list-only edit replaces the page and leaves earlier snapshots with their own lists', async () => {
+  const { vault, index, snapshots } = fixture()
+  const file = vault.create('Note.md', '# Part\n- one\n  - nested')
+  vault.create('Other.md', '- other')
+  index.start()
+  await vi.runAllTimersAsync()
+  const before = snapshots.at(-1)!
+
+  // Nothing but the list differs: no field, tag, link, task or CSV source changes.
+  vault.modify(file, '# Part\n- two\n  - nested')
+  await vi.runAllTimersAsync()
+  const after = snapshots.at(-1)!
+  expect(snapshots).toHaveLength(2)
+  expect(after[0]).not.toBe(before[0])
+  expect(after[1]).toBe(before[1])
+  expect(after[0].lists?.map((item) => item.text)).toEqual(['two', 'nested'])
+  expect(before[0].lists?.map((item) => item.text)).toEqual(['one', 'nested'])
+
+  vault.modify(file, '# Part\n- two\n  - nested')
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(2)
+  expect(snapshots.at(-1)![0]).toBe(after[0])
+})
+
+test('unread lists survive a folder move and bookmark-style copies', async () => {
+  const { vault, index, snapshots } = fixture()
+  const text = '- [ ] Follow up [due:: 2026-01-02]\n- Plain [kind:: x]\n  - Child'
+  vault.createFolder('Old', 'Note.md', text)
+  index.start()
+  await vi.runAllTimersAsync()
+  const original = snapshots.at(-1)![0]
+
+  vault.renameFolder('Old', 'Moved')
+  await vi.runAllTimersAsync()
+  const moved = snapshots.at(-1)![0]
+  expect(moved.path).toBe('Moved/Note.md')
+  expect(moved.lists).toEqual(parseDataviewPage('Moved/Note.md', text).lists)
+  expect(original.lists).toEqual(moved.lists)
+  expect(moved.tasks[0].path).toBe('Moved/Note.md')
+
+  const starred = { ...moved, starred: true }
+  const ast = parseDql('TABLE file.lists.text AS items, file.starred AS starred')
+  const copy = evaluate(ast, [starred])
+  expect(copy).toEqual(
+    evaluate(ast, [{ ...parseDataviewPage('Moved/Note.md', text), starred: true }]),
+  )
+  expect(copy).toMatchObject({
+    rows: [
+      [expect.anything(), ['Follow up [due:: 2026-01-02]', 'Plain [kind:: x]', 'Child'], true],
+    ],
+  })
 })
 
 test('loads only the nearest requested CSV and replaces or discards its snapshot on changes', async () => {
