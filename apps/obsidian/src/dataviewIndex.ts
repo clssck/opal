@@ -6,8 +6,10 @@ import {
   parseCsvPage,
   parseIndexedMetadata,
   parseLists,
+  type IndexedMetadata,
 } from '@opal/core/metadata'
 import type { TFile, Vault } from 'obsidian'
+import type { IndexCache } from './indexCache'
 import { VaultIndex } from './vaultIndex'
 
 const pathOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -76,6 +78,63 @@ function samePage(a: DvPage, b: DvPage): boolean {
   return sameValue(a, b)
 }
 
+function strings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+function mapping(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function inlineFields(value: unknown): value is Record<string, string[]> {
+  return mapping(value) && Object.values(value).every(strings)
+}
+
+// IndexedDB stores the parser's structured clone, not a live page (whose
+// enumerable lists getter would eagerly materialize every deferred tree).
+function isMetadata(data: unknown, path: string): data is IndexedMetadata {
+  if (
+    !mapping(data) ||
+    !mapping(data.fields) ||
+    !inlineFields(data.inline) ||
+    !(data.frontmatter === null || mapping(data.frontmatter)) ||
+    !strings(data.tags) ||
+    !strings(data.outlinks) ||
+    !strings(data.csvSources) ||
+    !Array.isArray(data.tasks) ||
+    !data.tasks.every(
+      (task) =>
+        mapping(task) &&
+        task.path === path &&
+        Number.isInteger(task.line) &&
+        typeof task.text === 'string' &&
+        typeof task.raw === 'string' &&
+        typeof task.checked === 'boolean' &&
+        typeof task.status === 'string' &&
+        strings(task.tags) &&
+        (task.reminder === undefined || typeof task.reminder === 'string'),
+    )
+  )
+    return false
+  if (typeof data.listSource === 'string') return data.lists === undefined
+  return (
+    data.listSource === undefined &&
+    Array.isArray(data.lists) &&
+    data.lists.every(
+      (item) =>
+        mapping(item) &&
+        Number.isInteger(item.line) &&
+        typeof item.text === 'string' &&
+        typeof item.symbol === 'string' &&
+        strings(item.tags) &&
+        (item.inline === undefined || inlineFields(item.inline)) &&
+        (item.outlinks === undefined ||
+          (Array.isArray(item.outlinks) &&
+            item.outlinks.every((link) => mapping(link) && typeof link.target === 'string'))),
+    )
+  )
+}
+
 type PageListener = (pages: readonly DvPage[]) => void
 
 export class DataviewIndex extends VaultIndex<DvPage> {
@@ -90,8 +149,8 @@ export class DataviewIndex extends VaultIndex<DvPage> {
   private readonly additions: DvPage[] = []
   private orderDirty = false
 
-  constructor(vault: Vault, onUpdate?: PageListener) {
-    super(vault, BATCH_MS)
+  constructor(vault: Vault, onUpdate?: PageListener, cache?: IndexCache) {
+    super(vault, BATCH_MS, cache)
     if (onUpdate) this.listeners.add(onUpdate)
   }
 
@@ -118,26 +177,42 @@ export class DataviewIndex extends VaultIndex<DvPage> {
     this.clearChanges()
   }
 
-  protected parse(file: TFile, text: string, previous?: DvPage): DvPage {
+  protected restore(file: TFile, data: unknown) {
+    if (!isMetadata(data, file.path)) return
+    return this.update(file, this.note(file.path, data))
+  }
+
+  protected parse(
+    file: TFile,
+    text: string,
+    previous?: DvPage,
+    save?: (data: IndexedMetadata) => void,
+  ): DvPage {
     const { path } = file
     if (previous && previous.path !== path) this.remove(previous)
-    let page: DvPage
-    if (file.extension.toLowerCase() === 'csv') {
-      page = parseCsvPage(path, text)
-    } else {
-      const metadata = parseIndexedMetadata(text, path)
-      const sources = this.sources.get(path)
-      if (metadata.csvSources.length) {
-        if (!sameValue(sources, metadata.csvSources)) {
-          this.sources.set(path, metadata.csvSources)
-          this.refreshExtras()
-        }
-      } else if (this.sources.delete(path)) {
+    if (file.extension.toLowerCase() === 'csv')
+      return this.update(file, parseCsvPage(path, text), previous)
+    const metadata = parseIndexedMetadata(text, path)
+    save?.(metadata)
+    return this.update(file, this.note(path, metadata), previous)
+  }
+
+  private note(path: string, metadata: IndexedMetadata) {
+    const sources = this.sources.get(path)
+    if (metadata.csvSources.length) {
+      if (!sameValue(sources, metadata.csvSources)) {
+        this.sources.set(path, metadata.csvSources)
         this.refreshExtras()
       }
-      page = dataviewNote(path, metadata)
-      if (metadata.listSource !== undefined) deferLists(page, metadata.listSource)
+    } else if (this.sources.delete(path)) {
+      this.refreshExtras()
     }
+    const page = dataviewNote(path, metadata)
+    if (metadata.listSource !== undefined) deferLists(page, metadata.listSource)
+    return page
+  }
+
+  private update(file: TFile, page: DvPage, previous?: DvPage) {
     if (file.stat) {
       const { ctime, mtime, size } = file.stat
       Object.assign(page, { ctime, mtime, size })

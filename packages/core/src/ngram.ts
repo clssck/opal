@@ -303,8 +303,11 @@ export class NgramModel {
   private readonly buckets = new Map<string, Set<number>>()
   private total = 0
 
-  add(content: string): void {
-    forEachPhrase(content, (phrase) => this.applyPhrase(phrase, 1))
+  add(content: string, onPhrase?: (phrase: readonly string[]) => void): void {
+    forEachPhrase(content, (phrase) => {
+      this.applyPhrase(phrase, 1)
+      onPhrase?.(phrase)
+    })
   }
 
   remove(content: string): void {

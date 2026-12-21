@@ -1,0 +1,207 @@
+/// <reference types="bun" />
+import { evaluate, parseDql, type DvPage } from '@opal/core/dataview'
+import { afterEach, beforeEach, expect, test, vi } from 'bun:test'
+import type { TFile, Vault } from 'obsidian'
+import { DataviewIndex } from '../src/dataviewIndex'
+import type { CacheRecord, IndexCache } from '../src/indexCache'
+import { VaultWordIndex } from '../src/wordIndex'
+import { FakeVault } from './fakeVault'
+
+// Like IndexedDB, return independent structured clones in key order. A held
+// read owns its snapshot even when the next generation has already saved data.
+class Store implements IndexCache {
+  readonly rows = new Map<string, CacheRecord>()
+  hold?: Promise<void>
+  async load(accept: (records: CacheRecord[]) => boolean) {
+    const rows = structuredClone([...this.rows.values()]).sort((a, b) =>
+      a.path.localeCompare(b.path),
+    )
+    if (this.hold) await this.hold
+    for (const row of rows) if (!accept([row])) break
+  }
+  put(row: CacheRecord) {
+    this.rows.set(row.path, structuredClone(row))
+  }
+  remove(path: string) {
+    this.rows.delete(path)
+  }
+  async flush() {}
+}
+
+const active: (DataviewIndex | VaultWordIndex)[] = []
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  for (const index of active.splice(0)) index.stop()
+  vi.useRealTimers()
+})
+
+function fixture() {
+  const vault = new FakeVault()
+  const pages = new Store()
+  const words = new Store()
+  const host = vault as unknown as Vault
+  const add = (path: string, text: string) =>
+    Object.assign(vault.create(path, text), { stat: { ctime: 1, mtime: 2, size: text.length } })
+  function start() {
+    const snapshots: (readonly DvPage[])[] = []
+    const index = new DataviewIndex(host, (rows) => snapshots.push(rows), pages)
+    const model = new VaultWordIndex(host, words)
+    active.push(index, model)
+    index.start()
+    model.start()
+    return {
+      index,
+      model,
+      snapshots,
+      stop() {
+        index.stop()
+        model.stop()
+        vault.reads.length = 0
+      },
+    }
+  }
+  return { vault, add, pages, words, start }
+}
+
+test('warm queries, deferred lists, CSV dependencies and word ranking survive a new plugin instance', async () => {
+  const { add, start, vault } = fixture()
+  const task = add(
+    'Z/Plan.md',
+    '---\nday: 2025-03-01\nrank: 4\n---\n# Aim\n- [ ] Plan [[Alpha]]\n  - Child [v:: 9]\nweekly project review. Report report.\n```dataview\nTABLE FROM csv("rows.csv")\n```',
+  )
+  add('Alpha.md', '- [x] Complete\nweekly project research.\n`rejected`\n')
+  add('Blank.md', '')
+  const csv = vault.create('Z/rows.csv', 'value\n1')
+  const cold = start()
+  await vi.runAllTimersAsync()
+  const before = cold.snapshots.at(-1)!
+  const ranking = await cold.model.complete(['weekly', 'project'], 're', 5)
+  expect(ranking).toContain('review')
+  expect(ranking).not.toContain('rejected')
+  cold.stop()
+  vault.modify(csv, 'value\n2')
+  const warm = start()
+  await vi.runAllTimersAsync()
+  const after = warm.snapshots.at(-1)!
+  expect(vault.reads).toEqual(['Z/rows.csv'])
+  for (const query of [
+    'TASK',
+    'TABLE file.lists.text, file.inlinks, file.outlinks, day, rank SORT file.name',
+  ]) {
+    const ast = parseDql(query)
+    expect(evaluate(ast, after)).toEqual(evaluate(ast, before))
+  }
+  expect(after.find((page) => page.csv)?.csv).toEqual([{ value: '2' }])
+  expect(await warm.model.complete(['weekly', 'project'], 're', 5)).toEqual(ranking)
+  vault.delete(task)
+  await vi.runAllTimersAsync()
+  expect(await warm.model.complete(['weekly', 'project'], 're', 5)).not.toContain('review')
+  expect(warm.snapshots.at(-1)?.map((page) => page.path)).toEqual(['Alpha.md', 'Blank.md'])
+})
+
+test('only new, renamed, changed or invalid rows are read; deleted notes cannot reappear', async () => {
+  const { add, start, vault, pages, words } = fixture()
+  for (let i = 0; i < 30; i++) add(`Same${i}.md`, `- [ ] Item ${i}`)
+  const modified = add('Modified.md', '- [ ] old')
+  const replaced = add('Replaced.md', '- [ ] old')
+  const grown = add('Grown.md', '- [ ] old')
+  const moved = add('Moved.md', '- [ ] Moved')
+  const deleted = add('Deleted.md', '- [ ] Ghost')
+  add('Broken.md', '- [ ] Recover')
+  const cold = start()
+  await vi.runAllTimersAsync()
+  cold.stop()
+  vault.modify(modified, '- [ ] new')
+  modified.stat.mtime++
+  vault.modify(replaced, '- [ ] now')
+  replaced.stat.ctime++
+  vault.modify(grown, '- [ ] longer')
+  grown.stat.size = grown.text.length
+  vault.rename(moved, 'Moved/Child.md')
+  vault.delete(deleted)
+  add('Added.md', '- [ ] Added')
+  pages.rows.get('Broken.md')!.data = { tasks: [null] }
+  words.rows.delete('Broken.md')
+  const warm = start()
+  await vi.runAllTimersAsync()
+  expect([...new Set(vault.reads)].sort()).toEqual([
+    'Added.md',
+    'Broken.md',
+    'Grown.md',
+    'Modified.md',
+    'Moved/Child.md',
+    'Replaced.md',
+  ])
+  const tasks = warm.snapshots.at(-1)!.flatMap((page) => page.tasks)
+  expect(tasks.filter((task) => !task.text.startsWith('Item')).map((task) => task.text)).toEqual([
+    'Added',
+    'Recover',
+    'longer',
+    'new',
+    'Moved',
+    'now',
+  ])
+  expect(tasks.find((task) => task.text === 'Moved')?.path).toBe('Moved/Child.md')
+  expect(await warm.model.complete([], 'gh', 5)).toEqual([])
+  for (const store of [pages, words]) {
+    expect(store.rows.has('Deleted.md')).toBe(false)
+    expect(store.rows.has('Moved.md')).toBe(false)
+  }
+  warm.stop()
+  const next = start()
+  await vi.runAllTimersAsync()
+  expect(vault.reads).toEqual([])
+  expect(next.snapshots.at(-1)?.flatMap((page) => page.tasks)).toEqual(tasks)
+})
+
+test('an editor buffer beats a delayed restore but is never persisted as disk state', async () => {
+  const { add, start, pages, vault } = fixture()
+  const file = add('Note.md', '- [ ] Disk')
+  const cold = start()
+  await vi.runAllTimersAsync()
+  cold.stop()
+  const gate = Promise.withResolvers<void>()
+  pages.hold = gate.promise
+  const warm = start()
+  warm.index.edited(file as unknown as TFile, '- [ ] Unsaved')
+  gate.resolve()
+  await vi.runAllTimersAsync()
+  expect(warm.snapshots.flatMap((rows) => rows.map((page) => page.tasks[0].text))).toEqual([
+    'Unsaved',
+  ])
+  warm.stop()
+  pages.hold = undefined
+  const fresh = start()
+  await vi.runAllTimersAsync()
+  expect(fresh.snapshots.at(-1)?.[0].tasks[0].text).toBe('Disk')
+  expect(vault.reads).toEqual([])
+})
+
+test('same-stamp events and stop/restart invalidate in-flight restores of both indexes', async () => {
+  const { add, start, pages, words, vault } = fixture()
+  const note = add('Note.md', '- [ ] yellow')
+  const cold = start()
+  await vi.runAllTimersAsync()
+  cold.stop()
+  const gate = Promise.withResolvers<void>()
+  pages.hold = words.hold = gate.promise
+  const warm = start()
+  vault.modify(note, '- [ ] violet')
+  warm.stop()
+  pages.hold = words.hold = undefined
+  warm.index.start()
+  warm.model.start()
+  await vi.runAllTimersAsync()
+  gate.resolve()
+  await vi.runAllTimersAsync()
+  expect(warm.snapshots.map((rows) => rows[0].tasks[0].text)).toEqual(['violet'])
+  expect(await warm.model.complete([], 'ye', 5)).toEqual([])
+  expect(await warm.model.complete([], 'vi', 5)).toEqual(['violet'])
+  warm.stop()
+  const fresh = start()
+  await vi.runAllTimersAsync()
+  expect(fresh.snapshots.at(-1)?.[0].tasks[0].text).toBe('violet')
+  expect(vault.reads).toEqual([])
+})

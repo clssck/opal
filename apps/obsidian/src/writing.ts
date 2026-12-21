@@ -24,6 +24,7 @@ import {
   TextComponent,
 } from 'obsidian'
 import { editSnippets } from './snippetFile'
+import type { IndexCache } from './indexCache'
 import { VaultWordIndex } from './wordIndex'
 
 function prose(context: CompletionContext) {
@@ -46,6 +47,7 @@ export class Writing {
     private readonly plugin: Plugin,
     saved: Partial<WritingSettings> | undefined,
     private readonly save: () => void,
+    cache?: IndexCache,
   ) {
     const path = saved?.snippetsPath
     this.settings = {
@@ -60,7 +62,7 @@ export class Writing {
             : '',
     }
     const { vault, workspace } = plugin.app
-    this.index = new VaultWordIndex(vault)
+    this.index = new VaultWordIndex(vault, cache)
     let disposed = false
     plugin.register(() => {
       disposed = true

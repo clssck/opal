@@ -36,6 +36,7 @@ import { Dataview } from './dataview'
 import { DataviewIndex } from './dataviewIndex'
 import { sourceFocus } from './editor'
 import { NativeFolders } from './folders'
+import { createIndexCache } from './indexCache'
 import { registerTables } from './tables'
 import { NativeTasks } from './tasks'
 import { NativeToc } from './toc'
@@ -79,8 +80,10 @@ export default class OpalPlugin extends Plugin {
     // Table navigation must run before Writing's pending-completion Tab guard.
     registerTables(this, () => this.running && this.moduleSettings.tables)
     this.refreshToolbar = registerToolbar(this, () => this.moduleSettings)
-    this.writing = new Writing(this, saved?.writing, () => this.persistSettings())
-    const index = new DataviewIndex(this.app.vault)
+    const cache = createIndexCache(this.app)
+    if (cache) this.register(() => cache.close())
+    this.writing = new Writing(this, saved?.writing, () => this.persistSettings(), cache?.words)
+    const index = new DataviewIndex(this.app.vault, undefined, cache?.pages)
     this.tasks = new NativeTasks(this, index, this.moduleSettings.tasks, saved?.tasks, () =>
       this.persistSettings(),
     )

@@ -1,4 +1,5 @@
 import type { EventRef, TAbstractFile, TFile, Vault } from 'obsidian'
+import type { CacheRecord, IndexCache } from './indexCache'
 
 function isFile(entry: TAbstractFile): entry is TFile {
   return 'extension' in entry
@@ -26,6 +27,9 @@ const MAX_SHARED_BYTES_PER_FILE = 4096
 /** TFile follows moves. Keep one derived value per file, not per path. */
 export abstract class VaultIndex<T> {
   private readonly entries = new Map<TFile, T>()
+  // Consume hits in vault order, not database key order: spelling preferences
+  // and stable sort ties depend on the order in which notes were indexed.
+  private restored?: Map<TFile, CacheRecord>
   private readonly incoming: ReadWindow = new Map()
   private scans?: Set<ReadWindow>
   // A rename can reuse the cached value, but must never override a queued edit.
@@ -60,9 +64,16 @@ export abstract class VaultIndex<T> {
   constructor(
     private readonly vault: Vault,
     private readonly batchMs = 0,
+    private readonly cache?: IndexCache,
   ) {}
 
-  protected abstract parse(file: TFile, text: string, previous?: T): T
+  protected abstract parse(
+    file: TFile,
+    text: string,
+    previous?: T,
+    save?: (data: unknown) => void,
+  ): T
+  protected abstract restore(file: TFile, data: unknown): T | undefined
   protected move?(entry: T, file: TFile): T
   protected extraFiles?(vault: Vault): Set<TFile>
   protected tracksExtra?(path: string): boolean
@@ -82,7 +93,42 @@ export abstract class VaultIndex<T> {
     this.scans.add(this.incoming)
     this.rescan = true
     this.dirty = true // Publish even an empty initial index.
+    if (this.cache) {
+      this.timer = null
+      void this.loadCache(this.cache, this.generation)
+    } else this.scheduleUpdate(0)
+  }
+
+  private async loadCache(cache: IndexCache, generation: number) {
+    const restored = new Map<TFile, CacheRecord>()
+    this.restored = restored
+    await cache.load((records) => {
+      if (generation !== this.generation) return false
+      for (const record of records) {
+        if (typeof record?.path !== 'string') continue
+        const file = this.vault.getFileByPath(record.path)
+        if (!file || file.extension.toLowerCase() !== 'md') {
+          cache.remove(record.path)
+          continue
+        }
+        if (!this.pending.has(file) && this.matches(file, record)) restored.set(file, record)
+      }
+      return true
+    })
+    if (generation !== this.generation) return
+    this.timer = undefined
     this.scheduleUpdate(0)
+  }
+
+  private matches(file: TFile, record: CacheRecord) {
+    const stat = file.stat
+    return (
+      stat &&
+      file.path === record.path &&
+      stat.mtime === record.mtime &&
+      stat.ctime === record.ctime &&
+      stat.size === record.size
+    )
   }
 
   stop(): void {
@@ -106,6 +152,7 @@ export abstract class VaultIndex<T> {
   }
 
   private finishColdScan() {
+    this.restored = undefined
     this.scans?.delete(this.incoming)
     this.scans = undefined
     this.incoming.clear()
@@ -159,6 +206,7 @@ export abstract class VaultIndex<T> {
     this.incoming.delete(file)
     this.cancelRetry(file)
     this.prefetched.delete(file)
+    this.restored?.delete(file)
     this.pending.set(file, text)
     this.scheduleUpdate()
   }
@@ -171,6 +219,13 @@ export abstract class VaultIndex<T> {
   private enqueue(entry: TAbstractFile, reload: boolean, oldPath?: string) {
     if (isFile(entry)) {
       this.prefetched.delete(entry)
+      this.restored?.delete(entry)
+      // Invalidate before the replacement read: it could fail or be
+      // interrupted even when the filesystem timestamp has not advanced.
+      if (this.cache) {
+        if (oldPath && oldPath !== entry.path) this.cache.remove(oldPath)
+        if (entry.extension.toLowerCase() === 'md') this.cache.remove(entry.path)
+      }
       this.incoming.delete(entry)
       if (this.tracksExtra?.(entry.path) || (oldPath && this.tracksExtra?.(oldPath))) {
         this.extraDirty = true
@@ -252,6 +307,7 @@ export abstract class VaultIndex<T> {
       const file = files[this.aheadPos++]
       if (
         !this.entries.has(file) &&
+        !this.restored?.has(file) &&
         !this.prefetched.has(file) &&
         this.include(file) &&
         this.vault.getFileByPath(file.path) === file
@@ -347,6 +403,20 @@ export abstract class VaultIndex<T> {
         continue
       }
 
+      const cached = this.restored?.get(file)
+      if (cached) {
+        this.restored!.delete(file)
+        if (!change && previous === undefined && this.matches(file, cached)) {
+          const value = this.restore(file, cached.data)
+          if (value !== undefined) {
+            this.entries.set(file, value)
+            this.dirty = true
+            continue
+          }
+          this.cache!.remove(path)
+        }
+      }
+
       let text: string | undefined
       let unreadable = false
       if (typeof change?.[1] === 'string') {
@@ -367,7 +437,19 @@ export abstract class VaultIndex<T> {
       let next = previous
       if (text !== undefined) {
         this.cancelRetry(file)
-        next = this.parse(file, text, previous)
+        // Never persist an editor buffer under the on-disk revision's stamp.
+        const cache = this.cache
+        const save =
+          cache &&
+          typeof change?.[1] !== 'string' &&
+          file.stat &&
+          file.extension.toLowerCase() === 'md'
+            ? (data: unknown) => {
+                const { ctime, mtime, size } = file.stat
+                cache.put({ path, ctime, mtime, size, data })
+              }
+            : undefined
+        next = this.parse(file, text, previous, save)
       } else {
         if (unreadable) this.retryRead(file, generation)
         if (previous !== undefined && this.move) next = this.move(previous, file)
