@@ -2,7 +2,13 @@ import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, type Panel, showPanel } from '@codemirror/view'
 import { activeFormats, applyFormat, type FormatAction } from '@opal/core/format'
 import type { ModuleSettings } from '@opal/core/modules'
-import { toolbarGroups, toolbarIndex } from '@opal/core/toolbar'
+import {
+  focusToolbarCommand,
+  handleToolbarKey,
+  stepFontSize,
+  toolbarGroups,
+  toolbarZoom,
+} from '@opal/core/toolbar'
 import {
   editorEditorField,
   editorInfoField,
@@ -31,6 +37,7 @@ function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
     control.setAttribute('aria-label', label)
     setTooltip(control, label)
     if (icon) setIcon(control, icon)
+    control.addEventListener('focus', () => tabStop(control))
     control.addEventListener('mousedown', (event) => event.preventDefault())
     control.addEventListener('click', (event) => {
       const keyboard = event.detail === 0 && doc.activeElement === control
@@ -65,7 +72,7 @@ function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
     read: () => Math.round(parseFloat(getComputedStyle(view.contentDOM).fontSize)),
     write: (px: number) => {
       size.textContent = String(px)
-      const limit = px <= 11 ? smaller : px >= 28 ? larger : null
+      const limit = px <= toolbarZoom.min ? smaller : px >= toolbarZoom.max ? larger : null
       if (limit) {
         const focused = doc.activeElement === limit
         if (focused || limit.tabIndex === 0) tabStop(size)
@@ -75,9 +82,11 @@ function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
       larger.disabled = limit === larger
     },
   }
-  function resize(delta: number) {
-    if (delta) view.scrollDOM.style.setProperty('--opal-note-size', `${measure.read() + delta}px`)
-    else view.scrollDOM.style.removeProperty('--opal-note-size')
+  function resize(delta: -1 | 0 | 1) {
+    if (delta) {
+      const px = stepFontSize(measure.read(), delta)
+      view.scrollDOM.style.setProperty('--opal-note-size', `${px}px`)
+    } else view.scrollDOM.style.removeProperty('--opal-note-size')
     view.scrollDOM.classList.toggle('opal-zoom', delta !== 0)
     view.requestMeasure(measure)
     view.focus()
@@ -86,25 +95,7 @@ function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
   function tabStop(target: HTMLButtonElement) {
     for (const item of buttons) item.tabIndex = item === target ? 0 : -1
   }
-  dom.addEventListener('keydown', (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      view.focus()
-      return
-    }
-    const enabled = buttons.filter((item) => !item.disabled)
-    const index = toolbarIndex(
-      event.key,
-      enabled.indexOf(doc.activeElement as HTMLButtonElement),
-      enabled.length,
-    )
-    if (index < 0) return
-    event.preventDefault()
-    event.stopPropagation()
-    tabStop(enabled[index])
-    enabled[index].focus()
-  })
+  dom.addEventListener('keydown', (event) => handleToolbarKey(event, dom, () => view))
 
   // Embedded editors (notably Live Preview table cells) own a different
   // selection. Never apply a button to the old caret underneath them.
@@ -175,8 +166,7 @@ export function registerToolbar(plugin: Plugin, settings: () => ModuleSettings) 
   // Obsidian binds Tab and Shift-Tab to indentation. Offer a keyboard entry
   // point without taking either key away from the editor or table navigation.
   plugin.addCommand({
-    id: 'focus-editing-toolbar',
-    name: 'Focus editing toolbar',
+    ...focusToolbarCommand,
     checkCallback(checking) {
       const pane = plugin.app.workspace.getActiveViewOfType(MarkdownView)
       if (!settings().toolbar || pane?.getMode() !== 'source') return false

@@ -1,4 +1,17 @@
+import type { EditorView } from '@codemirror/view'
 import type { FormatAction } from './format'
+
+export const focusToolbarCommand = {
+  id: 'focus-editing-toolbar',
+  name: 'Focus editing toolbar',
+} as const
+
+export const toolbarZoom = { min: 11, max: 28 } as const
+
+/** A theme's inherited font size can start outside the toolbar's range. */
+export function stepFontSize(px: number, delta: -1 | 1) {
+  return Math.max(toolbarZoom.min, Math.min(toolbarZoom.max, px + delta))
+}
 
 interface ToolbarItem {
   id: FormatAction | 'table'
@@ -35,17 +48,53 @@ export const toolbarGroups = [
 
 /** Roving focus is scoped to the enabled buttons in one editor pane. */
 export function toolbarIndex(key: string, current: number, count: number): number {
-  if (!count) return -1
+  if (current < 0 || current >= count) return -1
   switch (key) {
     case 'Home':
       return 0
     case 'End':
       return count - 1
+    case 'ArrowUp':
     case 'ArrowLeft':
       return (current + count - 1) % count
+    case 'ArrowDown':
     case 'ArrowRight':
       return (current + 1) % count
     default:
       return -1
   }
+}
+
+export function handleToolbarKey(
+  event: KeyboardEvent,
+  toolbar: HTMLElement,
+  getView: () => EditorView | undefined,
+) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return
+
+  if (event.key === 'Escape') {
+    const view = getView()
+    if (!view) return
+    event.preventDefault()
+    event.stopPropagation()
+    view.focus()
+    return
+  }
+  if (!event.key.startsWith('Arrow') && event.key !== 'Home' && event.key !== 'End') return
+  const buttons = toolbar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+  const current = Array.prototype.indexOf.call(buttons, event.target)
+  const next = toolbarIndex(event.key, current, buttons.length)
+  if (next < 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  buttons[next].focus()
 }

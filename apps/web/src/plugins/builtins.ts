@@ -1,6 +1,8 @@
 import { isolateHistory } from '@codemirror/commands'
 import { canFormat } from '@opal/core/format'
 import { tocCommand } from '@opal/core/toc'
+import { focusToolbarCommand } from '@opal/core/toolbar'
+import { tabPanelDomId } from '../components/TabStrip'
 import { overlayFocusTracker } from '../components/ui/overlayFocus'
 import { docText } from '../editor/docText'
 import {
@@ -36,6 +38,18 @@ import { activeEditor } from './editor'
 const folderActionsEnabled = (): boolean =>
   state.status === 'ready' && state.settings.modules.folders && !state.editorMutationFrozen
 const currentFolder = (): string => parentPath(activePath() ?? '')
+
+function toolbarTarget() {
+  if (state.status !== 'ready' || !state.settings.modules.toolbar || state.ui.planner) return
+  // The font controls stay usable when edits are frozen, so do not require an editable view.
+  return (
+    document
+      .getElementById(tabPanelDomId(state.activePaneId))
+      ?.querySelector<HTMLButtonElement>(
+        '.editor > .editor-toolbar button[tabindex="0"]:enabled',
+      ) ?? undefined
+  )
+}
 
 function tocTarget() {
   if (state.status !== 'ready' || !state.settings.modules.toc || state.ui.planner) return null
@@ -183,6 +197,17 @@ export function registerBuiltins(): void {
         icon: 'file-plus',
         enabled: folderActionsEnabled,
         run: () => requestTemplatedNote(currentFolder()),
+      })
+      ctx.addCommand({
+        id: `opal:${focusToolbarCommand.id}`,
+        name: focusToolbarCommand.name,
+        enabled: () => !!toolbarTarget(),
+        run: () => {
+          const button = toolbarTarget()
+          if (!button) return
+          overlayFocusTracker.prefer(button)
+          button.focus()
+        },
       })
       ctx.addCommand({
         id: 'opal:insert-toc',

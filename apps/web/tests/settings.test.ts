@@ -256,8 +256,9 @@ describe('parseStoredSettings', () => {
     })
   })
 
-  it('preserves both numeric boundaries for tab settings', () => {
+  it('preserves both numeric boundaries for toolbar zoom and tab settings', () => {
     const boundaryCases = {
+      fontSize: [11, 28],
       tabWidth: [96, 260],
       maxVisibleTabs: [1, 30],
       tabOpenLimit: [1, 60],
@@ -274,7 +275,7 @@ describe('parseStoredSettings', () => {
 
   it('rejects numeric values outside allowed ranges or shape', () => {
     const invalidNumericValues: Record<NumericSetting, unknown[]> = {
-      fontSize: [11, 23, 18.5, Number.NaN, Number.POSITIVE_INFINITY],
+      fontSize: [10, 29, 18.5, Number.NaN, Number.POSITIVE_INFINITY],
       lineWidth: [559, 1101, 900.5, Number.NaN, Number.NEGATIVE_INFINITY],
       lineHeight: [1.29, 2.21, Number.NaN, Number.POSITIVE_INFINITY],
       headingScale: [0.84, 1.41, Number.NaN, Number.NEGATIVE_INFINITY],

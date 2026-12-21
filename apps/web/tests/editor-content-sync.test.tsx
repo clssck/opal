@@ -112,7 +112,11 @@ beforeAll(async () => {
       publishDocument(documentPath, nextContent)
       return true
     },
-    setSetting: vi.fn(),
+    setSetting: (key: 'fontSize', value: number) => {
+      setMockState((draft) => {
+        draft.settings[key] = value
+      })
+    },
     state: mockState,
     updateTabView: vi.fn(),
     useRecoveredDraft: vi.fn(),
@@ -127,6 +131,7 @@ beforeEach(() => {
   setMockState((draft) => {
     draft.activePaneId = 'main'
     draft.settings.modules.toolbar = true
+    draft.settings.fontSize = 15
     draft.session = {
       vaultId: 'editor-sync-test',
       workspace: {
@@ -220,6 +225,82 @@ describe('EditorPane formatting toolbar', () => {
       expect(zoomOut.tabIndex).toBe(-1)
       zoomIn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       expect(document.activeElement).toBe(view.contentDOM)
+    } finally {
+      dispose()
+      root.remove()
+    }
+  })
+})
+
+describe('EditorPane toolbar keyboard and zoom', () => {
+  it('maps vertical arrows, ignores modified keys, resets and bounds zoom', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <EditorPane group='main' />, root)
+    const button = (label: string) => {
+      const match = root.querySelector<HTMLButtonElement>(
+        `[role="toolbar"] button[aria-label="${label}"]`,
+      )
+      assert(match)
+      return match
+    }
+    // Roving focus moves synchronously; do not flush between keys, so tooltip churn cannot interfere.
+    const press = (target: HTMLElement, key: string, init: KeyboardEventInit = {}) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }))
+
+    try {
+      await vi.waitFor(() => expect(root.querySelector('.cm-editor')).not.toBeNull())
+      const first = button('Heading 1')
+      const second = button('Heading 2')
+      const reset = button('Reset font size')
+      const zoomOut = button('Decrease font size')
+      const zoomIn = button('Increase font size')
+      expect(reset.textContent).toBe('15')
+      await vi.waitFor(() => {
+        flush()
+        expect(first.disabled).toBe(false)
+      })
+
+      first.focus()
+      press(first, 'ArrowDown')
+      expect(document.activeElement).toBe(second)
+      press(second, 'ArrowUp')
+      expect(document.activeElement).toBe(first)
+      press(first, 'ArrowUp')
+      expect(document.activeElement).toBe(zoomIn)
+      press(zoomIn, 'ArrowLeft', { shiftKey: true })
+      expect(document.activeElement).toBe(zoomIn)
+      press(zoomIn, 'ArrowLeft', { metaKey: true })
+      expect(document.activeElement).toBe(zoomIn)
+
+      zoomIn.click()
+      flush()
+      expect(mockState.settings.fontSize).toBe(16)
+      reset.click()
+      flush()
+      expect(mockState.settings.fontSize).toBe(15)
+
+      setMockState((draft) => {
+        draft.settings.fontSize = 27
+      })
+      flush()
+      zoomIn.focus()
+      zoomIn.click()
+      flush()
+      expect(mockState.settings.fontSize).toBe(28)
+      expect(zoomIn.disabled).toBe(true)
+      expect(document.activeElement).toBe(reset)
+
+      setMockState((draft) => {
+        draft.settings.fontSize = 12
+      })
+      flush()
+      zoomOut.focus()
+      zoomOut.click()
+      flush()
+      expect(mockState.settings.fontSize).toBe(11)
+      expect(zoomOut.disabled).toBe(true)
+      expect(document.activeElement).toBe(reset)
     } finally {
       dispose()
       root.remove()

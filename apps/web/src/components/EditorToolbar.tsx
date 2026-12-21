@@ -2,7 +2,7 @@ import type { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { activeFormats, applyFormat, canFormat, type FormatAction } from '@opal/core/format'
 import { canRunTable, runTable } from '@opal/core/tables'
-import { toolbarGroups, toolbarIndex } from '@opal/core/toolbar'
+import { handleToolbarKey, stepFontSize, toolbarGroups } from '@opal/core/toolbar'
 import { type Component, createMemo, createSignal, Show } from 'solid-js'
 import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
@@ -26,13 +26,13 @@ import {
   Sheet,
   Strikethrough,
 } from '~/icons/lucide'
-import { FONT_MAX, FONT_MIN } from '../settings'
+import { DEFAULT_SETTINGS, FONT_MAX, FONT_MIN } from '../settings'
 import { notify, openTablePalette, setSetting, state } from '../store'
 import './EditorToolbar.css'
 
 const TOOL_BUTTON = `${buttonVariants({ variant: 'ghost', size: 'icon-sm' })} editor-toolbar-button`
 
-type ToolId = FormatAction | 'table' | 'font-down' | 'font-up'
+type ToolId = FormatAction | 'table' | 'font-down' | 'font-reset' | 'font-up'
 type ToolbarProps = { editorState: EditorState | undefined; getView: () => EditorView | undefined }
 
 const formatIds = toolbarGroups.flatMap((group) => group.map(({ id }) => id))
@@ -71,6 +71,7 @@ const ToolbarControls: Component<ToolbarProps> = (props) => {
   })
 
   const enabled = (id: ToolId) => {
+    if (id === 'font-reset') return true
     if (id === 'font-down') return state.settings.fontSize > FONT_MIN
     if (id === 'font-up') return state.settings.fontSize < FONT_MAX
     return editable() && (id !== 'table' || state.settings.modules.tables)
@@ -79,57 +80,22 @@ const ToolbarControls: Component<ToolbarProps> = (props) => {
   const tabStop = createMemo(() => {
     const last = lastFocused()
     if (last && enabled(last)) return last
-    return formatIds.find(enabled) ?? (enabled('font-down') ? 'font-down' : 'font-up')
+    return formatIds.find(enabled) ?? (enabled('font-down') ? 'font-down' : 'font-reset')
   })
-
-  const onKeyDown = (event: KeyboardEvent & { currentTarget: HTMLDivElement }) => {
-    if (
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey
-    )
-      return
-
-    const { key, currentTarget, target } = event
-    if (key === 'Escape') {
-      const view = props.getView()
-      if (view) {
-        event.preventDefault()
-        event.stopPropagation()
-        view.focus()
-      }
-      return
-    }
-
-    const direction = key === 'ArrowUp' ? 'ArrowLeft' : key === 'ArrowDown' ? 'ArrowRight' : key
-    if (
-      direction !== 'ArrowLeft' &&
-      direction !== 'ArrowRight' &&
-      direction !== 'Home' &&
-      direction !== 'End'
-    )
-      return
-
-    const buttons = currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
-    const current = Array.prototype.indexOf.call(buttons, target)
-    if (current < 0) return
-    const next = toolbarIndex(direction, current, buttons.length)
-    if (next < 0) return
-    event.preventDefault()
-    buttons[next].focus()
-  }
 
   const trigger = (id: ToolId, event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
     if (!enabled(id)) return
+    const button = event.currentTarget
+    const keepFocus = event.detail === 0 && button.ownerDocument.activeElement === button
+    if (id === 'font-reset') {
+      setSetting('fontSize', DEFAULT_SETTINGS.fontSize)
+      return
+    }
     if (id === 'font-down' || id === 'font-up') {
-      const delta = id === 'font-down' ? -1 : 1
-      const size = state.settings.fontSize + delta
-      if (event.detail === 0 && (size === FONT_MIN || size === FONT_MAX)) {
+      const size = stepFontSize(state.settings.fontSize, id === 'font-down' ? -1 : 1)
+      if (keepFocus && (size === FONT_MIN || size === FONT_MAX)) {
         // Move keyboard focus before the current button becomes disabled.
-        const other = id === 'font-down' ? 'button:last-child' : 'button:first-child'
-        event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(other)?.focus()
+        button.parentElement?.querySelector<HTMLButtonElement>('.editor-toolbar-size')?.focus()
       }
       setSetting('fontSize', size)
       return
@@ -139,27 +105,32 @@ const ToolbarControls: Component<ToolbarProps> = (props) => {
     if (!view || !canFormat(view)) return
     if (id === 'table') {
       view.focus()
-      if (canRunTable(view, 'insert')) runTable(view, 'insert', notify)
-      else openTablePalette()
-      return
-    }
-
-    const button = event.currentTarget
-    const keepFocus = event.detail === 0 && button.ownerDocument.activeElement === button
-    applyFormat(view, id)
+      if (!canRunTable(view, 'insert')) {
+        openTablePalette()
+        return
+      }
+      runTable(view, 'insert', notify)
+    } else applyFormat(view, id)
     if (keepFocus && button.isConnected && !button.disabled) button.focus()
   }
 
   const pressed = (id: ToolId) => {
     // Standard links and tables are insert commands, not toggles.
-    if (id === 'link' || id === 'table' || id === 'font-down' || id === 'font-up') return undefined
+    if (
+      id === 'link' ||
+      id === 'table' ||
+      id === 'font-down' ||
+      id === 'font-reset' ||
+      id === 'font-up'
+    )
+      return undefined
     return formats()?.has(id) ? 'true' : 'false'
   }
 
-  const toolButton = (id: ToolId, label: string, Icon: LucideIcon) => (
+  const toolButton = (id: ToolId, label: string, Icon?: LucideIcon) => (
     <Tooltip>
       <TooltipTrigger
-        class={TOOL_BUTTON}
+        class={Icon ? TOOL_BUTTON : `${TOOL_BUTTON} editor-toolbar-size`}
         aria-label={label}
         aria-pressed={pressed(id)}
         disabled={!enabled(id)}
@@ -168,14 +139,19 @@ const ToolbarControls: Component<ToolbarProps> = (props) => {
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => trigger(id, event)}
       >
-        <Icon size={16} />
+        {Icon ? <Icon size={16} /> : state.settings.fontSize}
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   )
 
   return (
-    <div class='editor-toolbar' role='toolbar' aria-label='Editing tools' onKeyDown={onKeyDown}>
+    <div
+      class='editor-toolbar'
+      role='toolbar'
+      aria-label='Editing tools'
+      onKeyDown={(event) => handleToolbarKey(event, event.currentTarget, props.getView)}
+    >
       {toolbarGroups.map((group) => (
         <div class='editor-toolbar-group'>
           {group.map(({ id, label }) =>
@@ -189,7 +165,7 @@ const ToolbarControls: Component<ToolbarProps> = (props) => {
       ))}
       <div class='editor-toolbar-group'>
         {toolButton('font-down', 'Decrease font size', Minus)}
-        <span class='editor-toolbar-size'>{state.settings.fontSize}</span>
+        {toolButton('font-reset', 'Reset font size')}
         {toolButton('font-up', 'Increase font size', Plus)}
       </div>
     </div>

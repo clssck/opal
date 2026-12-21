@@ -5,6 +5,7 @@ import {
   WORD_COMPLETION_SOURCES,
   type WritingSettings,
 } from '@opal/core/modules'
+import { toolbarZoom } from '@opal/core/toolbar'
 import * as v from 'valibot'
 import { DEFAULT_ICON_THEME, ICON_THEME_IDS, type IconThemeId } from './icons/ids'
 import type { CatppuccinColor } from './theme/catppuccin'
@@ -13,8 +14,8 @@ import type { CatppuccinColor } from './theme/catppuccin'
 // and persisted locally. No remote/web fonts — only system stacks or a name the
 // user types, keeping the privacy guarantee intact.
 
-export const FONT_MIN = 12
-export const FONT_MAX = 22
+export const FONT_MIN = toolbarZoom.min
+export const FONT_MAX = toolbarZoom.max
 
 export const ACCENT_OPTIONS = [
   'default',
