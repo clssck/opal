@@ -61,14 +61,15 @@
   border: 1px solid var(--table-border-color);
 }
 
-.opal-dataview-table th {
+/* Keep even columns from inheriting the host's body striping on the header. */
+.opal-dataview .opal-dataview-table thead tr > th {
   background: var(--background-secondary);
   font-weight: var(--font-semibold);
 }
 
 .opal-dataview button.dv-sort {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--size-4-1);
   min-block-size: 24px;
   height: auto;
@@ -90,6 +91,19 @@
 .opal-dataview button.dv-sort:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
+}
+
+.opal-dataview .dv-sort-indicator {
+  display: inline-block;
+  inline-size: 1em;
+  text-align: center;
+  line-height: 1;
+}
+
+.opal-dataview th:is([aria-sort='ascending'], [aria-sort='descending']) .dv-sort-indicator {
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+  font-weight: var(--font-bold);
 }
 
 .opal-dataview .dv-sort-indicator::before {
@@ -265,21 +279,25 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--size-2-2) var(--size-4-1);
+  gap: var(--size-4-1) var(--size-4-3);
   padding: var(--size-4-1) var(--size-4-2);
   background: var(--background-primary);
 }
 
 .opal-toolbar-group {
   display: flex;
+  position: relative;
   max-inline-size: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--size-2-1);
 }
 
-.opal-toolbar-group + .opal-toolbar-group {
-  padding-inline-start: var(--size-4-1);
+.opal-toolbar-group + .opal-toolbar-group::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(var(--size-4-3) / -2);
+  block-size: var(--size-4-4);
   border-inline-start: 1px solid var(--background-modifier-border);
 }
 
@@ -294,9 +312,19 @@
 }
 
 .opal-editing-toolbar button[aria-pressed='true'] {
+  position: relative;
   background: var(--background-modifier-hover);
   color: var(--text-accent);
-  box-shadow: inset 0 -2px currentColor;
+}
+
+.opal-editing-toolbar button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 3px;
+  inset-inline: 7px;
+  border-block-end: 2px solid currentColor;
+  border-radius: var(--radius-s);
+  pointer-events: none;
 }
 
 .opal-editing-toolbar button:focus-visible {

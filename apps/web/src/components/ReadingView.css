@@ -128,7 +128,7 @@
   text-align: left;
 }
 .markdown th {
-  background: var(--bg-alt);
+  background: var(--surface);
   font-weight: 600;
 }
 .markdown tbody tr:nth-child(even) td {
@@ -147,10 +147,9 @@
   overflow-x: auto;
 }
 .markdown .dv-table {
+  width: 100%;
   margin: 0;
-}
-.markdown .dv-table th {
-  background: var(--surface);
+  font-variant-numeric: tabular-nums;
 }
 .markdown .dv-list,
 .markdown .dv-tasklist {
@@ -351,7 +350,7 @@
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
-  color: var(--callout-color);
+  color: color-mix(in srgb, var(--callout-color) var(--syntax-ink, 100%), black);
   font-weight: 600;
 }
 .markdown .callout-icon {
@@ -365,7 +364,7 @@
 .markdown .callout-fold {
   display: inline-flex;
   margin-left: auto;
-  color: var(--callout-color);
+  color: inherit;
   transition: transform var(--dur) var(--ease);
 }
 .markdown .callout-fold svg {
@@ -441,7 +440,7 @@
 
 .markdown .hljs-comment,
 .markdown .hljs-quote {
-  color: var(--ctp-overlay1);
+  color: var(--ctp-subtext1);
   font-style: italic;
 }
 .markdown .hljs-keyword,
@@ -450,19 +449,19 @@
 .markdown .hljs-doctag,
 .markdown .hljs-name,
 .markdown .hljs-section {
-  color: var(--ctp-mauve);
+  color: color-mix(in srgb, var(--ctp-mauve) var(--syntax-ink, 100%), black);
 }
 .markdown .hljs-title,
 .markdown .hljs-title.function_,
 .markdown .hljs-built_in {
-  color: var(--ctp-blue);
+  color: var(--link);
 }
 .markdown .hljs-title.class_,
 .markdown .hljs-class .hljs-title,
 .markdown .hljs-type,
 .markdown .hljs-selector-class,
 .markdown .hljs-selector-id {
-  color: var(--ctp-yellow);
+  color: color-mix(in srgb, var(--ctp-yellow) var(--syntax-ink, 100%), black);
 }
 .markdown .hljs-string,
 .markdown .hljs-attr,
@@ -472,21 +471,21 @@
 .markdown .hljs-regexp,
 .markdown .hljs-selector-attr,
 .markdown .hljs-selector-pseudo {
-  color: var(--ctp-green);
+  color: color-mix(in srgb, var(--ctp-green) var(--syntax-ink, 100%), black);
 }
 .markdown .hljs-number,
 .markdown .hljs-meta {
-  color: var(--ctp-peach);
+  color: color-mix(in srgb, var(--ctp-peach) var(--syntax-ink, 100%), black);
 }
 .markdown .hljs-variable,
 .markdown .hljs-template-variable,
 .markdown .hljs-attribute,
 .markdown .hljs-deletion {
-  color: var(--ctp-red);
+  color: color-mix(in srgb, var(--ctp-red) var(--syntax-ink, 100%), black);
 }
 .markdown .hljs-operator,
 .markdown .hljs-link {
-  color: var(--ctp-sky);
+  color: color-mix(in srgb, var(--ctp-sky) var(--syntax-ink, 100%), black);
 }
 .markdown .hljs-emphasis {
   font-style: italic;

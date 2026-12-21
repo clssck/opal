@@ -63,6 +63,15 @@ html[data-flavor='latte'] {
   color-scheme: light;
 }
 
+/* Latte's bright accents need darker ink at prose and syntax sizes. Keep
+   the raw palette for fills, borders and icons. */
+html[data-flavor='latte'] :is(.markdown, .cm-editor) {
+  --tag: color-mix(in srgb, var(--ctp-teal) 65%, black);
+  --link: color-mix(in srgb, var(--ctp-blue) 82%, black);
+  --link-hover: color-mix(in srgb, var(--ctp-sky) 60%, black);
+  --syntax-ink: 65%;
+}
+
 html[data-flavor='frappe'] {
   --ctp-rosewater: #f2d5cf;
   --ctp-flamingo: #eebebe;

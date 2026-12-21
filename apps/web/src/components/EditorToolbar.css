@@ -5,38 +5,53 @@
   overflow: auto;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
-  padding: 4px 6px;
+  gap: 4px 12px;
+  padding: 4px 8px;
   background: var(--bg);
   border-block-end: 1px solid var(--border);
 }
 
 .editor-toolbar-group {
   display: flex;
+  position: relative;
   max-inline-size: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 1px;
 }
 
+.editor-toolbar-group + .editor-toolbar-group::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -6px;
+  block-size: 16px;
+  border-inline-start: 1px solid var(--border-strong);
+}
+
 .editor-toolbar-button[aria-pressed='true'] {
   position: relative;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text);
+}
+
+.editor-toolbar-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .editor-toolbar-button[aria-pressed='true']::after {
   position: absolute;
   inset-block-end: 3px;
-  inset-inline: 8px;
-  border-block-end: 2px solid currentColor;
+  inset-inline: 7px;
+  border-block-end: 2px solid var(--accent);
   border-radius: 2px;
   content: '';
   pointer-events: none;
 }
 
 .editor-toolbar-size {
-  min-inline-size: 2.5ch;
+  min-inline-size: 24px;
   text-align: center;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
