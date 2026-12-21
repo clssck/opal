@@ -329,8 +329,12 @@ export class NativeFolders {
 
   private async openHome(folder: TFolder, project: boolean, signal: AbortSignal) {
     if (signal.aborted) return
+    const { vault } = this.plugin.app
     const path = folderPath(folder)
-    const file = await ensureFolderNote(this.plugin.app.vault, folder, project)
+    // A new home must use the vault's Waypoint marker, not the default.
+    if (!folderNote(vault, folder)) await this.waypoint.markerReady
+    if (signal.aborted) return
+    const file = await ensureFolderNote(vault, folder, project)
     if (signal.aborted) return
     await this.waypoint.refresh(path)
     await this.open(file, signal)

@@ -1,11 +1,12 @@
 import {
   generateWaypointList,
   hasWaypoint,
+  setWaypointFlag,
   updateWaypointInContent,
   type WaypointFolder,
 } from '@opal/core/waypoint'
 import { waypointCandidateForPath } from '@opal/core/waypoint-membership'
-import type { App, Plugin, TAbstractFile, TFile, TFolder } from 'obsidian'
+import type { App, Plugin, TAbstractFile, TFile, TFolder, Vault } from 'obsidian'
 import { sourceEditor, writeNote } from './noteEdit'
 
 const DEBOUNCE_MS = 60
@@ -30,6 +31,16 @@ function fileEntry(entry: TAbstractFile): entry is TFile {
 
 function markdown(path: string) {
   return /\.md$/i.test(path)
+}
+
+async function readWaypointFlag(vault: Vault) {
+  try {
+    const json = await vault.adapter.read(`${vault.configDir}/plugins/waypoint/data.json`)
+    const config = JSON.parse(json) as { waypointFlag?: unknown } | null
+    if (typeof config?.waypointFlag === 'string') return config.waypointFlag
+  } catch {
+    // Waypoint is optional. Missing or invalid settings leave the default in place.
+  }
 }
 
 function ownsWaypoints(app: App) {
@@ -102,11 +113,14 @@ export class NativeWaypoint {
   private ready = false
   private loaded = true
   private active = false
+  private enabled = false
+  private loading?: PromiseWithResolvers<void>
 
   constructor(
     private readonly plugin: Plugin,
-    private enabled: boolean,
+    enabled: boolean,
   ) {
+    this.setEnabled(enabled)
     const { vault, workspace } = plugin.app
     plugin.registerEvent(vault.on('create', (entry) => this.structuralChange(entry)))
     plugin.registerEvent(vault.on('delete', (entry) => this.structuralChange(entry, entry.path)))
@@ -135,8 +149,8 @@ export class NativeWaypoint {
       }),
     )
     plugin.register(() => {
+      this.setEnabled(false)
       this.loaded = false
-      this.syncOwnership()
     })
     workspace.onLayoutReady(() => {
       this.ready = true
@@ -144,8 +158,28 @@ export class NativeWaypoint {
     })
   }
 
+  get markerReady() {
+    return this.loading?.promise
+  }
+
   setEnabled(value: boolean): void {
+    if (!this.loaded || value === this.enabled) return
     this.enabled = value
+    setWaypointFlag('%% Waypoint %%')
+    if (value) {
+      // Even if Waypoint owns regeneration, Opal still seeds new folder homes.
+      const loading = Promise.withResolvers<void>()
+      this.loading = loading
+      void readWaypointFlag(this.plugin.app.vault).then((flag) => {
+        if (this.loading !== loading) return
+        if (flag) setWaypointFlag(flag)
+        this.loading = undefined
+        loading.resolve()
+      })
+    } else {
+      this.loading?.resolve()
+      this.loading = undefined
+    }
     this.syncOwnership()
   }
 
@@ -277,6 +311,10 @@ export class NativeWaypoint {
     this.work ??= Promise.resolve().then(async () => {
       try {
         while (this.syncOwnership()) {
+          if (this.loading) {
+            await this.loading.promise
+            continue
+          }
           const rename = this.renames.entries().next().value
           if (rename) {
             this.renames.delete(rename[0])

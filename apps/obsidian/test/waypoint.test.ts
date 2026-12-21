@@ -1,10 +1,12 @@
 /// <reference types="bun" />
-import { WAYPOINT_BEGIN, WAYPOINT_END } from '@opal/core/waypoint'
+import { folderHome, projectHome } from '@opal/core/project'
+import { getWaypointFlag, WAYPOINT_BEGIN, WAYPOINT_END } from '@opal/core/waypoint'
 import { expect, test } from 'bun:test'
 import type { Editor, Plugin, TFile } from 'obsidian'
 import { NativeWaypoint } from '../src/waypoint'
 
 const MARKER = '%% Waypoint %%'
+const CONFIG = '.obsidian/plugins/waypoint/data.json'
 
 class Folder {
   readonly children: Entry[] = []
@@ -54,6 +56,19 @@ class VaultFixture {
   readonly writes: string[] = []
   readonly attempts: string[] = []
   readonly renameRequests: string[] = []
+  readonly configDir = '.obsidian'
+  readonly config = new Map<string, string>()
+  readonly configReads: string[] = []
+  beforeConfig?: (read: number) => Promise<void> | void
+  readonly adapter = {
+    read: async (path: string) => {
+      const read = this.configReads.push(path) - 1
+      const text = this.config.get(path)
+      await this.beforeConfig?.(read)
+      if (text === undefined) throw new Error('ENOENT')
+      return text
+    },
+  }
   readonly afterWrite = new Map<string, () => void>()
   readonly cleanup: (() => void)[] = []
   beforeWrite?: (file: Note) => Promise<void> | void
@@ -360,6 +375,160 @@ test('an in-flight membership read is superseded by a marker removal', async () 
   expect(root.text).toContain('[[Child/Descendant|Descendant]]')
   expect(home.text).toBe('Marker removed while its old content was being read.')
   expect(vault.writes).toEqual([root.path])
+})
+
+test('the Waypoint plugin marker from the vault config drives detection, updates and new homes', async () => {
+  const vault = new VaultFixture()
+  vault.config.set(CONFIG, JSON.stringify({ waypointFlag: '<!-- map -->' }))
+  vault.create('Work')
+  const home = vault.note('Work/Work.md', '# Work\n<!-- map -->')
+  vault.note('Work/Plan.md')
+  vault.create('Plain')
+  const plain = vault.note('Plain/Plain.md', MARKER)
+  vault.note('Plain/Other.md')
+  const host = vault.start()
+  try {
+    // The default marker must stay inert until the config has been read.
+    await host.rebuild()
+    expect(vault.configReads).toEqual([CONFIG])
+    expect(getWaypointFlag()).toBe('<!-- map -->')
+    expect(home.text).toContain('[[Work/Plan|Plan]]')
+    expect(home.text).toStartWith('# Work\n' + WAYPOINT_BEGIN)
+    expect(plain.text).toBe(MARKER)
+    expect(folderHome('Work')).toContain('\n<!-- map -->\n')
+    expect(projectHome('Work')).toContain('## Documents\n\n<!-- map -->\n')
+  } finally {
+    host.setEnabled(false)
+  }
+  expect(getWaypointFlag()).toBe(MARKER)
+})
+
+test('missing, malformed or blank Waypoint config keeps the default marker and nothing leaks across hosts', async () => {
+  const configs = [
+    undefined,
+    'not json',
+    'null',
+    '[]',
+    '{}',
+    '{"waypointFlag":7}',
+    '{"waypointFlag":"  "}',
+  ]
+  for (const config of configs) {
+    const vault = new VaultFixture()
+    const first = new VaultFixture()
+    first.config.set(CONFIG, '{"waypointFlag":"%% Other %%"}')
+    const earlier = first.start()
+    await earlier.markerReady
+    expect(getWaypointFlag()).toBe('%% Other %%')
+    earlier.setEnabled(false)
+    if (config !== undefined) vault.config.set(CONFIG, config)
+    const host = vault.start()
+    try {
+      await host.markerReady
+      expect(getWaypointFlag(), String(config)).toBe(MARKER)
+    } finally {
+      host.setEnabled(false)
+    }
+  }
+  const idle = new VaultFixture()
+  idle.config.set(CONFIG, '{"waypointFlag":"%% Other %%"}')
+  const disabled = idle.start(false)
+  expect(disabled.markerReady).toBeUndefined()
+  expect(idle.configReads).toEqual([])
+  expect(getWaypointFlag()).toBe(MARKER)
+})
+
+test('Waypoint writes wait for the config read and stale reads cannot change the marker', async () => {
+  const vault = new VaultFixture()
+  vault.config.set(CONFIG, '{"waypointFlag":"%% First %%"}')
+  const home = vault.note('index.md', '%% First %%')
+  vault.note('Note.md')
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  vault.beforeConfig = (read) => gates[read]?.promise
+  const host = vault.start()
+  try {
+    const rebuilt = host.rebuild()
+    for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+    expect(vault.reads).toEqual([])
+    expect(vault.attempts).toEqual([])
+    expect(getWaypointFlag()).toBe(MARKER)
+    gates[0].resolve()
+    await rebuilt
+    expect(getWaypointFlag()).toBe('%% First %%')
+    expect(home.text).toContain('[[Note|Note]]')
+
+    // A superseded read resolves last and must not replace the newer marker.
+    host.setEnabled(false)
+    expect(getWaypointFlag()).toBe(MARKER)
+    vault.config.set(CONFIG, '{"waypointFlag":"%% Stale %%"}')
+    vault.configReads.length = 0
+    vault.beforeConfig = (read) => (read === 0 ? gates[1].promise : undefined)
+    host.setEnabled(true)
+    expect(vault.configReads).toEqual([CONFIG])
+    host.setEnabled(false)
+    vault.config.set(CONFIG, '{"waypointFlag":"%% Second %%"}')
+    host.setEnabled(true)
+    await host.markerReady
+    expect(getWaypointFlag()).toBe('%% Second %%')
+    gates[1].resolve()
+    for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+    expect(getWaypointFlag()).toBe('%% Second %%')
+  } finally {
+    host.setEnabled(false)
+  }
+})
+
+test('disabling or unloading while the config is being read discards it', async () => {
+  for (const stop of ['disable', 'unload'] as const) {
+    const vault = new VaultFixture()
+    vault.config.set(CONFIG, '{"waypointFlag":"%% Late %%"}')
+    const gate = Promise.withResolvers<void>()
+    vault.beforeConfig = () => gate.promise
+    const host = vault.start()
+    const pending = host.markerReady
+    if (stop === 'disable') host.setEnabled(false)
+    else vault.cleanup.forEach((cleanup) => cleanup())
+    gate.resolve()
+    await pending
+    for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+    expect(getWaypointFlag(), stop).toBe(MARKER)
+    expect(host.markerReady).toBeUndefined()
+    // An unloaded plugin can never be re-enabled; a disabled one reads afresh.
+    host.setEnabled(true)
+    expect(getWaypointFlag()).toBe(MARKER)
+    if (stop === 'unload') expect(host.markerReady).toBeUndefined()
+    else {
+      await host.markerReady
+      expect(getWaypointFlag()).toBe('%% Late %%')
+      host.setEnabled(false)
+    }
+  }
+})
+
+test('an installed Waypoint plugin keeps ownership of writes while Opal still seeds homes with its marker', async () => {
+  const vault = new VaultFixture()
+  vault.config.set(CONFIG, '{"waypointFlag":"%% Mine %%"}')
+  vault.enabledPlugins.add('waypoint')
+  const home = vault.note('index.md', '%% Mine %%')
+  vault.note('Note.md')
+  const host = vault.start()
+  try {
+    await host.markerReady
+    expect(getWaypointFlag()).toBe('%% Mine %%')
+    expect(folderHome('Docs')).toContain('\n%% Mine %%\n')
+    await host.rebuild()
+    expect(await host.update(home.asFile())).toBe(false)
+    expect(vault.reads).toEqual([])
+    expect(vault.attempts).toEqual([])
+
+    vault.enabledPlugins.delete('waypoint')
+    vault.layoutChange()
+    expect(await host.update(home.asFile())).toBe(true)
+    expect(home.text).toContain('[[Note|Note]]')
+    expect(vault.configReads).toEqual([CONFIG])
+  } finally {
+    host.setEnabled(false)
+  }
 })
 
 test('native waypoint honors external ownership and disabling during an atomic write', async () => {
