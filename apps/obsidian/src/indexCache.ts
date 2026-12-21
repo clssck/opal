@@ -149,6 +149,7 @@ class Table implements IndexCache {
   private readonly pending = new Map<string, CacheRecord | undefined>()
   private timer?: Parameters<typeof clearTimeout>[0]
   private writing?: Promise<void>
+  private capacity?: PromiseWithResolvers<void>
 
   constructor(
     private readonly database: () => Promise<IDBDatabase | undefined>,
@@ -181,8 +182,11 @@ class Table implements IndexCache {
   }
 
   get backpressure() {
-    // Leave room for vault events and a whole batch of offline deletions.
-    return this.pending.size >= MAX_PENDING / 2 ? this.writing : undefined
+    // One committed batch makes room to resume parsing. Waiting for the
+    // entire queue to drain serializes disk reads behind every pending write.
+    if (this.pending.size < MAX_PENDING / 2) return
+    this.capacity ??= Promise.withResolvers<void>()
+    return this.capacity.promise
   }
 
   put(record: CacheRecord) {
@@ -214,6 +218,8 @@ class Table implements IndexCache {
     if (writeFailed || this.pending.size) this.lostWrites()
     this.stopped = true
     this.pending.clear()
+    this.capacity?.resolve()
+    this.capacity = undefined
   }
 
   flush(): Promise<void> {
@@ -241,6 +247,10 @@ class Table implements IndexCache {
         }
       })
       if (!ok) this.disable(true)
+      else {
+        this.capacity?.resolve()
+        this.capacity = undefined
+      }
     }
     this.writing = undefined
   }

@@ -73,6 +73,47 @@ test.each(['indexedDB', 'IDBKeyRange'])(
   },
 )
 
+test('a cold scan resumes after one batch while flush waits for the rest', async () => {
+  const { request } = opening()
+  const pending: { oncomplete?: () => void }[] = []
+  const saved: string[] = []
+  Object.assign(request.result, {
+    transaction() {
+      const tx = {
+        oncomplete: undefined,
+        objectStore: () => ({ put: (row: { path: string }) => saved.push(row.path) }),
+      }
+      pending.push(tx)
+      return tx
+    },
+  })
+  const cache = createIndexCache(device())!
+  const paths = Array.from({ length: 2304 }, (_, i) => `${i}.md`)
+  for (const path of paths) cache.pages.put({ path, mtime: 1, ctime: 1, size: 2, data: 'a' })
+  let resumed = false
+  let flushed = false
+  void cache.pages.backpressure?.then(() => {
+    resumed = true
+  })
+  const done = cache.pages.flush().then(() => {
+    flushed = true
+  })
+  request.onsuccess?.()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resumed).toBe(false)
+  pending.shift()!.oncomplete!()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resumed).toBe(true)
+  expect(flushed).toBe(false)
+  while (pending.length) {
+    pending.shift()!.oncomplete!()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  await done
+  expect(saved).toEqual(paths)
+  cache.close()
+})
+
 test('a slow host startup does not consume the cache open deadline', async () => {
   const { names, request, close } = opening()
   const cache = createIndexCache(device())!

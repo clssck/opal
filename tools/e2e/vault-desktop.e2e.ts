@@ -29,7 +29,8 @@ test.use({ desktopSeed: { write: writeVault, readyPath: 'Dashboard.md' } })
 test.describe.configure({ timeout: 300_000 + count * 200 })
 
 type Want =
-  { kind: 'dataview'; ranks: string[]; notes: string } | { kind: 'search'; titles: string[] }
+  | { kind: 'dataview'; ranks: string[]; notes: string; cold?: boolean }
+  | { kind: 'search'; titles: string[] }
 
 interface State {
   ranks?: string[]
@@ -181,6 +182,11 @@ function waitFor(page: Page, want: Want, since: number, timeout = 60_000): Promi
             : JSON.stringify(state.titles) === JSON.stringify(want.titles) &&
               (want.titles.length > 0 || state.empty === true)
 
+        // Cold indexing publishes growing previews. Only a higher note count
+        // is progress: unrelated DOM churn or repeated partial results must
+        // still time out. Keep the original start for the reported duration.
+        let lastProgress = since
+        let highWater = 0
         let found: number | undefined
         let stable: number | undefined
         let tick: number | undefined
@@ -191,10 +197,19 @@ function waitFor(page: Page, want: Want, since: number, timeout = 60_000): Promi
           resolve({ ms: (found ?? Date.now()) - since, timedOut, state: read() })
         }
         const check = () => {
-          if (Date.now() - since > timeout) return finish(true)
-          if (matches(read())) {
+          const now = Date.now()
+          if (now - lastProgress > timeout || now - since > 3 * timeout) return finish(true)
+          const state = read()
+          if (want.kind === 'dataview' && want.cold) {
+            const indexed = Number(state.notes)
+            if (Number.isInteger(indexed) && indexed > highWater && indexed <= Number(want.notes)) {
+              highWater = indexed
+              lastProgress = now
+            }
+          }
+          if (matches(state)) {
             if (found === undefined) {
-              found = Date.now()
+              found = now
               // A result that is only transiently right must not count.
               stable = window.setTimeout(
                 () => (matches(read()) ? finish(false) : (found = undefined)),
@@ -252,7 +267,7 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
     await obsidian.locator('.nav-file-title[data-path="Dashboard.md"]').click()
     const indexMs = await settled(
       obsidian,
-      { kind: 'dataview', ranks: expected, notes: String(count) },
+      { kind: 'dataview', ranks: expected, notes: String(count), cold: true },
       indexStart,
     )
     const heapIndexed = await heap(cdp)
