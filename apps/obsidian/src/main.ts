@@ -73,6 +73,11 @@ export default class OpalPlugin extends Plugin {
   private readonly diagrams = new Set<(enabled: boolean) => void>()
 
   async onload() {
+    const cache = createIndexCache(this.app)
+    if (cache) {
+      this.register(() => cache.close())
+      this.register(watchIndexCache(this.app.vault, [cache.pages, cache.words], this.app.workspace))
+    }
     const saved = await this.loadData()
     this.moduleSettings = readModules(saved?.modules)
     this.running = true
@@ -80,13 +85,6 @@ export default class OpalPlugin extends Plugin {
     // Table navigation must run before Writing's pending-completion Tab guard.
     registerTables(this, () => this.running && this.moduleSettings.tables)
     this.refreshToolbar = registerToolbar(this, () => this.moduleSettings)
-    const cache = createIndexCache(this.app)
-    if (cache) {
-      this.register(() => cache.close())
-      this.app.workspace.onLayoutReady(() => {
-        if (this.running) this.register(watchIndexCache(this.app.vault, [cache.pages, cache.words]))
-      })
-    }
     this.writing = new Writing(this, saved?.writing, () => this.persistSettings(), cache?.words)
     const index = new DataviewIndex(this.app.vault, undefined, cache?.pages)
     this.tasks = new NativeTasks(this, index, this.moduleSettings.tasks, saved?.tasks, () =>

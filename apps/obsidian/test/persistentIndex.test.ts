@@ -47,8 +47,15 @@ function fixture() {
   const host = vault as unknown as Vault
   const add = (path: string, text: string) =>
     Object.assign(vault.create(path, text), { stat: { ctime: 1, mtime: 2, size: text.length } })
-  function start() {
-    const unwatch = watchIndexCache(host, [pages, words])
+  function start(beforeLayout?: () => void) {
+    let layout!: () => void
+    const unwatch = watchIndexCache(host, [pages, words], {
+      onLayoutReady(callback) {
+        layout = callback
+      },
+    })
+    beforeLayout?.()
+    layout()
     const snapshots: (readonly DvPage[])[] = []
     const index = new DataviewIndex(host, (rows) => snapshots.push(rows), pages)
     const model = new VaultWordIndex(host, words)
@@ -319,6 +326,38 @@ test('invalid dependency arrays are rebuilt before publishing to task queries', 
   expect(vault.reads).toEqual(['one.md'])
   expect(warm.snapshots.at(-1)?.[0].tasks).toMatchObject([{ text: 'mango' }])
   expect(warm.snapshots.at(-1)?.[0].tasks[0].dependsOn).toBeUndefined()
+})
+
+test('boot create replay keeps hits but edits, replacements and rename swaps invalidate before layout', async () => {
+  const { add, start, vault } = fixture()
+  const a = add('a.md', '- [ ] ivory')
+  const b = add('b.md', '- [ ] peach')
+  const c = add('c.md', '- [ ] lemon')
+  const d = add('d.md', '- [ ] grape')
+  add('unchanged.md', '- [ ] apple')
+  const cold = start()
+  await vi.runAllTimersAsync()
+  cold.stop()
+  const warm = start(() => {
+    add('unchanged.md', '- [ ] apple')
+    vault.modify(a, '- [ ] ebony')
+    vault.delete(b)
+    add('b.md', '- [ ] mango')
+    vault.rename(c, 'tmp.md')
+    vault.rename(d, 'c.md')
+    vault.rename(c, 'd.md')
+  })
+  await vi.runAllTimersAsync()
+  expect([...new Set(vault.reads)].sort()).toEqual(['a.md', 'b.md', 'c.md', 'd.md'])
+  expect(warm.snapshots.at(-1)?.map((page) => page.tasks[0].text)).toEqual([
+    'ebony',
+    'mango',
+    'grape',
+    'lemon',
+    'apple',
+  ])
+  expect(await warm.model.complete([], 'ebo', 5)).toEqual(['ebony'])
+  expect(await warm.model.complete([], 'ivo', 5)).toEqual([])
 })
 
 test('same-stamp events and stop/restart invalidate in-flight restores of both indexes', async () => {

@@ -56,6 +56,23 @@ test('a malformed device ID cannot address another vault and its replacement sur
   expect(names[0]).toBe(names[2])
 })
 
+test.each(['indexedDB', 'IDBKeyRange'])(
+  'a missing %s only invalidates a prior cache if a change was missed',
+  async (api) => {
+    const id = 'aabbccdd-aaaa-4bbb-8ccc-123456789abc'
+    const app = device(id)
+    opening()
+    vi.stubGlobal(api, undefined)
+    const cache = createIndexCache(app)!
+    await cache.pages.load(() => true)
+    expect(app.loadLocalStorage('opal-index-reset')).toBeUndefined()
+    cache.pages.remove('one.md')
+    await cache.pages.flush()
+    expect(app.loadLocalStorage('opal-index-reset')).toBe(id)
+    cache.close()
+  },
+)
+
 test('a slow host startup does not consume the cache open deadline', async () => {
   const { names, request, close } = opening()
   const cache = createIndexCache(device())!

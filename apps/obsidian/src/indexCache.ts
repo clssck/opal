@@ -1,4 +1,4 @@
-import type { App, TAbstractFile, Vault } from 'obsidian'
+import type { App, TAbstractFile, Vault, Workspace } from 'obsidian'
 
 export interface CacheRecord {
   path: string
@@ -20,7 +20,17 @@ export interface IndexCache {
 
 // Watch for the lifetime of the plugin, even when one or both consumers are
 // disabled. A same-size edit need not advance the filesystem timestamp.
-export function watchIndexCache(vault: Vault, caches: readonly IndexCache[]) {
+export function watchIndexCache(
+  vault: Vault,
+  caches: readonly IndexCache[],
+  workspace: Pick<Workspace, 'onLayoutReady'>,
+) {
+  // Obsidian replays create for existing files during startup. Real edits,
+  // deletions and both sides of renames are authoritative even before layout.
+  let ready = false
+  workspace.onLayoutReady(() => {
+    ready = true
+  })
   const invalidate = (entry: TAbstractFile, oldPath?: string) => {
     const folder = !('extension' in entry)
     for (const cache of caches) {
@@ -29,7 +39,9 @@ export function watchIndexCache(vault: Vault, caches: readonly IndexCache[]) {
     }
   }
   const refs = [
-    vault.on('create', (file) => invalidate(file)),
+    vault.on('create', (file) => {
+      if (ready) invalidate(file)
+    }),
     vault.on('delete', (file) => invalidate(file)),
     vault.on('modify', (file) => invalidate(file)),
     vault.on('rename', invalidate),
@@ -243,8 +255,6 @@ export function createIndexCache(
   app: App,
 ): { pages: IndexCache; words: IndexCache; close(): void } | undefined {
   try {
-    const factory = globalThis.indexedDB
-    if (!factory || !globalThis.IDBKeyRange) return
     // Obsidian scopes this key to the vault on this device. Neither the ID nor
     // the parsed metadata belongs in synced plugin settings or in the vault.
     const saved: unknown = app.loadLocalStorage(ID_KEY)
@@ -261,13 +271,18 @@ export function createIndexCache(
         // If both storage APIs are unavailable only the live scan can run.
       }
     }
-    const reset = app.loadLocalStorage(RESET_KEY) === id
     // Indexes start after layout readiness. Don't spend the open deadline
     // waiting for Obsidian to finish booting (or open unused stores).
     let db: Promise<IDBDatabase | undefined> | undefined
     const database = () => {
       if (db) return db
       try {
+        // Keep listening even without IndexedDB. A missed invalidation must
+        // mark the old cache dirty, just like an aborted write, but an outage
+        // with no edits does not require rebuilding the entire vault.
+        const factory = globalThis.indexedDB
+        if (!factory || !globalThis.IDBKeyRange) return (db = Promise.resolve(undefined))
+        const reset = app.loadLocalStorage(RESET_KEY) === id
         db = openDatabase(factory, `opal-index-${id}`, () => closed).then(async (connection) => {
           if (!connection || !reset) return connection
           // An aborted transaction may have dropped a deletion. Clear both
