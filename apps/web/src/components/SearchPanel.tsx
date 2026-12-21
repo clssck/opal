@@ -1,4 +1,3 @@
-import { debounce } from '@solid-primitives/scheduled'
 import {
   type Component,
   createDeferred,
@@ -7,6 +6,7 @@ import {
   createUniqueId,
   For,
   isPending,
+  onCleanup,
   onSettled,
   Show,
 } from 'solid-js'
@@ -21,7 +21,7 @@ const NO_HITS: readonly SearchHit[] = []
 
 export const SearchPanel: Component = () => {
   const [q, setQ] = createSignal('')
-  const [query, setQuery] = createSignal('')
+  const [term, setTerm] = createSignal('')
   let input: HTMLInputElement | undefined
   let listbox: HTMLDivElement | undefined
   let cursor = 0
@@ -30,9 +30,19 @@ export const SearchPanel: Component = () => {
   const listId = createUniqueId()
   const optionId = (i: number): string => `${listId}-opt-${i}`
 
-  const enqueue = debounce((value: string) => setQuery(value), 150)
-
-  const term = createMemo(() => query().trim())
+  let searchTimer: number | undefined
+  onCleanup(() => window.clearTimeout(searchTimer))
+  const updateQuery = (value: string, immediate = false): void => {
+    window.clearTimeout(searchTimer)
+    setQ(value)
+    const next = value.trim()
+    if (immediate) {
+      setTerm(next)
+      return
+    }
+    // Short prefixes match broadly, so they keep the longer coalescing window.
+    searchTimer = window.setTimeout(() => setTerm(next), next.length < 3 ? 150 : 50)
+  }
   const hits = createDeferred<readonly SearchHit[]>(() => {
     const searchTerm = term()
     if (!searchTerm) return NO_HITS
@@ -81,9 +91,7 @@ export const SearchPanel: Component = () => {
     if (detail && typeof detail === 'object' && 'query' in detail) {
       const value = detail.query
       if (typeof value === 'string') {
-        enqueue.clear()
-        setQ(value)
-        setQuery(value) // skip the debounce so results appear immediately
+        updateQuery(value, true)
         queueMicrotask(() => input?.focus())
       }
     }
@@ -116,10 +124,7 @@ export const SearchPanel: Component = () => {
           aria-controls={term() ? listId : undefined}
           aria-activedescendant={count() ? optionId(sel()) : undefined}
           aria-autocomplete='list'
-          onInput={(e) => {
-            setQ(e.currentTarget.value)
-            enqueue(e.currentTarget.value)
-          }}
+          onInput={(e) => updateQuery(e.currentTarget.value)}
           onKeyDown={onKey}
         />
       </TextField>

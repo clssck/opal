@@ -255,11 +255,43 @@ async function handleGraph(req: RequestOf<'graph'>): Promise<void> {
   await respondFromDb(req.id, emptyGraph(), (db) => graph(db, req.mode))
 }
 
+const TASK_CHUNK_SIZE = 1024
+
 async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
   const ready = dbReady
   const db = await ready
-  const result = db?.isOpen() && ready === dbReady ? await readRows(db, 'tasks') : undefined
-  respond(req.id, result?.tasks ?? [])
+  if (!db?.isOpen() || ready !== dbReady) return respond(req.id, [])
+  const rows = await readRows(db, 'tasks')
+  if (!rows || ready !== dbReady || !db.isOpen()) return respond(req.id, [])
+  const { tasks } = rows
+  if (tasks.length <= TASK_CHUNK_SIZE) return respond(req.id, tasks)
+
+  // Slice one completed snapshot, never re-read later chunks after an edit.
+  // Yield between clones so a search can run before the next batch is queued.
+  const channel = new MessageChannel()
+  try {
+    for (let offset = 0; offset < tasks.length; offset += TASK_CHUNK_SIZE) {
+      const end = offset + TASK_CHUNK_SIZE
+      const done = end >= tasks.length
+      ctx.postMessage({
+        type: 'task-chunk',
+        id: req.id,
+        offset,
+        tasks: tasks.slice(offset, end),
+        done,
+      } satisfies WorkerResponse)
+      if (done) return
+      const turn = deferred<void>()
+      channel.port1.onmessage = () => turn.resolve()
+      channel.port2.postMessage(null)
+      await turn.promise
+      if (fieldRead) await fieldRead.catch(() => undefined)
+      if (ready !== dbReady || !db.isOpen()) return respond(req.id, [])
+    }
+  } finally {
+    channel.port1.close()
+    channel.port2.close()
+  }
 }
 
 type PageRequest = RequestOf<'pages' | 'field-pages'>
@@ -944,6 +976,8 @@ function search(db: Database, query: string, limit: number): SearchHit[] {
 
   const lineTerms = ftsQueryTerms(query).slice(0, SEARCH_LINE_TERM_LIMIT)
   const lineTermBindings = lineTerms.flatMap((term) => [term, term])
+  // Rank in FTS first. Joining the notes table before LIMIT pages in
+  // every matching document, even for a small window of prefix results.
   const rows = db.selectObjects(
     `SELECT path, title, rank, title_excerpt, content_excerpt,
             CASE
@@ -956,22 +990,26 @@ function search(db: Database, query: string, limit: number): SearchHit[] {
          SELECT n.path AS path,
                 n.title AS title,
                 n.content AS content,
-                bm25(notes_fts) AS rank,
-                highlight(notes_fts, 0, ?, ?) AS title_excerpt,
-                snippet(notes_fts, 1, ?, ?, '…', ?) AS content_excerpt,
+                hits.score AS rank, hits.title_excerpt, hits.content_excerpt,
                 ${contentMatchPositionSql(lineTerms.length)} AS content_at
-           FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
-          WHERE notes_fts MATCH ?
-          ORDER BY rank
-          LIMIT ?
+           FROM (
+             SELECT rowid AS id, bm25(notes_fts) AS score,
+                    highlight(notes_fts, 0, ?, ?) AS title_excerpt,
+                    snippet(notes_fts, 1, ?, ?, '…', ?) AS content_excerpt
+               FROM notes_fts
+              WHERE notes_fts MATCH ?
+              ORDER BY score, rowid
+              LIMIT ?
+           ) hits CROSS JOIN notes n ON n.id = hits.id
+          ORDER BY hits.score, hits.id
        )`,
     [
+      ...lineTermBindings,
       SEARCH_MARK_START,
       SEARCH_MARK_END,
       SEARCH_MARK_START,
       SEARCH_MARK_END,
       SEARCH_SNIPPET_TOKENS,
-      ...lineTermBindings,
       match,
       cappedLimit,
     ] as BindingSpec,
@@ -1173,8 +1211,12 @@ async function scanNotes<T>(
   const token = indexToken
   const revision = indexRevision
   let result = create()
+  // Planner and word-model scans run concurrently. Bound both the time
+  // slice and its smallest unit so one cold batch cannot monopolize input.
+  const batchSize = background ? 64 : SCAN_SIZE
+  const sliceMs = background ? 4 : 8
   let first = 1
-  let deadline = performance.now() + 8
+  let deadline = performance.now() + sliceMs
   const channel = new MessageChannel()
   try {
     for (;;) {
@@ -1183,10 +1225,10 @@ async function scanNotes<T>(
         denseCount === undefined
           ? db.selectValue('SELECT id FROM notes WHERE id >= ? ORDER BY id LIMIT 1 OFFSET ?', [
               first,
-              SCAN_SIZE - 1,
+              batchSize - 1,
             ])
-          : first + SCAN_SIZE - 1 <= denseCount
-            ? first + SCAN_SIZE - 1
+          : first + batchSize - 1 <= denseCount
+            ? first + batchSize - 1
             : undefined
       const end = typeof last === 'number' ? last : Number.MAX_SAFE_INTEGER
       read(result, [first, end])
@@ -1206,7 +1248,7 @@ async function scanNotes<T>(
         read(result, [1, Number.MAX_SAFE_INTEGER])
         return result
       }
-      deadline = performance.now() + 8
+      deadline = performance.now() + sliceMs
     }
   } finally {
     channel.port1.close()

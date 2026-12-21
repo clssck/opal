@@ -1,4 +1,5 @@
 import type { DvPage } from '@opal/core/dataview'
+import type { TaskItem } from '@opal/core/tasks'
 import type { FileStat } from '../types'
 import type { GraphMode } from './types'
 
@@ -37,7 +38,18 @@ export interface WorkerResponseError {
   message: string
 }
 
+// Large planner snapshots finish on the last chunk. A regular response
+// supersedes any chunks already in flight (e.g. the vault closed).
+export interface TaskChunk {
+  type: 'task-chunk'
+  id: number
+  offset: number
+  tasks: TaskItem[]
+  done: boolean
+}
+
 export type WorkerResponse =
+  | TaskChunk
   // `shared` lists further requests answered by the same result, sent once.
   | { type: 'response'; id: number; ok: true; result: unknown; shared?: number[] }
   | { type: 'response'; id: number; ok: false; error: WorkerResponseError }

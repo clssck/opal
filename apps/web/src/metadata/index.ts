@@ -5,6 +5,7 @@ import { DEMO_VAULT_ID } from '../vault/demo'
 import type {
   PageSnapshot,
   RequestMessage,
+  TaskChunk,
   WorkerResponseError,
   WorkerResponseErrorCode,
 } from './protocol'
@@ -16,8 +17,11 @@ interface PageCache {
 }
 
 interface Pending {
+  type: RequestMessage['type']
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
+  // Chunks of one task snapshot, published only when its last chunk arrives.
+  tasks?: TaskItem[]
 }
 
 export type MetadataClientErrorCode =
@@ -52,6 +56,7 @@ export class MetadataClient {
   private readonly worker: Worker
   private seq = 0
   private readonly pending = new Map<number, Pending>()
+  private readonly searches = new Map<string, Promise<SearchHit[]>>()
   private readonly full: PageCache = {}
   private readonly fields: PageCache = {}
   private recentFields?: DvPage[]
@@ -107,7 +112,22 @@ export class MetadataClient {
     return this.request<void>({ type: 'rename', from, to })
   }
   search(query: string, limit = 50): Promise<SearchHit[]> {
-    return this.request<SearchHit[]>({ type: 'search', query, limit })
+    // Backspacing and revisiting results should not queue another FTS read
+    // behind vault scans. Only retain small, interactive result windows.
+    if (limit > 100 || query.length > 256 || this.terminalError)
+      return this.request<SearchHit[]>({ type: 'search', query, limit })
+    const key = `${limit}:${query}`
+    let result = this.searches.get(key)
+    if (!result) {
+      result = this.request<SearchHit[]>({ type: 'search', query, limit })
+      if (this.searches.size >= 8) this.searches.delete(this.searches.keys().next().value!)
+      this.searches.set(key, result)
+      void result.catch(() => {
+        if (this.searches.get(key) === result) this.searches.delete(key)
+      })
+    }
+    // Callers own their mutable hits, including the nested highlight ranges.
+    return result.then((hits) => structuredClone(hits))
   }
   backlinks(path: string): Promise<Backlink[]> {
     return this.request<Backlink[]>({ type: 'backlinks', path })
@@ -190,7 +210,8 @@ export class MetadataClient {
     }, 10_000)
   }
 
-  private invalidatePages(): void {
+  private invalidateReads(): void {
+    this.searches.clear()
     clearTimeout(this.releaseFields)
     this.recentFields = undefined
     this.full.snapshot = this.fields.snapshot = undefined
@@ -207,13 +228,13 @@ export class MetadataClient {
       case 'update':
       case 'remove':
       case 'rename':
-        this.invalidatePages()
+        this.invalidateReads()
     }
 
     const id = ++this.seq
     return new Promise<T>((resolve, reject) => {
       // The worker returns the result type declared by each public method.
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject })
+      this.pending.set(id, { type: msg.type, resolve: (value) => resolve(value as T), reject })
       try {
         // Handle objects are cloneable but NOT transferable — post without a list.
         this.worker.postMessage({ ...msg, id })
@@ -241,15 +262,41 @@ export class MetadataClient {
       return
     }
 
+    if (msg.type === 'task-chunk') {
+      this.handleTaskChunk(msg as TaskChunk)
+      return
+    }
+
     if (msg.type === 'progress' && 'progress' in msg) {
       this.handleProgress(msg)
       return
     }
 
     if (msg.type === 'changed') {
-      this.invalidatePages()
+      this.invalidateReads()
       for (const cb of this.changeCbs) cb()
     }
+  }
+
+  private handleTaskChunk({ id, tasks, offset, done }: TaskChunk): void {
+    const entry = this.pending.get(id)
+    if (!entry) return
+    if (
+      entry.type !== 'tasks' ||
+      !Array.isArray(tasks) ||
+      offset !== (entry.tasks?.length ?? 0) ||
+      typeof done !== 'boolean'
+    ) {
+      this.pending.delete(id)
+      entry.reject(new MetadataClientError('protocol-error', 'Malformed metadata task chunk.'))
+      return
+    }
+    // The first chunk is already a private clone; later ones extend it in place.
+    if (entry.tasks) for (const task of tasks) entry.tasks.push(task)
+    else entry.tasks = tasks
+    if (!done) return
+    this.pending.delete(id)
+    entry.resolve(entry.tasks)
   }
 
   private handleResponse(id: number, msg: object): void {
@@ -258,6 +305,10 @@ export class MetadataClient {
     this.pending.delete(id)
 
     if ('ok' in msg && msg.ok === true && 'result' in msg) {
+      // A plain response supersedes chunks of a snapshot that was abandoned.
+      // Queries sent while storage was reopening may have seen the
+      // paused database's empty fallback, not an actual search result.
+      if (entry.type === 'resume') this.searches.clear()
       entry.resolve(msg.result)
       return
     }
@@ -279,7 +330,7 @@ export class MetadataClient {
   private failTerminal(error: MetadataClientError): void {
     if (this.terminalError) return
     this.terminalError = error
-    this.invalidatePages()
+    this.invalidateReads()
     for (const cb of this.terminalErrorCbs) {
       try {
         cb(error)

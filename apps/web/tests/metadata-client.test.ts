@@ -64,6 +64,76 @@ describe('MetadataClient lifecycle', () => {
     client.dispose()
   })
 
+  it('shares searches only within a revision and keeps caller-owned hit ranges isolated', async () => {
+    const { client, worker } = setup()
+    const first = client.search('project', 1)
+    const concurrent = client.search('project', 1)
+    const larger = client.search('project', 2)
+    expect(worker.posts).toHaveLength(2)
+    const hit = { path: 'old.md', ranges: [[0, 7]] }
+    worker.emit({ type: 'response', id: 1, ok: true, result: [hit] })
+    worker.emit({ type: 'response', id: 2, ok: true, result: [hit, { path: 'second.md' }] })
+    ;(await first)[0].ranges[0][0] = 4
+    expect((await concurrent)[0].ranges).toEqual([[0, 7]])
+    expect(await client.search('project', 1)).toEqual([hit])
+    expect(await larger).toHaveLength(2)
+    expect(worker.posts).toHaveLength(2)
+    const write = client.remove('old.md')
+    const after = client.search('project', 1)
+    worker.emit({ type: 'response', id: 3, ok: true, result: null })
+    worker.emit({ type: 'response', id: 4, ok: true, result: [] })
+    await write
+    expect(await after).toEqual([])
+    worker.emit({ type: 'changed' })
+    const updated = client.search('project', 1)
+    worker.emit({ type: 'response', id: 5, ok: true, result: [{ path: 'new.md' }] })
+    expect(await updated).toEqual([{ path: 'new.md' }])
+    client.dispose()
+    await expect(client.search('project', 1)).rejects.toBeInstanceOf(MetadataDisposedError)
+  })
+
+  it('retries failed searches without overwriting newer results after invalidation', async () => {
+    const { client, worker } = setup()
+    const stale = client.search('a')
+    worker.emit({ type: 'changed' })
+    const active = client.search('a')
+    const fail = (id: number) =>
+      worker.emit({
+        type: 'response',
+        id,
+        ok: false,
+        error: { code: 'request-failed', message: 'failed' },
+      })
+    fail(1)
+    await expect(stale).rejects.toThrow('failed')
+    const shared = client.search('a')
+    expect(worker.posts).toHaveLength(2)
+    fail(2)
+    await expect(active).rejects.toThrow('failed')
+    await expect(shared).rejects.toThrow('failed')
+    const retry = client.search('a')
+    worker.emit({ type: 'response', id: 3, ok: true, result: [{ path: 'A.md' }] })
+    expect(await retry).toEqual([{ path: 'A.md' }])
+    client.dispose()
+  })
+
+  it('does not cache an empty search from a paused vault across resume completion', async () => {
+    const { client, worker } = setup()
+    const paused = client.pause()
+    worker.emit({ type: 'response', id: 1, ok: true, result: null })
+    await paused
+    const ready = client.resume()
+    const early = client.search('project')
+    worker.emit({ type: 'response', id: 3, ok: true, result: [] })
+    expect(await early).toEqual([])
+    worker.emit({ type: 'response', id: 2, ok: true, result: null })
+    await ready
+    const fresh = client.search('project')
+    worker.emit({ type: 'response', id: 4, ok: true, result: [{ path: 'Project.md' }] })
+    expect(await fresh).toEqual([{ path: 'Project.md' }])
+    client.dispose()
+  })
+
   it('resolves successful responses through the existing query API', async () => {
     const { client, worker } = setup()
     const result = client.search('opal', 12)
@@ -332,6 +402,95 @@ describe('MetadataClient lifecycle', () => {
     const nextId = requestId(worker)
     worker.emit({ type: 'response', id: nextId, ok: true, result: [{ tag: '#safe', count: 1 }] })
     await expect(next).resolves.toEqual([{ tag: '#safe', count: 1 }])
+  })
+})
+
+describe('MetadataClient chunked task delivery', () => {
+  const chunk = (id: number, offset: number, paths: string[], done: boolean) => ({
+    type: 'task-chunk',
+    id,
+    offset,
+    tasks: paths.map((path) => ({ path })),
+    done,
+  })
+
+  it('publishes one ordered array only after the last chunk, beside unrelated replies', async () => {
+    const { client, worker } = setup()
+    const tasks = client.tasks()
+    const tasksId = requestId(worker)
+    let settled = false
+    void tasks.then(() => {
+      settled = true
+    })
+
+    worker.emit(chunk(tasksId, 0, ['a', 'b'], false))
+    const search = client.search('x')
+    worker.emit({ type: 'response', id: requestId(worker), ok: true, result: [] })
+    await expect(search).resolves.toEqual([])
+    worker.emit(chunk(tasksId, 2, ['c'], false))
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    worker.emit(chunk(tasksId, 3, ['d'], true))
+    await expect(tasks).resolves.toEqual([
+      { path: 'a' },
+      { path: 'b' },
+      { path: 'c' },
+      { path: 'd' },
+    ])
+  })
+
+  it('keeps small results on the plain response path', async () => {
+    const { client, worker } = setup()
+    const tasks = client.tasks()
+    worker.emit({ type: 'response', id: requestId(worker), ok: true, result: [{ path: 'a' }] })
+    await expect(tasks).resolves.toEqual([{ path: 'a' }])
+  })
+
+  it('never exposes chunks of a snapshot the worker abandoned or failed', async () => {
+    const { client, worker } = setup()
+    const abandoned = client.tasks()
+    const abandonedId = requestId(worker)
+    worker.emit(chunk(abandonedId, 0, ['old'], false))
+    worker.emit({ type: 'response', id: abandonedId, ok: true, result: [] })
+    await expect(abandoned).resolves.toEqual([])
+
+    const failed = client.tasks()
+    const failedId = requestId(worker)
+    worker.emit(chunk(failedId, 0, ['old'], false))
+    worker.emit({
+      type: 'response',
+      id: failedId,
+      ok: false,
+      error: { code: 'request-failed', message: 'boom' },
+    })
+    await expect(failed).rejects.toMatchObject({ code: 'request-failed' })
+
+    // Late chunks of settled requests are ignored; the next request is independent.
+    worker.emit(chunk(failedId, 1, ['late'], true))
+    const next = client.tasks()
+    worker.emit(chunk(requestId(worker), 0, ['new'], true))
+    await expect(next).resolves.toEqual([{ path: 'new' }])
+  })
+
+  it('rejects out-of-order or misdirected chunks instead of joining a gap', async () => {
+    const { client, worker } = setup()
+    const gap = client.tasks()
+    worker.emit(chunk(requestId(worker), 1, ['x'], true))
+    await expect(gap).rejects.toMatchObject({ code: 'protocol-error' })
+
+    const wrong = client.tags()
+    worker.emit(chunk(requestId(worker), 0, ['x'], true))
+    await expect(wrong).rejects.toMatchObject({ code: 'protocol-error' })
+  })
+
+  it('drops a partial snapshot when the client terminates mid-delivery', async () => {
+    const { client, worker } = setup()
+    const tasks = client.tasks()
+    const rejection = expect(tasks).rejects.toBeInstanceOf(MetadataDisposedError)
+    worker.emit(chunk(requestId(worker), 0, ['a'], false))
+    client.dispose()
+    await rejection
   })
 })
 

@@ -116,6 +116,37 @@ async function checkFresh(path: string) {
   ])
 }
 
+it('ranks prefix hits before limiting and preserves ties, excerpts, offsets and lines', async () => {
+  const fs = new MemoryFileSystem({
+    'One.md': '# One\ncontext\nCafé project',
+    'Two.md': '# Two\ncontext\nCafé project',
+    'Three.md': '# Café project\nCafé project\nCafé project',
+    'Four.md': '# Unrelated\nproject',
+  })
+  await client.init(fs.root, vaultId)
+  const hits = await client.search('cafe pro', 3)
+  expect(hits.map((hit) => hit.path)).toEqual(['Three.md', 'One.md', 'Two.md'])
+  expect(hits[0].score).toBeGreaterThan(hits[1].score)
+  expect(hits[0]).toMatchObject({
+    title: 'Café project',
+    excerpt: 'Café project',
+    ranges: [
+      [0, 4],
+      [5, 12],
+    ],
+    line: 0,
+  })
+  expect(hits[1].line).toBe(2)
+  expect(hits[1].ranges.map(([a, b]) => hits[1].excerpt.slice(a, b))).toEqual(['Café', 'project'])
+  expect(await client.search('cafe pro', 2)).toEqual(hits.slice(0, 2))
+  expect(await client.search('cafe pro', 0)).toEqual([])
+  await client.remove('Three.md')
+  expect(await client.search('cafe pro', 2)).toEqual([
+    expect.objectContaining({ path: 'One.md' }),
+    expect.objectContaining({ path: 'Two.md' }),
+  ])
+})
+
 it('refreshes pages, tasks, FTS and backlinks on same-stat edits, folder moves and deletion', async () => {
   const fs = new MemoryFileSystem({ 'Alpha.md': '', 'Bravo.md': '', '𐐀': { 'Source.md': before } })
   await client.init(fs.root, vaultId)
@@ -542,6 +573,129 @@ it('keeps a live update across write batches while later reads are in flight', a
   expect(await client.search('violet')).toEqual([])
   expect(await client.search('indigo')).toMatchObject([{ path: 'n-0510.md' }])
   expect(await client.pages()).toHaveLength(520)
+})
+
+// Five tasks per note: 300 notes cross several delivery chunks. The first note
+// also carries a searchable word and the last one an edit target.
+function taskNotes(): Record<string, string> {
+  const notes = numberedNotes(300)
+  for (const path of Object.keys(notes)) {
+    const index = Number(path.slice(2, 6))
+    notes[path] = Array.from({ length: 5 }, (_, k) => `- [ ] task ${index}-${k}`).join('\n')
+  }
+  notes['n-0000.md'] += '\nneedle'
+  return notes
+}
+
+// Hold the bulk task delivery at its first yield after a chunk was posted.
+function atTaskChunkYield() {
+  const chunks: { offset: number; tasks: { text: string }[]; done: boolean }[] = []
+  let chunked = false
+  const original = worker.postMessage.bind(worker)
+  vi.spyOn(worker, 'postMessage').mockImplementation((data: unknown) => {
+    const message = data as { type?: string }
+    if (message.type === 'task-chunk') {
+      chunks.push(data as (typeof chunks)[number])
+      chunked = true
+    }
+    original(data)
+  })
+  const yielded = Promise.withResolvers<() => void>()
+  const post = MessagePort.prototype.postMessage
+  let held = false
+  vi.spyOn(MessagePort.prototype, 'postMessage').mockImplementation(function (
+    this: MessagePort,
+    message: unknown,
+  ) {
+    if (chunked && !held) {
+      held = true
+      yielded.resolve(() => post.call(this, message))
+      return
+    }
+    post.call(this, message)
+  })
+  return { chunks, yielded: yielded.promise }
+}
+
+it('delivers a large planner snapshot in bounded ordered chunks and small ones whole', async () => {
+  await client.init(new MemoryFileSystem(taskNotes()).root, vaultId)
+  const posted: { type?: string; tasks?: unknown[] }[] = []
+  const original = worker.postMessage.bind(worker)
+  vi.spyOn(worker, 'postMessage').mockImplementation((data: unknown) => {
+    posted.push(data as (typeof posted)[number])
+    original(data)
+  })
+  const tasks = await client.tasks()
+  const chunks = posted.filter((message) => message.type === 'task-chunk')
+  expect(tasks).toHaveLength(1500)
+  expect(chunks.length).toBeGreaterThan(1)
+  for (const { tasks: part } of chunks) expect(part!.length).toBeLessThanOrEqual(2048)
+  expect(tasks.map((task) => task.text).slice(0, 7)).toEqual([
+    'task 0-0',
+    'task 0-1',
+    'task 0-2',
+    'task 0-3',
+    'task 0-4',
+    'task 1-0',
+    'task 1-1',
+  ])
+  expect(tasks.at(-1)).toMatchObject({ path: 'n-0299.md', text: 'task 299-4' })
+  expect((await client.pages()).flatMap((page) => page.tasks)).toEqual(tasks)
+
+  await client.init(
+    new MemoryFileSystem({ 'Small.md': '- [ ] one\n- [ ] two' }).root,
+    `${vaultId}-s`,
+  )
+  posted.length = 0
+  expect(await client.tasks()).toHaveLength(2)
+  expect(posted.map((message) => message.type)).toEqual(['response'])
+})
+
+it('answers search between task chunks and publishes the snapshot whole', async () => {
+  await client.init(new MemoryFileSystem(taskNotes()).root, vaultId)
+  const { chunks, yielded } = atTaskChunkYield()
+  let finished = false
+  const pending = client.tasks().then((rows) => {
+    finished = true
+    return rows
+  })
+  const resume = await yielded
+  expect(chunks).toHaveLength(1)
+  expect(await client.search('needle')).toMatchObject([{ path: 'n-0000.md' }])
+  expect(finished).toBe(false)
+  resume()
+  const tasks = await pending
+  expect(tasks).toHaveLength(1500)
+  expect(tasks.map((task) => task.text)).toEqual(
+    Array.from({ length: 1500 }, (_, i) => `task ${Math.floor(i / 5)}-${i % 5}`),
+  )
+})
+
+it('keeps one revision when an edit lands between task chunks', async () => {
+  await client.init(new MemoryFileSystem(taskNotes()).root, vaultId)
+  const { yielded } = atTaskChunkYield()
+  const pending = client.tasks()
+  const resume = await yielded
+  await client.update('n-0299.md', '- [x] edited')
+  resume()
+  const old = await pending
+  expect(old).toHaveLength(1500)
+  expect(old.at(-1)).toMatchObject({ text: 'task 299-4', checked: false })
+  const fresh = await client.tasks()
+  expect(fresh).toHaveLength(1496)
+  expect(fresh.at(-1)).toMatchObject({ path: 'n-0299.md', text: 'edited', checked: true })
+})
+
+it('drops a partly delivered snapshot when the vault changes mid-delivery', async () => {
+  await client.init(new MemoryFileSystem(taskNotes()).root, vaultId)
+  const { chunks, yielded } = atTaskChunkYield()
+  const pending = client.tasks()
+  const resume = await yielded
+  expect(chunks).toHaveLength(1)
+  await client.init(new MemoryFileSystem({ 'Other.md': after }).root, `${vaultId}-other`)
+  resume()
+  expect(await pending).toEqual([])
+  expect(await client.tasks()).toMatchObject([{ path: 'Other.md', text: 'indigo' }])
 })
 
 it('never discards a locked cache as corruption', async () => {
