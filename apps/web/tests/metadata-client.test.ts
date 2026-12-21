@@ -107,6 +107,22 @@ describe('MetadataClient lifecycle', () => {
     await expect(client.pages()).rejects.toBeInstanceOf(MetadataDisposedError)
   })
 
+  it('resolves every request a single response is shared with', async () => {
+    const { client, worker } = setup()
+    const first = client.pages()
+    worker.emit({ type: 'changed' })
+    const second = client.pages()
+    worker.emit({
+      type: 'response',
+      id: 1,
+      ok: true,
+      result: { pages: [{ path: 'a.md' }], reusable: true },
+      shared: [2],
+    })
+    await expect(first).resolves.toEqual([{ path: 'a.md' }])
+    await expect(second).resolves.toEqual([{ path: 'a.md' }])
+  })
+
   it('shares in-flight Dataview pages without letting an old snapshot replace a new one', async () => {
     const { client, worker } = setup()
     const old = client.pages()

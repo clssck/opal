@@ -175,11 +175,12 @@ async function handle(req: WorkerRequest): Promise<void> {
   try {
     await requestHandlers[req.type](req as never)
   } catch (err) {
-    respondError(req.id, {
-      code: 'request-failed',
-      message: err instanceof Error ? err.message : String(err),
-    })
+    respondError(req.id, requestFailure(err))
   }
+}
+
+function requestFailure(err: unknown): WorkerResponseError {
+  return { code: 'request-failed', message: err instanceof Error ? err.message : String(err) }
 }
 
 async function handleInit(req: RequestOf<'init'>): Promise<void> {
@@ -241,11 +242,39 @@ async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
   await respondFromDb(req.id, [], taskItems)
 }
 
+// The vault-wide snapshot is the longest uninterruptible read here. Every change
+// makes each open dataview ask again, so requests pile up. Defer the build one
+// task, so queries already delivered (search) answer first and the requests that
+// arrive meanwhile share one build, which is at least as fresh as any of them.
+let pageBatch: { ready: typeof dbReady; ids: number[] } | undefined
+
 async function handlePages(req: RequestOf<'pages'>): Promise<void> {
-  const db = await dbReady
+  const ready = dbReady
+  if (pageBatch?.ready === ready) {
+    pageBatch.ids.push(req.id)
+    return
+  }
+  const ids: number[] = []
+  pageBatch = { ready, ids }
+  const tick = Promise.withResolvers<void>()
+  setTimeout(tick.resolve, 0)
+  await tick.promise
+  // A vault switch can start another batch before this timer fires.
+  if (pageBatch?.ready === ready) pageBatch = undefined
+  try {
+    respond(req.id, await pageSnapshot(ready), ids)
+  } catch (err) {
+    const failure = requestFailure(err)
+    respondError(req.id, failure)
+    for (const id of ids) respondError(id, failure)
+  }
+}
+
+async function pageSnapshot(ready: typeof dbReady): Promise<PageSnapshot> {
+  const db = await ready
+  if (ready !== dbReady) return { pages: [], reusable: false }
   const root = currentRoot
-  if (!db?.isOpen() || !root)
-    return respond(req.id, { pages: [], reusable: false } satisfies PageSnapshot)
+  if (!db?.isOpen() || !root) return { pages: [], reusable: false }
 
   const token = indexToken
   const revision = indexRevision
@@ -264,10 +293,10 @@ async function handlePages(req: RequestOf<'pages'>): Promise<void> {
   // Even a missing CSV may appear without a Markdown index change.
   const csv = await csvSnapshots(db, root, sources, current)
   for (const page of csv) notes.push(page)
-  respond(req.id, {
+  return {
     pages: sameVault() ? notes : [],
     reusable: sources.length === 0 && current(),
-  } satisfies PageSnapshot)
+  }
 }
 
 async function handleComplete(req: RequestOf<'complete'>): Promise<void> {
@@ -1218,8 +1247,14 @@ function nullableString(value: unknown): string | undefined {
   return undefined
 }
 
-function respond(id: number, result: unknown): void {
-  const message: WorkerResponse = { type: 'response', id, ok: true, result }
+function respond(id: number, result: unknown, shared?: number[]): void {
+  const message: WorkerResponse = {
+    type: 'response',
+    id,
+    ok: true,
+    result,
+    ...(shared?.length && { shared }),
+  }
   ctx.postMessage(message)
 }
 function respondError(id: number, error: WorkerResponseError): void {

@@ -144,6 +144,27 @@ it('refreshes pages, tasks, FTS and backlinks on same-stat edits, folder moves a
   expect(await client.backlinks('Archive/Bravo.md')).toEqual([])
 })
 
+it('answers page requests that overlap an edit with one snapshot that includes it', async () => {
+  const fs = new MemoryFileSystem({ 'Source.md': before, 'Alpha.md': '', 'Bravo.md': '' })
+  await client.init(fs.root, vaultId)
+  const first = client.pages()
+  const edit = client.update('Source.md', after)
+  // The edit invalidates the client's in-flight request, so this one is separate.
+  const second = client.pages()
+  const [a, b] = await Promise.all([first, second, edit])
+  for (const pages of [a, b]) {
+    expect(pages.find((page) => page.path === 'Source.md')).toMatchObject({ fields: { rating: 2 } })
+  }
+})
+
+it('never returns the next vault to a queued page request', async () => {
+  await client.init(new MemoryFileSystem({ 'Old.md': before }).root, vaultId)
+  const pending = client.pages()
+  await client.init(new MemoryFileSystem({ 'New.md': after }).root, `${vaultId}-new`)
+  expect(await pending).toEqual([])
+  expect(await client.pages()).toMatchObject([{ path: 'New.md' }])
+})
+
 function holdRead() {
   const started = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()

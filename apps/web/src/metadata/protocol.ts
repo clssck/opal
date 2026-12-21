@@ -37,7 +37,8 @@ export interface WorkerResponseError {
 }
 
 export type WorkerResponse =
-  | { type: 'response'; id: number; ok: true; result: unknown }
+  // `shared` lists further requests answered by the same result, sent once.
+  | { type: 'response'; id: number; ok: true; result: unknown; shared?: number[] }
   | { type: 'response'; id: number; ok: false; error: WorkerResponseError }
 
 export function cancelledInitError(

@@ -207,6 +207,9 @@ export class MetadataClient {
 
     if (msg.type === 'response' && 'id' in msg && typeof msg.id === 'number') {
       this.handleResponse(msg.id, msg)
+      if ('shared' in msg && Array.isArray(msg.shared)) {
+        for (const id of msg.shared) if (typeof id === 'number') this.handleResponse(id, msg)
+      }
       return
     }
 
