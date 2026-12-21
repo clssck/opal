@@ -143,18 +143,19 @@ async function withObsidian(
       const page = workspace()!
       const errors: Error[] = []
       context.on('weberror', (event) => errors.push(event.error()))
-      await expect(page.locator(`.nav-file-title[data-path="${readyPath}"]`)).toBeVisible({
-        timeout: 60_000,
-      })
+      // On large vaults the first-run prompt can block workspace creation.
       // Only this fresh profile and our own staged plugin are in scope.
       const trust = page.getByRole('button', {
         name: 'Trust author and enable plugins',
         exact: true,
       })
       const ribbon = page.locator('.workspace-ribbon [aria-label="Open Opal canvas"]')
-      const vaultMs = performance.now() - start
       await expect(trust.or(ribbon).first()).toBeVisible({ timeout: 60_000 })
       if (await trust.isVisible()) await trust.click()
+      await expect(page.locator(`.nav-file-title[data-path="${readyPath}"]`)).toBeVisible({
+        timeout: 60_000,
+      })
+      const vaultMs = performance.now() - start
       await expect(ribbon).toBeVisible({ timeout: 60_000 })
       await use(page, { vaultMs, pluginMs: performance.now() - start })
       expect(errors).toEqual([])
