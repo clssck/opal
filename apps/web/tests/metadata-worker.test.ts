@@ -300,6 +300,59 @@ function numberedNotes(count: number, special?: Record<number, string>): Record<
   )
 }
 
+// Make every batch consume a full time slice. Start the competing operation
+// at the yield, before the next batch can run, without wall-clock sleeps.
+function atReadYield() {
+  let clock = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => (clock += 20))
+  const yielded = Promise.withResolvers<void>()
+  const post = MessagePort.prototype.postMessage
+  vi.spyOn(MessagePort.prototype, 'postMessage').mockImplementationOnce(function (
+    this: MessagePort,
+    message: unknown,
+  ) {
+    post.call(this, message)
+    yielded.resolve()
+  })
+  return yielded.promise
+}
+
+it('answers search during a bulk read and retries across a live edit without mixing revisions', async () => {
+  const fs = new MemoryFileSystem(numberedNotes(520, { 0: before, 256: after, 519: before }))
+  await client.init(fs.root, vaultId)
+  await client.remove('n-0128.md')
+  const yielded = atReadYield()
+  let finished = false
+  const pending = client.pages().then((rows) => {
+    finished = true
+    return rows
+  })
+  await yielded
+  expect(await client.search('indigo')).toMatchObject([{ path: 'n-0256.md' }])
+  expect(finished).toBe(false)
+  const tasks = client.tasks()
+  await client.update('n-0000.md', after)
+  const pages = await pending
+  expect(pages).toHaveLength(519)
+  const expected = [
+    { path: 'n-0000.md', checked: true },
+    { path: 'n-0256.md', checked: true },
+    { path: 'n-0519.md', checked: false },
+  ]
+  expect(pages.flatMap((page) => page.tasks)).toMatchObject(expected)
+  expect(await tasks).toMatchObject(expected)
+})
+
+it('abandons a suspended task scan on vault switch', async () => {
+  await client.init(new MemoryFileSystem(numberedNotes(300, { 0: before })).root, vaultId)
+  const yielded = atReadYield()
+  const pending = client.tasks()
+  await yielded
+  await client.init(new MemoryFileSystem({ 'Other.md': after }).root, `${vaultId}-other`)
+  expect(await pending).toEqual([])
+  expect(await client.tasks()).toMatchObject([{ path: 'Other.md' }])
+})
+
 it('stores notes in vault order even when later reads finish first', async () => {
   const fs = new MemoryFileSystem(numberedNotes(60))
   const gate = holdRead()

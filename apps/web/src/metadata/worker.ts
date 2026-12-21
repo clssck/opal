@@ -242,13 +242,14 @@ async function handleGraph(req: RequestOf<'graph'>): Promise<void> {
 }
 
 async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
-  await respondFromDb(req.id, [], taskItems)
+  const ready = dbReady
+  const db = await ready
+  const result = db?.isOpen() && ready === dbReady ? await readRows(db, false) : undefined
+  respond(req.id, result?.tasks ?? [])
 }
 
-// The vault-wide snapshot is the longest uninterruptible read here. Every change
-// makes each open dataview ask again, so requests pile up. Defer the build one
-// task, so queries already delivered (search) answer first and the requests that
-// arrive meanwhile share one build, which is at least as fresh as any of them.
+// Every change makes each open Dataview ask again. Coalesce requests delivered
+// together so they share the result and pay for one structured clone.
 let pageBatch: { ready: typeof dbReady; ids: number[] } | undefined
 
 async function handlePages(req: RequestOf<'pages'>): Promise<void> {
@@ -280,10 +281,13 @@ async function pageSnapshot(ready: typeof dbReady): Promise<PageSnapshot> {
   if (!db?.isOpen() || !root) return { pages: [], reusable: false }
 
   const token = indexToken
-  const revision = indexRevision
+  const rows = await readRows(db, true)
+  if (!rows) return { pages: [], reusable: false }
+  const { notes, revision } = rows
   const sameVault = () => indexToken === token && db.isOpen()
   const current = () => sameVault() && indexRevision === revision
-  const notes = pages(db)
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+  notes.sort((a, b) => collator.compare(a.path, b.path))
   const sources: string[][] = []
   for (const row of db.selectObjects(
     'SELECT path, csv_sources FROM notes WHERE csv_sources IS NOT NULL',
@@ -1086,40 +1090,63 @@ function graph(db: Database, mode: GraphMode): GraphData {
   )
 }
 
-function taskItems(db: Database): TaskItem[] {
-  if (!db.isOpen()) return []
+// Bound each synchronous SQLite read. Finish all statements before handing the
+// worker back to interactive requests: a message can write, pause or close SQLite.
+const SCAN_SIZE = 256
+type NoteRange = [number, number]
 
   const out: TaskItem[] = []
   for (const items of loadTasksByPath(db).values()) {
     for (const task of items) out.push(task)
   }
-  return out
 }
 
-function pages(db: Database): DvPage[] {
-  if (!db.isOpen()) return []
+interface VaultRows {
+  notes: DvPage[]
+  tasks: TaskItem[]
+  revision: number
+}
 
   const tags = loadTagsByPath(db)
   const tasks = loadTasksByPath(db)
   const rows = db.selectObjects(
     'SELECT path, fields, frontmatter, ctime, mtime, size, dv_meta FROM notes',
   )
-  return rows
-    .map((row) => {
-      const path = stringValue(row.path)
-      const metadata = jsonObject(row.dv_meta)
-      return {
-        ...dataviewPage(path, jsonObject(row.fields), tags.get(path) ?? [], tasks.get(path) ?? []),
-        ctime: numberValue(row.ctime),
-        mtime: numberValue(row.mtime),
-        size: numberValue(row.size),
-        frontmatter: row.frontmatter === null ? undefined : jsonObject(row.frontmatter),
-        outlinks: metadata.outlinks as DvPage['outlinks'],
-        lists: metadata.lists as DvPage['lists'],
-        inline: metadata.inline as DvPage['inline'],
-      }
-    })
-    .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }))
+  if (!includePages) return result
+  pageRead = { token: indexToken, revision: indexRevision, result }
+  return result.finally(() => {
+    if (pageRead?.result === result) pageRead = undefined
+  })
+}
+
+function readPages(db: Database, notes: DvPage[], range: NoteRange): Map<string, DvPage> {
+  const byPath = new Map<string, DvPage>()
+  for (const row of db.selectObjects(
+    'SELECT path, fields, frontmatter, ctime, mtime, size, dv_meta FROM notes WHERE id BETWEEN ? AND ? ORDER BY id',
+    range,
+  )) {
+    const path = stringValue(row.path)
+    const metadata = jsonObject(row.dv_meta)
+    const page = dataviewPage(path, jsonObject(row.fields), [], [])
+    page.ctime = numberValue(row.ctime)
+    page.mtime = numberValue(row.mtime)
+    page.size = numberValue(row.size)
+    page.frontmatter = row.frontmatter === null ? undefined : jsonObject(row.frontmatter)
+    page.outlinks = metadata.outlinks as DvPage['outlinks']
+    page.lists = metadata.lists as DvPage['lists']
+    page.inline = metadata.inline as DvPage['inline']
+    byPath.set(path, page)
+    notes.push(page)
+  }
+  // Drive both joins from the bounded notes range, never scan the child table per batch.
+  for (const row of db.selectObjects(
+    `SELECT t.path, t.tag FROM notes n CROSS JOIN tags t ON t.path = n.path
+     WHERE n.id BETWEEN ? AND ? ORDER BY n.id, t.rowid`,
+    range,
+  )) {
+    byPath.get(stringValue(row.path))!.tags.push(stringValue(row.tag))
+  }
+  return byPath
 }
 
 function notePaths(db: Database): string[] {
@@ -1138,38 +1165,20 @@ function noteTitles(db: Database): { path: string; title: string }[] {
 
 function loadTagsByPath(db: Database): Map<string, string[]> {
   const rows = db.selectObjects(
-    `SELECT t.path, t.tag
-     FROM tags t JOIN notes n ON n.path = t.path
-     ORDER BY n.id, t.rowid`,
-  ) as Row[]
-  const out = new Map<string, string[]>()
-  for (const row of rows) {
-    const path = stringValue(row.path)
-    const arr = out.get(path)
-    if (arr) arr.push(stringValue(row.tag))
-    else out.set(path, [stringValue(row.tag)])
-  }
-  return out
-}
-
-function loadTasksByPath(db: Database): Map<string, TaskItem[]> {
-  const rows = db.selectObjects(
     `SELECT t.path, t.line, t.checked, t.status, t.text, t.raw, t.due, t.done,
             t.scheduled, t.start, t.created, t.recurring, t.priority, t.tags,
             t.marker, t.cancelled, t.reminder, t.task_id, t.depends_on,
             t.on_completion, t.heading, t.block_link, t.source, t.parent_line,
             t.is_sub_item, t.bullets
-     FROM tasks t JOIN notes n ON n.path = t.path
-     ORDER BY n.id, t.line, t.rowid`,
+     FROM notes n CROSS JOIN tasks t ON t.path = n.path
+     WHERE n.id BETWEEN ? AND ? ORDER BY n.id, t.line, t.rowid`,
+    range,
   ) as Row[]
-  const out = new Map<string, TaskItem[]>()
   for (const row of rows) {
     const task = taskFromRow(row)
-    const arr = out.get(task.path)
-    if (arr) arr.push(task)
-    else out.set(task.path, [task])
+    tasks.push(task)
+    pages?.get(task.path)!.tasks.push(task)
   }
-  return out
 }
 
 function taskFromRow(row: Row): TaskItem {
