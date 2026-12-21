@@ -163,6 +163,12 @@ export class NativeFolders {
     return this.templateSettings
   }
 
+  /** A new object, so an open configuration dialog refuses to overwrite it. */
+  replaceSettings(settings: TemplateSettings) {
+    this.templateSettings = readTemplateSettings(settings)
+    this.persist()
+  }
+
   setEnabled(enabled: boolean) {
     this.enabled = enabled
     this.waypoint.setEnabled(enabled)

@@ -12,6 +12,13 @@ import {
   TaskPlanner,
   taskTogglePatch,
 } from '@opal/core/planner'
+import {
+  describePreferences,
+  parsePreferences,
+  PREFERENCES_PATH,
+  type PortablePreferences,
+  serializePreferences,
+} from '@opal/core/preferences'
 import { folderHome, projectHome } from '@opal/core/project'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from '@opal/core/snippets'
 import {
@@ -31,6 +38,7 @@ import {
   templateFiles,
   templateFor,
   type TemplateContext,
+  type TemplateSettings,
 } from '@opal/core/templates'
 import {
   findHeadingLine,
@@ -4227,6 +4235,106 @@ export async function configureFolderTemplates(): Promise<void> {
   if (!settings || !isCurrent()) return
   templateSettingsEpoch += 1
   updateSessionPreferences((preferences) => ({ ...preferences, templates: settings }))
+}
+
+// ---- Portable preferences ----------------------------------------------
+
+// Reads and writes can span permission prompts and vault switches. Settings from one
+// vault must never land in another, or in a vault that is being released.
+function preferencesGuard(): () => void {
+  const currentAdapter = adapter
+  const currentOwnership = ownership
+  const generation = sessionGeneration
+  if (!currentAdapter || !currentOwnership || !workspace.session)
+    throw new Error('Open a vault first.')
+  return () => {
+    if (
+      adapter !== currentAdapter ||
+      ownership !== currentOwnership ||
+      generation !== sessionGeneration ||
+      ownershipReleasing
+    )
+      throw new Error('The vault changed. Try again.')
+  }
+}
+
+async function preferencesPermission(currentAdapter: VaultAdapter): Promise<void> {
+  if (
+    currentAdapter.kind === 'fsa' &&
+    (await currentAdapter.root.queryPermission({ mode: 'readwrite' })) !== 'granted'
+  )
+    throw new Error('Write permission is unavailable.')
+}
+
+export async function savePreferencesToVault(): Promise<string> {
+  const assertCurrent = preferencesGuard()
+  const currentAdapter = adapter!
+  if (workspace.editorMutationFrozen) throw new Error('The vault is read-only right now.')
+  await ownership!.whenActive()
+  assertCurrent()
+  await preferencesPermission(currentAdapter)
+  assertCurrent()
+  const session = workspace.session!
+  const settings = planner()?.settings ?? readPlannerSettings(session.preferences.planner)
+  const templates = session.preferences.templates ?? defaultTemplateSettings
+  const stat = await currentAdapter.stat(PREFERENCES_PATH)
+  assertCurrent()
+  if (stat === null) {
+    // A file created since the check is another author's data: create never overwrites it.
+    await currentAdapter.create(PREFERENCES_PATH, serializePreferences(settings, templates, null))
+    if (!patchCreatedEntry(PREFERENCES_PATH, 'file')) await restartVaultDiscovery()
+  } else {
+    // Only replace a previous Opal preferences file, and only if it is unchanged since read.
+    const { content, stat: read } = await currentAdapter.read(PREFERENCES_PATH)
+    assertCurrent()
+    await currentAdapter.write(
+      PREFERENCES_PATH,
+      serializePreferences(settings, templates, content),
+      read,
+    )
+  }
+  return `Saved ${PREFERENCES_PATH} to the vault.`
+}
+
+/** Returns null when the user declines to replace the local settings. */
+export async function loadPreferencesFromVault(
+  confirm: (preferences: PortablePreferences) => Promise<boolean>,
+): Promise<string | null> {
+  const assertCurrent = preferencesGuard()
+  const currentAdapter = adapter!
+  await ownership!.whenActive()
+  assertCurrent()
+  if ((await currentAdapter.stat(PREFERENCES_PATH)) === null)
+    throw new Error(`${PREFERENCES_PATH} was not found in this vault.`)
+  const { content } = await currentAdapter.read(PREFERENCES_PATH)
+  assertCurrent()
+  const preferences = parsePreferences(content)
+  if (!(await confirm(preferences))) return null
+  assertCurrent()
+  const instance = planner()
+  const session = workspace.session
+  if (!instance || !session) throw new Error('Settings are not ready yet.')
+  const previous = { planner: instance.settings, templates: session.preferences.templates }
+  const apply = (next: { planner: PlannerSettings; templates?: TemplateSettings }) => {
+    instance.replaceSettings(next.planner)
+    templateSettingsEpoch += 1
+    updateSessionPreferences((current) => ({
+      ...current,
+      planner: instance.settings,
+      templates: next.templates,
+    }))
+  }
+  apply(preferences)
+  try {
+    await flushSessionPersistence()
+  } catch (error) {
+    // Rules this device cannot keep would vanish on reload; do not leave them half-applied.
+    if (adapter === currentAdapter && instance === planner()) apply(previous)
+    throw new Error(
+      `Could not load the settings because this device could not store them: ${errMsg(error)}`,
+    )
+  }
+  return `Loaded ${describePreferences(preferences)} from ${PREFERENCES_PATH}.`
 }
 
 async function requestFolderChild(parent: string, project: boolean): Promise<void> {

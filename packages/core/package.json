@@ -18,6 +18,8 @@
     "./planner": "./src/planner/index.ts",
     "./planner/model": "./src/planner/model.ts",
     "./planner.css": "./src/planner/index.css",
+    "./preferences": "./src/preferences.ts",
+    "./preferences-ui": "./src/preferences-ui.ts",
     "./planner/query.css": "./src/planner/query.css",
     "./project": "./src/project.ts",
     "./snippets": "./src/snippets.ts",

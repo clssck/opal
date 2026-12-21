@@ -25,6 +25,7 @@ export class TaskPlanner {
   private readonly listeners = new Set<(state: PlannerState) => void>()
   private readonly mounts = new Set<() => void>()
   private readonly host: PlannerHost
+  private readonly persist: PlannerHost['save']
   private timer?: number
   private overlay?: HTMLElement
   private alarms: { time: number; key: string; task: TaskItem }[] = []
@@ -32,6 +33,7 @@ export class TaskPlanner {
 
   constructor(host: PlannerHost, settings?: unknown) {
     this.snapshot = { tasks: undefined, today: localDay(), settings: readPlannerSettings(settings) }
+    this.persist = (value) => host.save(value)
     this.host = {
       ...host,
       edit: (task, patch) =>
@@ -51,6 +53,21 @@ export class TaskPlanner {
 
   get settings(): PlannerSettings {
     return this.snapshot.settings
+  }
+
+  /** Replace statuses and saved filters from a trusted action, keeping local global query. */
+  replaceSettings({ statuses, filters }: Pick<PlannerSettings, 'statuses' | 'filters'>): void {
+    if (this.destroyed) throw new Error('Tasks & Calendar is closed.')
+    validateStatuses(statuses)
+    const settings = readPlannerSettings({
+      statuses,
+      filters,
+      globalQuery: this.settings.globalQuery,
+    })
+    this.persist(settings)
+    this.snapshot = { ...this.snapshot, settings }
+    if (this.enabled) this.setTasks(this.raw, this.snapshot.error)
+    else this.publish()
   }
   get state(): PlannerState {
     return this.snapshot

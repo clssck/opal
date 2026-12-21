@@ -245,6 +245,10 @@ export class NativeTasks {
     return this.storedSettings ?? this.planner.settings
   }
 
+  replaceSettings(settings: Pick<PlannerSettings, 'statuses' | 'filters'>) {
+    this.planner.replaceSettings(settings)
+  }
+
   private get active() {
     return this.running && this.enabled
   }

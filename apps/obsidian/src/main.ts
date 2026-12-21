@@ -8,6 +8,15 @@ import {
   type ModuleSettings,
   readModules,
 } from '@opal/core/modules'
+import {
+  describePreferences,
+  parsePreferences,
+  type PortablePreferences,
+  PREFERENCES_HELP,
+  PREFERENCES_PATH,
+  serializePreferences,
+} from '@opal/core/preferences'
+import { confirmPreferences } from '@opal/core/preferences-ui'
 import { renderDiagram } from '@opal/diagrams'
 import { render } from '@solidjs/web'
 import {
@@ -34,6 +43,19 @@ import { registerToolbar } from './toolbar'
 import { createUniqueFile } from './vault'
 import { Writing } from './writing'
 
+type ConfirmPreferences = (preferences: PortablePreferences) => Promise<boolean>
+
+async function confirmInPage(preferences: PortablePreferences) {
+  const doc = activeDocument
+  const root = doc.createElement('div')
+  doc.body.append(root)
+  try {
+    return await confirmPreferences(root, preferences)
+  } finally {
+    root.remove()
+  }
+}
+
 export default class OpalPlugin extends Plugin {
   private moduleSettings = readModules(undefined)
   private writing!: Writing
@@ -42,7 +64,8 @@ export default class OpalPlugin extends Plugin {
   private folders!: NativeFolders
   private toc!: NativeToc
   private refreshToolbar!: () => void
-  private settingsWrites = Promise.resolve()
+  private settingsWrites = Promise.resolve(true)
+  private portableBusy = false
   private running = false
   private canvasRibbon?: HTMLElement
   private canvasPicker?: CanvasPicker
@@ -122,6 +145,10 @@ export default class OpalPlugin extends Plugin {
         this.writing,
         this.tasks,
         this.folders,
+        {
+          save: () => this.runPortable(() => this.savePortablePreferences()),
+          load: () => this.runPortable(() => this.loadPortablePreferences()),
+        },
       ),
     )
 
@@ -199,6 +226,11 @@ export default class OpalPlugin extends Plugin {
   }
 
   private persistSettings() {
+    void this.storeSettings()
+  }
+
+  /** Resolves false, after telling the user, when the data could not be stored. */
+  private storeSettings() {
     const data = {
       modules: this.moduleSettings,
       writing: this.writing.settings,
@@ -207,9 +239,61 @@ export default class OpalPlugin extends Plugin {
     }
     this.settingsWrites = this.settingsWrites
       .then(() => this.saveData(data))
+      .then(() => true)
       .catch(() => {
         new Notice('Could not save your Opal settings.')
+        return false
       })
+    return this.settingsWrites
+  }
+
+  private async runPortable(action: () => Promise<string | null>) {
+    if (this.portableBusy || !this.running) return
+    this.portableBusy = true
+    try {
+      const message = await action()
+      if (message) new Notice(message)
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : String(error))
+    } finally {
+      this.portableBusy = false
+    }
+  }
+
+  async savePortablePreferences() {
+    const { vault } = this.app
+    const { adapter } = vault
+    const statuses = this.tasks.settings
+    const templates = this.folders.settings
+    if (!(await adapter.exists(PREFERENCES_PATH))) {
+      // Exclusive: a file created since the check belongs to someone else.
+      await vault.create(PREFERENCES_PATH, serializePreferences(statuses, templates, null))
+    } else {
+      // Replace only a previous Opal file, validated against the content actually replaced.
+      await adapter.process(PREFERENCES_PATH, (previous) =>
+        serializePreferences(statuses, templates, previous),
+      )
+    }
+    return `Saved ${PREFERENCES_PATH} to the vault.`
+  }
+
+  /** Returns null when the user declines to replace the local settings. */
+  async loadPortablePreferences(confirm: ConfirmPreferences = confirmInPage) {
+    const { adapter } = this.app.vault
+    if (!(await adapter.exists(PREFERENCES_PATH)))
+      throw new Error(`${PREFERENCES_PATH} was not found in this vault.`)
+    const preferences = parsePreferences(await adapter.read(PREFERENCES_PATH))
+    if (!(await confirm(preferences)) || !this.running) return null
+    const previous = { planner: this.tasks.settings, templates: this.folders.settings }
+    this.tasks.replaceSettings(preferences.planner)
+    this.folders.replaceSettings(preferences.templates)
+    if (!(await this.storeSettings())) {
+      // Do not keep rules this device could not store: they would vanish on restart.
+      this.tasks.replaceSettings(previous.planner)
+      this.folders.replaceSettings(previous.templates)
+      throw new Error('Could not load the settings because they could not be saved.')
+    }
+    return `Loaded ${describePreferences(preferences)} from ${PREFERENCES_PATH}.`
   }
 
   private refreshCanvases(enabled: boolean) {
@@ -309,6 +393,7 @@ class OpalSettingsTab extends PluginSettingTab {
     private readonly writing: Writing,
     private readonly tasks: NativeTasks,
     private readonly folders: NativeFolders,
+    private readonly portable: { save: () => Promise<void>; load: () => Promise<void> },
   ) {
     super(plugin.app, plugin)
   }
@@ -333,5 +418,15 @@ class OpalSettingsTab extends PluginSettingTab {
           }),
         )
     }
+    new Setting(this.containerEl).setName('Portable preferences').setHeading()
+    new Setting(this.containerEl)
+      .setName('Statuses, saved filters and template rules')
+      .setDesc(PREFERENCES_HELP)
+      .addButton((button) =>
+        button.setButtonText('Save to vault').onClick(() => void this.portable.save()),
+      )
+      .addButton((button) =>
+        button.setButtonText('Load from vault').onClick(() => void this.portable.load()),
+      )
   }
 }

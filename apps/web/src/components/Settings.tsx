@@ -1,4 +1,6 @@
 import { modules, WORD_COMPLETION_SOURCES } from '@opal/core/modules'
+import { PREFERENCES_HELP } from '@opal/core/preferences'
+import { confirmPreferences } from '@opal/core/preferences-ui'
 import type { JSX } from '@solidjs/web'
 import { type Component, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { X } from '~/icons/lucide'
@@ -19,8 +21,10 @@ import {
   configureFolderTemplates,
   forgetVaultOnThisDevice,
   getTaskPlanner,
+  loadPreferencesFromVault,
   openSnippetsFile,
   resetSettings,
+  savePreferencesToVault,
   setFlavor,
   setOverlay,
   setSetting,
@@ -124,6 +128,28 @@ export const Settings: Component = () => {
   let privacyInProgress = false
   const [privacyBusy, setPrivacyBusy] = createSignal(false)
   const [privacyError, setPrivacyError] = createSignal<string | null>(null)
+  let preferencesInProgress = false
+  const [preferencesBusy, setPreferencesBusy] = createSignal(false)
+  const [preferencesResult, setPreferencesResult] = createSignal<{
+    ok: boolean
+    text: string
+  } | null>(null)
+
+  const runPreferencesAction = async (task: () => Promise<string | null>): Promise<void> => {
+    if (preferencesInProgress) return
+    preferencesInProgress = true
+    setPreferencesBusy(true)
+    setPreferencesResult(null)
+    try {
+      const text = await task()
+      setPreferencesResult(text === null ? null : { ok: true, text })
+    } catch (err) {
+      setPreferencesResult({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      preferencesInProgress = false
+      setPreferencesBusy(false)
+    }
+  }
 
   const updateBounds = (next: SettingsWindowBounds): void => {
     currentBounds = next
@@ -324,6 +350,57 @@ export const Settings: Component = () => {
               <p class='settings-error' role='alert'>
                 {privacyError()}
               </p>
+            </Show>
+          </SettingsSection>
+
+          <SettingsSection title='Portable preferences'>
+            <p class='settings-help' id='portable-preferences-help'>
+              {PREFERENCES_HELP}
+            </p>
+            <div class='settings-actions'>
+              <Button
+                variant='secondary'
+                aria-describedby='portable-preferences-help'
+                disabled={
+                  state.status !== 'ready' ||
+                  state.editorMutationFrozen ||
+                  preferencesBusy() ||
+                  privacyBusy()
+                }
+                onClick={() => void runPreferencesAction(savePreferencesToVault)}
+              >
+                Save to vault
+              </Button>
+              <Button
+                variant='secondary'
+                aria-describedby='portable-preferences-help'
+                disabled={
+                  state.status !== 'ready' ||
+                  state.editorMutationFrozen ||
+                  preferencesBusy() ||
+                  privacyBusy()
+                }
+                onClick={() =>
+                  void runPreferencesAction(() =>
+                    loadPreferencesFromVault((preferences) =>
+                      confirmPreferences(document.body, preferences),
+                    ),
+                  )
+                }
+              >
+                Load from vault
+              </Button>
+            </div>
+            <Show when={preferencesResult()}>
+              {(result) => (
+                <p
+                  class={result().ok ? 'settings-help' : 'settings-error'}
+                  role={result().ok ? 'status' : 'alert'}
+                  data-preferences-result={result().ok ? 'ok' : 'error'}
+                >
+                  {result().text}
+                </p>
+              )}
             </Show>
           </SettingsSection>
 
