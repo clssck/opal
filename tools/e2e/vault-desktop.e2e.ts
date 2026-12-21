@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CDPSession, Page } from '@playwright/test'
 import { expect, test } from './obsidian'
@@ -46,12 +46,98 @@ interface Waited {
   state: State
 }
 
+type FileStat = { mtime: number; ctime: number; size: number }
+
 interface AppHandle {
+  loadLocalStorage(key: string): unknown
   vault: {
+    cachedRead(file: { path: string }): Promise<string>
+    getFileByPath(path: string): { stat: FileStat } | null
     on(event: 'modify', callback: (file: { path: string }) => void): unknown
     offref(ref: unknown): void
   }
-  workspace: { openLinkText(path: string, from: string): Promise<void> }
+  workspace: {
+    openLinkText(path: string, from: string): Promise<void>
+    requestSaveLayout(): { run(): Promise<void> | void }
+  }
+  plugins: {
+    disablePlugin(id: string): Promise<void>
+    enablePlugin(id: string): Promise<void>
+  }
+}
+
+interface DesktopWindow {
+  app: AppHandle
+  opalNoteReads: Set<string>
+}
+
+// A rendered dashboard can precede both the word scan and the last batch of
+// writes. Check committed records through a separate read-only connection.
+async function persisted(page: Page, edited: string, noteCount: number) {
+  const name = await page.evaluate(() => {
+    const id = (window as unknown as DesktopWindow).app.loadLocalStorage('opal-index-id')
+    if (typeof id !== 'string') throw new Error('Missing Opal index id')
+    return `opal-index-${id}`
+  })
+  const snapshot = () =>
+    page.evaluate(
+      async ({ name, edited }) => {
+        if (!(await indexedDB.databases()).some((db) => db.name === name)) return
+        const { app } = window as unknown as DesktopWindow
+        const { stat } = app.vault.getFileByPath(edited)!
+        const read = <T>(req: IDBRequest<T>) => {
+          const { promise, resolve, reject } = Promise.withResolvers<T>()
+          req.onsuccess = () => resolve(req.result)
+          req.onerror = () => reject(req.error)
+          return promise
+        }
+        const db = await read(indexedDB.open(name))
+        try {
+          const stores = ['pages', 'words']
+          const tx = db.transaction(stores)
+          return await Promise.all(
+            stores.map(async (store) => {
+              const records = tx.objectStore(store)
+              const [count, last] = await Promise.all([
+                read(records.count()),
+                read<FileStat | undefined>(records.get(edited)),
+              ])
+              const current =
+                last?.mtime === stat.mtime && last.ctime === stat.ctime && last.size === stat.size
+              return { count, current }
+            }),
+          )
+        } finally {
+          db.close()
+        }
+      },
+      { name, edited },
+    )
+  const complete = { count: noteCount + 1, current: true } // plus Dashboard.md
+  await expect.poll(snapshot, { timeout: 60_000 }).toEqual([complete, complete])
+  return name
+}
+
+// Install before either index can start reading. Ignore Obsidian's own search
+// and metadata reads; an offline edit below is a positive control for the probe.
+function observeReads(database: string) {
+  const state = window as unknown as DesktopWindow
+  const open = indexedDB.open.bind(indexedDB)
+  indexedDB.open = (name, version) => {
+    if (name === database) {
+      indexedDB.open = open
+      const { vault } = state.app
+      const read = vault.cachedRead.bind(vault)
+      state.opalNoteReads = new Set<string>()
+      vault.cachedRead = (file) => {
+        if (file.path.startsWith('notes/') && new Error().stack?.includes('plugin:opal:')) {
+          state.opalNoteReads.add(file.path)
+        }
+        return read(file)
+      }
+    }
+    return open(name, version)
+  }
 }
 
 // Measures in the renderer so Playwright's polling cadence is not part of the
@@ -175,7 +261,7 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
     const open = (path: string) =>
       obsidian.evaluate((path) => {
         // Obsidian exposes its App on window; Playwright cannot import its types.
-        const { app } = window as unknown as { app: AppHandle }
+        const { app } = window as unknown as DesktopWindow
         return app.workspace.openLinkText(path, '')
       }, path)
     const reopenMs: number[] = []
@@ -229,7 +315,7 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
       expect(content).not.toBe(mutated.content)
       // Register before writing so even an immediate filesystem event is timed.
       const watch = await obsidian.evaluateHandle((path) => {
-        const { app } = window as unknown as { app: AppHandle }
+        const { app } = window as unknown as DesktopWindow
         let detected: number | undefined
         const ref = app.vault.on('modify', (file) => {
           if (file.path === path) detected ??= Date.now()
@@ -256,6 +342,66 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
     }
 
     const heapAfter = await heap(cdp)
+
+    // Restore the open dashboard, not the last full-text search. Both indexes
+    // can start before a click, so time the entire renderer reload to the
+    // correct, stable dashboard, separately from the cold click-to-result.
+    if (await input.isVisible()) await input.fill('')
+    await open('Dashboard.md')
+    await obsidian.evaluate(() => {
+      const { app } = window as unknown as DesktopWindow
+      return app.workspace.requestSaveLayout().run()
+    })
+    const database = await persisted(obsidian, mutated.path, count)
+    await obsidian.addInitScript(observeReads, database)
+    const noteReads = () => [...(window as unknown as DesktopWindow).opalNoteReads]
+    const reloadStart = Date.now()
+    await obsidian.reload({ waitUntil: 'domcontentloaded' })
+    const rendererReloadToDashboardMs = await settled(
+      obsidian,
+      { kind: 'dataview', ranks, notes: String(count) },
+      reloadStart,
+    )
+    const warmHeap = await heap(cdp)
+    const warmReads = await obsidian.evaluate(noteReads)
+    expect(warmReads).toEqual([])
+
+    // Keep this out of warm timings. Suspend only Opal while the host observes
+    // an edit and a deletion, then verify only the edited note needs a read.
+    await open(notes[1].path)
+    await obsidian.evaluate(() => {
+      const { app } = window as unknown as DesktopWindow
+      return app.plugins.disablePlugin('opal')
+    })
+    const changed = notes[0]
+    const rank = String(count + 1000 + rounds)
+    const content = changed.content.replace('\nrank: 0\n', `\nrank: ${rank}\n`)
+    await writeFile(join(vault, changed.path), content)
+    await unlink(join(vault, target))
+    await obsidian.waitForFunction(
+      ({ path, size, target }) => {
+        const { vault } = (window as unknown as DesktopWindow).app
+        return vault.getFileByPath(path)?.stat.size === size && !vault.getFileByPath(target)
+      },
+      { path: changed.path, size: Buffer.byteLength(content), target },
+      { timeout: 30_000 },
+    )
+    await obsidian.evaluate(() => {
+      const { app, opalNoteReads } = window as unknown as DesktopWindow
+      opalNoteReads.clear()
+      return app.plugins.enablePlugin('opal')
+    })
+    const offlineRanks = [rank, ...ranks.filter((r) => r !== '0' && r !== String(count - 1))]
+    const reopenStart = Date.now()
+    await open('Dashboard.md')
+    await settled(
+      obsidian,
+      { kind: 'dataview', ranks: offlineRanks, notes: String(count - 1) },
+      reopenStart,
+    )
+    await persisted(obsidian, changed.path, count - 1)
+    expect(await obsidian.evaluate(noteReads)).toEqual([changed.path])
+
     const metrics = {
       notes: count,
       rounds,
@@ -269,6 +415,11 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
       writeToModifyMs: summary(detectionMs),
       modifyToDashboardMs: summary(refreshMs),
       heap: { ready: heapReady, indexed: heapIndexed, after: heapAfter },
+      warmRestart: {
+        rendererReloadToDashboardMs,
+        heapIndexed: warmHeap,
+        notePathsRead: warmReads.length,
+      },
     }
     const json = JSON.stringify(metrics, null, 2)
     console.log(`[opal-stress] ${json}`)
@@ -280,6 +431,8 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
       heapReady.usedBytes,
       heapIndexed.usedBytes,
       heapAfter.usedBytes,
+      rendererReloadToDashboardMs,
+      warmHeap.usedBytes,
     ]) {
       expect(value).toBeGreaterThan(0)
       expect(Number.isFinite(value)).toBe(true)
