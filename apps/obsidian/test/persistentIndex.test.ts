@@ -179,6 +179,30 @@ test('an editor buffer beats a delayed restore but is never persisted as disk st
   expect(vault.reads).toEqual([])
 })
 
+test.each([0, 1])(
+  'a stat change during shared read %i cannot stamp old text as current',
+  async (offset) => {
+    const { add, start, vault } = fixture()
+    const notes = [add('First.md', '- [ ] peach'), add('Second.md', '- [ ] peach')]
+    const release = vault.holdRead(notes[0].path)
+    const cold = start()
+    await vi.runAllTimersAsync()
+    const changed = notes[offset]
+    // The host updates the TFile before dispatching its modify event.
+    changed.text = '- [ ] apple'
+    changed.stat.mtime++
+    release()
+    await vi.runAllTimersAsync()
+    expect(cold.snapshots.at(-1)?.[offset].tasks[0].text).toBe('apple')
+    cold.stop()
+    const warm = start()
+    await vi.runAllTimersAsync()
+    expect(warm.snapshots.at(-1)?.[offset].tasks[0].text).toBe('apple')
+    expect(await warm.model.complete([], 'ap', 5)).toEqual(['apple'])
+    expect(vault.reads).toEqual([])
+  },
+)
+
 test('same-stamp events and stop/restart invalidate in-flight restores of both indexes', async () => {
   const { add, start, pages, words, vault } = fixture()
   const note = add('Note.md', '- [ ] yellow')

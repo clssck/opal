@@ -24,7 +24,9 @@ type Store = (typeof STORES)[number]
 const BATCH = 256
 const MAX_PENDING = 4096
 const WRITE_DELAY_MS = 50
-const STALL_MS = 1000
+// Large vaults can keep the renderer busy for several seconds during startup.
+// A blocked open still fails immediately via onblocked.
+const STALL_MS = 5000
 
 function openDatabase(factory: IDBFactory, name: string, closed: () => boolean) {
   const { promise, resolve } = Promise.withResolvers<IDBDatabase | undefined>()
@@ -112,14 +114,14 @@ class Table implements IndexCache {
   private writing?: Promise<void>
 
   constructor(
-    private readonly database: Promise<IDBDatabase | undefined>,
+    private readonly database: () => Promise<IDBDatabase | undefined>,
     private readonly name: Store,
   ) {}
 
   async load(accept: (records: CacheRecord[]) => boolean) {
-    await this.flush()
+    if (this.writing || this.pending.size) await this.flush()
     if (this.stopped) return
-    const db = await this.database
+    const db = await this.database()
     if (!db) return this.disable()
     let after: string | undefined
     while (!this.stopped) {
@@ -171,7 +173,7 @@ class Table implements IndexCache {
   }
 
   private async drain() {
-    const db = await this.database
+    const db = await this.database()
     if (!db) this.disable()
     while (db && this.pending.size) {
       const ok = await transact(db, this.name, 'readwrite', (store) => {
@@ -206,16 +208,27 @@ export function createIndexCache(
     const id = typeof saved === 'string' && UUID.test(saved) ? saved : crypto.randomUUID()
     if (id !== saved) app.saveLocalStorage(ID_KEY, id)
     let closed = false
-    const db = openDatabase(factory, `opal-index-${id}`, () => closed)
-    const pages = new Table(db, 'pages')
-    const words = new Table(db, 'words')
+    // Indexes start after layout readiness. Don't spend the open deadline
+    // waiting for Obsidian to finish booting (or open unused stores).
+    let db: Promise<IDBDatabase | undefined> | undefined
+    const database = () => {
+      if (db) return db
+      try {
+        db = openDatabase(factory, `opal-index-${id}`, () => closed)
+      } catch {
+        db = Promise.resolve(undefined)
+      }
+      return db
+    }
+    const pages = new Table(database, 'pages')
+    const words = new Table(database, 'words')
     return {
       pages,
       words,
       close() {
         if (closed) return
         closed = true
-        void Promise.all([db, pages.close(), words.close()]).then(([connection]) => {
+        void Promise.all([pages.close(), words.close(), db]).then(([, , connection]) => {
           connection?.close()
         })
       },

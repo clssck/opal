@@ -19,7 +19,9 @@ const LOOKAHEAD_LIMIT = READ_AHEAD * 8
 // Word completion and Dataview walk the same vault at startup, at slightly
 // different rates. Hand the other scan the disk read, not an editor buffer or
 // a parsed entry. Bound the backlog if one feature stalls on a slow file.
-type ReadWindow = Map<TFile, { path: string; text: Promise<string> }>
+type Stamp = Omit<CacheRecord, 'data'>
+type DiskRead = Stamp & { text: Promise<string | undefined> }
+type ReadWindow = Map<TFile, DiskRead>
 const coldScans = new WeakMap<Vault, Set<ReadWindow>>()
 const MAX_SHARED_FILES = 4096
 const MAX_SHARED_BYTES_PER_FILE = 4096
@@ -46,10 +48,7 @@ export abstract class VaultIndex<T> {
   private speculativeReads = 0
   // Reads started early. A live event for the file discards its entry, so a
   // consumed read is never older than the last event that touched the file.
-  private readonly prefetched = new Map<
-    TFile,
-    { path: string; text: Promise<string | undefined> }
-  >()
+  private readonly prefetched: ReadWindow = new Map()
   private indexed?: MapIterator<TFile>
   private dirty = false
   // Entry count at which a partial scan may next publish; live changes reset it.
@@ -120,7 +119,7 @@ export abstract class VaultIndex<T> {
     this.scheduleUpdate(0)
   }
 
-  private matches(file: TFile, record: CacheRecord) {
+  private matches(file: TFile, record: Stamp) {
     const stat = file.stat
     return (
       stat &&
@@ -158,20 +157,27 @@ export abstract class VaultIndex<T> {
     this.incoming.clear()
   }
 
-  private readFile(file: TFile): Promise<string> {
+  private readFile(file: TFile): DiskRead {
     const shared = this.incoming.get(file)
     if (shared) {
       this.incoming.delete(file)
-      if (shared.path === file.path) return shared.text
+      if (shared.path === file.path && (!file.stat || this.matches(file, shared))) return shared
     }
-    const text = this.vault.cachedRead(file)
-    if (this.scans && this.scans.size > 1 && (file.stat?.size ?? 0) <= MAX_SHARED_BYTES_PER_FILE) {
+    // TFile and its stat can both mutate before a read (including a prefetch)
+    // resolves. Carry the original revision across both scans.
+    const read = {
+      path: file.path,
+      mtime: file.stat?.mtime,
+      ctime: file.stat?.ctime,
+      size: file.stat?.size,
+      text: this.vault.cachedRead(file).catch(() => undefined),
+    }
+    if (this.scans && this.scans.size > 1 && (read.size ?? 0) <= MAX_SHARED_BYTES_PER_FILE) {
       for (const other of this.scans) {
-        if (other !== this.incoming && other.size < MAX_SHARED_FILES)
-          other.set(file, { path: file.path, text })
+        if (other !== this.incoming && other.size < MAX_SHARED_FILES) other.set(file, read)
       }
     }
-    return text
+    return read
   }
 
   private cancelRetry(file: TFile) {
@@ -260,26 +266,18 @@ export abstract class VaultIndex<T> {
   private startRead(file: TFile) {
     // Invalidating a pending result doesn't cancel Obsidian's disk read.
     this.speculativeReads++
-    this.prefetched.set(file, {
-      path: file.path,
-      text: this.readFile(file).then(
-        (text) => {
-          this.speculativeReads--
-          return text
-        },
-        () => {
-          this.speculativeReads--
-          return undefined
-        },
-      ),
+    const read = this.readFile(file)
+    this.prefetched.set(file, read)
+    void read.text.then(() => {
+      this.speculativeReads--
     })
   }
 
   // The read is reused only if no event and no move touched the file since it began.
-  private takeRead(file: TFile, path: string): Promise<string | undefined> {
+  private takeRead(file: TFile, path: string): DiskRead {
     const ahead = this.prefetched.get(file)
     this.prefetched.delete(file)
-    return ahead?.path === path ? ahead.text : this.readFile(file).catch(() => undefined)
+    return ahead?.path === path ? ahead : this.readFile(file)
   }
 
   // Start the reads the loop below is about to need, up to the window size.
@@ -425,10 +423,13 @@ export abstract class VaultIndex<T> {
         // Keep the last good revision while the read is retried.
         const read = this.takeRead(file, path)
         this.readAhead()
-        text = await read
+        text = await read.text
         unreadable = text === undefined
         if (generation !== this.generation) return
-        if (file.path !== path && typeof this.pending.get(file) !== 'string')
+        if (
+          (file.path !== path || (file.stat && !this.matches(file, read))) &&
+          typeof this.pending.get(file) !== 'string'
+        )
           this.pending.set(file, true)
         const pending = this.pending.get(file)
         if ((pending !== undefined && pending !== false) || this.vault.getFileByPath(path) !== file)

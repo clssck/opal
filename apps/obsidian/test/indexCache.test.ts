@@ -47,12 +47,28 @@ test('a malformed device ID cannot address another vault and its replacement sur
   const second = device('shared')
   for (const app of [first, second, first]) {
     const cache = createIndexCache(app)
+    void cache?.pages.load(() => true)
     request.onerror?.()
     cache?.close()
   }
   expect(names[0]).toMatch(/^opal-index-[0-9a-f-]{36}$/)
   expect(names[0]).not.toBe(names[1])
   expect(names[0]).toBe(names[2])
+})
+
+test('a slow host startup does not consume the cache open deadline', async () => {
+  const { names, request, close } = opening()
+  const cache = createIndexCache(device())!
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(names).toEqual([])
+  const loading = cache.pages.load(() => true)
+  await vi.advanceTimersByTimeAsync(1500)
+  request.onsuccess?.()
+  await loading
+  expect(close).not.toHaveBeenCalled()
+  cache.close()
+  await vi.runAllTimersAsync()
+  expect(close).toHaveBeenCalledTimes(1)
 })
 
 test.each(['blocked', 'error', 'timeout', 'unload'])(
@@ -65,7 +81,7 @@ test.each(['blocked', 'error', 'timeout', 'unload'])(
     const loading = Promise.all([cache.pages.load(accept), cache.words.load(accept)])
     if (reason === 'blocked') request.onblocked?.()
     if (reason === 'error') request.onerror?.()
-    if (reason === 'timeout') await vi.advanceTimersByTimeAsync(2000)
+    if (reason === 'timeout') await vi.advanceTimersByTimeAsync(6000)
     if (reason === 'unload') {
       cache.close()
       request.onupgradeneeded?.()
