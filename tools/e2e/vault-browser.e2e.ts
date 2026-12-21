@@ -65,6 +65,59 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
   expect(index.total).toBe(count + 1)
   const indexedBytes = await heap()
   const searchMs: number[] = []
+  // Use one renderer clock from input through the first frame with the hit.
+  // The outer Playwright timer also includes filling the field and the CDP round trip.
+  const timings = await page.evaluateHandle(
+    async ({ store, needle }) => {
+      // The live store belongs to the Vite page, not the Playwright process.
+      const { getMetadata } = await import(store)
+      const client: { search: (query: string, limit?: number) => Promise<unknown> } = getMetadata()
+      const original = client.search
+      let input = 0
+      let sent = 0
+      let received = 0
+      const capture = (event: Event) => {
+        if (event.target instanceof HTMLInputElement && event.target.value === needle) {
+          input = performance.now()
+          sent = received = 0
+        }
+      }
+      document.addEventListener('input', capture, true)
+      client.search = function (query, limit) {
+        const start = performance.now()
+        const result = original.call(this, query, limit)
+        if (query === needle) {
+          sent = start
+          void result.then(
+            () => {
+              if (start === sent) received = performance.now()
+            },
+            () => {},
+          )
+        }
+        return result
+      }
+      return {
+        sample() {
+          if (!document.querySelector('.ov-search-item')?.textContent?.includes(needle))
+            return false
+          if (!input || sent < input || received < sent) throw new Error('Missing search milestone')
+          return {
+            inputToRequestMs: sent - input,
+            requestToResponseMs: received - sent,
+            responseToHitMs: performance.now() - received,
+          }
+        },
+        stop() {
+          client.search = original
+          document.removeEventListener('input', capture, true)
+        },
+      }
+    },
+    { store, needle },
+  )
+  const searchPhases = []
+  const openHitMs: number[] = []
   const dataviewMs: number[] = []
   const cells = page.locator('.dv-table tbody td')
   const name = `Note ${target.slice('notes/n-'.length, -3)}`

@@ -313,10 +313,25 @@ async function handleComplete(req: RequestOf<'complete'>): Promise<void> {
 }
 
 async function handleWarmWords(req: RequestOf<'warm-words'>): Promise<void> {
-  await respondFromDb(req.id, null, (db) => {
-    wordModelFor(db)
-    return null
-  })
+  const ready = dbReady
+  const db = await ready
+  if (db?.isOpen() && ready === dbReady && !wordModel) {
+    const model = await scanNotes(
+      db,
+      () => new NgramModel(),
+      (model, range) => {
+        for (const row of db.selectObjects(
+          'SELECT content FROM notes WHERE id BETWEEN ? AND ?',
+          range,
+        )) {
+          model.add(stringValue(row.content))
+        }
+      },
+    )
+    // An interactive completion may already have built the model during a yield.
+    if (model) wordModel ??= model
+  }
+  respond(req.id, null)
 }
 
 async function mutateDb(
@@ -1095,9 +1110,46 @@ function graph(db: Database, mode: GraphMode): GraphData {
 const SCAN_SIZE = 256
 type NoteRange = [number, number]
 
-  const out: TaskItem[] = []
-  for (const items of loadTasksByPath(db).values()) {
-    for (const task of items) out.push(task)
+async function scanNotes<T>(
+  db: Database,
+  create: () => T,
+  read: (result: T, range: NoteRange) => void,
+): Promise<T | undefined> {
+  const token = indexToken
+  const revision = indexRevision
+  let result = create()
+  let first = 1
+  let deadline = performance.now() + 8
+  const channel = new MessageChannel()
+  try {
+    for (;;) {
+      // The integer primary key is assigned by SQLite and can have holes after deletion.
+      const last = db.selectValue(
+        'SELECT id FROM notes WHERE id >= ? ORDER BY id LIMIT 1 OFFSET ?',
+        [first, SCAN_SIZE - 1],
+      )
+      const end = typeof last === 'number' ? last : Number.MAX_SAFE_INTEGER
+      read(result, [first, end])
+      if (end === Number.MAX_SAFE_INTEGER) return result
+      first = end + 1
+      if (performance.now() < deadline) continue
+      const turn = Promise.withResolvers<void>()
+      channel.port1.onmessage = () => turn.resolve()
+      channel.port2.postMessage(null)
+      await turn.promise
+      if (token !== indexToken || !db.isOpen()) return undefined
+      if (revision !== indexRevision) {
+        // Never combine two revisions. Under sustained writes complete a fresh
+        // snapshot in one turn instead of repeatedly discarding partial scans.
+        result = create()
+        read(result, [1, Number.MAX_SAFE_INTEGER])
+        return result
+      }
+      deadline = performance.now() + 8
+    }
+  } finally {
+    channel.port1.close()
+    channel.port2.close()
   }
 }
 
@@ -1107,10 +1159,20 @@ interface VaultRows {
   revision: number
 }
 
-  const tags = loadTagsByPath(db)
-  const tasks = loadTasksByPath(db)
-  const rows = db.selectObjects(
-    'SELECT path, fields, frontmatter, ctime, mtime, size, dv_meta FROM notes',
+let pageRead:
+  { token: number; revision: number; result: Promise<VaultRows | undefined> } | undefined
+
+function readRows(db: Database, includePages: boolean): Promise<VaultRows | undefined> {
+  // Planner and Dataview often arrive together. A page scan already decodes
+  // every task in note/line order, before Dataview sorts its pages by name.
+  if (pageRead?.token === indexToken && pageRead.revision === indexRevision) return pageRead.result
+  const result = scanNotes<VaultRows>(
+    db,
+    () => ({ notes: [], tasks: [], revision: indexRevision }),
+    (rows, range) => {
+      const byPath = includePages ? readPages(db, rows.notes, range) : undefined
+      readTasks(db, rows.tasks, range, byPath)
+    },
   )
   if (!includePages) return result
   pageRead = { token: indexToken, revision: indexRevision, result }
@@ -1163,13 +1225,25 @@ function noteTitles(db: Database): { path: string; title: string }[] {
   return notes
 }
 
-function loadTagsByPath(db: Database): Map<string, string[]> {
-  const rows = db.selectObjects(
-    `SELECT t.path, t.line, t.checked, t.status, t.text, t.raw, t.due, t.done,
-            t.scheduled, t.start, t.created, t.recurring, t.priority, t.tags,
-            t.marker, t.cancelled, t.reminder, t.task_id, t.depends_on,
-            t.on_completion, t.heading, t.block_link, t.source, t.parent_line,
-            t.is_sub_item, t.bullets
+function readTasks(
+  db: Database,
+  tasks: TaskItem[],
+  range: NoteRange,
+  pages?: Map<string, DvPage>,
+): void {
+  // Decode one string per task instead of crossing the WASM boundary for
+  // each of 26 columns. Keep nullable and JSON-encoded columns as stored.
+  const rows = db.selectValues(
+    `SELECT json_object(
+        'path', t.path, 'line', t.line, 'checked', t.checked, 'status', t.status,
+        'text', t.text, 'raw', t.raw, 'due', t.due, 'done', t.done,
+        'scheduled', t.scheduled, 'start', t.start, 'created', t.created,
+        'recurring', t.recurring, 'priority', t.priority, 'tags', t.tags,
+        'marker', t.marker, 'cancelled', t.cancelled, 'reminder', t.reminder,
+        'task_id', t.task_id, 'depends_on', t.depends_on, 'on_completion', t.on_completion,
+        'heading', t.heading, 'block_link', t.block_link, 'source', t.source,
+        'parent_line', t.parent_line, 'is_sub_item', t.is_sub_item, 'bullets', t.bullets
+      )
      FROM notes n CROSS JOIN tasks t ON t.path = n.path
      WHERE n.id BETWEEN ? AND ? ORDER BY n.id, t.line, t.rowid`,
     range,
