@@ -1173,9 +1173,9 @@ function loadTagsByPath(db: Database): Map<string, string[]> {
      FROM notes n CROSS JOIN tasks t ON t.path = n.path
      WHERE n.id BETWEEN ? AND ? ORDER BY n.id, t.line, t.rowid`,
     range,
-  ) as Row[]
+  )
   for (const row of rows) {
-    const task = taskFromRow(row)
+    const task = taskFromRow(JSON.parse(String(row)))
     tasks.push(task)
     pages?.get(task.path)!.tasks.push(task)
   }
