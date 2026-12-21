@@ -56,11 +56,14 @@
 .opal-canvas :is(.oc-toolbar, .oc-tools, .oc-footer, .oc-actions, .oc-panel-header, .oc-field) {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+}
+.opal-canvas :is(.oc-tools, .oc-footer, .oc-actions) {
+  gap: 2px;
 }
 .opal-canvas :is(.oc-toolbar, .oc-footer) {
   background: var(--oc-bg);
-  padding: 4px 7px;
+  padding: 4px 8px;
   z-index: 1;
 }
 .opal-canvas .oc-toolbar {
@@ -70,15 +73,43 @@
   overflow-x: auto;
   overscroll-behavior-inline: contain;
   scrollbar-width: thin;
+  scroll-padding-inline: 24px;
 }
 .opal-canvas .oc-tools {
   flex: 1;
+  /* Straight divider before Export; a border on the rounded button curved at its ends. */
+  padding-inline-end: 4px;
+  border-inline-end: 1px solid var(--oc-border);
 }
 .opal-canvas .oc-tools[inert] {
   opacity: 0.4;
 }
-.opal-canvas .oc-toolbar > .oc-button {
-  border-left: 1px solid var(--oc-border);
+/* Fade the clipped edge when a narrow pane scrolls its controls, so hidden tools read as reachable. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (animation-timeline: scroll()) {
+    .opal-canvas :is(.oc-tools, .oc-footer):not(:has(:focus-visible)) {
+      animation: oc-scroll-edges linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+  @keyframes oc-scroll-edges {
+    0% {
+      mask-image: linear-gradient(to left, transparent, #000 24px);
+    }
+    2%,
+    98% {
+      mask-image: linear-gradient(
+        to right,
+        transparent,
+        #000 24px,
+        #000 calc(100% - 24px),
+        transparent
+      );
+    }
+    100% {
+      mask-image: linear-gradient(to right, transparent, #000 24px);
+    }
+  }
 }
 .opal-canvas .oc-footer {
   border-top: 1px solid var(--oc-border);
@@ -113,10 +144,24 @@
     background: var(--oc-hover);
   }
 }
+.opal-canvas button.oc-button:enabled:active {
+  background: color-mix(in srgb, var(--oc-text) 12%, var(--oc-bg));
+}
+/* Pressed reads as a tinted fill with a quiet edge, leaving the solid 2px ring to mean focus. */
 .opal-canvas button.oc-button:is([aria-pressed='true'], [aria-expanded='true']) {
   color: var(--oc-accent);
-  background: color-mix(in srgb, var(--oc-accent) 15%, var(--oc-bg));
-  border-color: color-mix(in srgb, var(--oc-accent) 56%, transparent);
+  background: color-mix(in srgb, var(--oc-accent) 16%, var(--oc-bg));
+  border-color: color-mix(in srgb, var(--oc-accent) 32%, transparent);
+}
+@media (hover: hover) {
+  .opal-canvas button.oc-button:is([aria-pressed='true'], [aria-expanded='true']):enabled:hover {
+    background: color-mix(in srgb, var(--oc-accent) 24%, var(--oc-bg));
+  }
+}
+/* Zoom readout keeps its width as digits change. */
+.opal-canvas .oc-footer button.oc-button:not(:has(svg)) {
+  min-inline-size: 6ch;
+  font-variant-numeric: tabular-nums;
 }
 .opal-canvas .oc-status {
   margin-inline: auto;
@@ -125,8 +170,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--oc-muted);
-  text-transform: capitalize;
+}
+/* Sentence case: "1 selected", "Rectangle", "Read only". */
+.opal-canvas .oc-status::first-letter {
+  text-transform: uppercase;
 }
 .opal-canvas :is(.oc-panel, .oc-actions, .oc-notice, .oc-hint) {
   position: absolute;
@@ -134,7 +183,7 @@
   border: 1px solid var(--oc-border);
   border-radius: 10px;
   background: var(--oc-panel);
-  box-shadow: 0 4px 16px #0002;
+  box-shadow: var(--shadow-s, var(--shadow, 0 8px 24px rgb(0 0 0 / 0.22)));
 }
 .opal-canvas .oc-actions {
   padding: 4px;
@@ -171,21 +220,25 @@
   z-index: 4;
   display: flex;
   flex-direction: column;
-  top: calc(var(--oc-target) + 15px);
-  right: 7px;
-  width: min(336px, 100% - 14px);
-  max-height: calc(100% - var(--oc-target) - 24px);
+  /* 8px clear of the toolbar above and the footer below. */
+  top: calc(var(--oc-target) + 17px);
+  right: 8px;
+  width: min(336px, 100% - 16px);
+  max-height: calc(100% - 2 * (var(--oc-target) + 17px));
   color: var(--oc-text);
 }
 .opal-canvas .oc-panel-header {
-  padding: 5px 6px 5px 13px;
+  padding: 4px 4px 4px 12px;
   border-bottom: 1px solid var(--oc-border);
   justify-content: space-between;
+}
+.opal-canvas .oc-panel-header strong {
+  font-weight: 600;
 }
 .opal-canvas .oc-panel-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 12px;
@@ -207,13 +260,67 @@
   background-color: var(--oc-bg);
   min-height: var(--oc-target);
   padding: 5px 8px;
-  border-radius: 5px;
+  border-radius: 6px;
+}
+/* WebKit draws a native menulist that ignores height and padding; draw one chevron in every host. */
+.opal-canvas .oc-panel select:not([multiple]) {
+  appearance: none;
+  padding-inline-end: 26px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 14px center,
+    right 10px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) {
+  .opal-canvas .oc-panel select:not([multiple]) {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 8px;
+  }
+  .opal-canvas button.oc-button:is([aria-pressed='true'], [aria-expanded='true']) {
+    border-color: Highlight;
+  }
 }
 .opal-canvas .oc-panel button {
   cursor: pointer;
 }
+@media (hover: hover) {
+  .opal-canvas .oc-panel button:not(.oc-button):enabled:hover {
+    background-color: var(--oc-hover);
+  }
+}
 .opal-canvas .oc-field {
   justify-content: space-between;
+  min-height: var(--oc-target);
+}
+/* One control column, so swatches and menus share a right edge. */
+.opal-canvas .oc-field > :is(select, input[type='color']) {
+  inline-size: 112px;
+}
+.opal-canvas .oc-field > input[type='color'] {
+  padding: 4px;
+  cursor: pointer;
+}
+.opal-canvas .oc-field > input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.opal-canvas .oc-field > input[type='color']::-webkit-color-swatch {
+  border: 1px solid color-mix(in srgb, var(--oc-text) 24%, transparent);
+  border-radius: 3px;
+}
+.opal-canvas .oc-field > input[type='color']::-moz-color-swatch {
+  border: 1px solid color-mix(in srgb, var(--oc-text) 24%, transparent);
+  border-radius: 3px;
+}
+.opal-canvas .oc-field > input[type='checkbox'] {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--oc-accent);
 }
 .opal-canvas .oc-shape-list {
   display: grid;
