@@ -8,7 +8,9 @@ import { csvFields, inferOutlink, pageFields, serializeFile, type FileData } fro
 
 // A revision is immutable. Share its lookup tables, reverse links and lazily
 // typed values between queries without retaining a closed vault or editor.
-const snapshots = new WeakMap<readonly DvPage[], Snapshot>()
+let snapshots = new WeakMap<readonly DvPage[], Snapshot>()
+let snapshotZone = Settings.defaultZone
+let snapshotLocale = Settings.defaultLocale
 
 // Typing a page (dates, links, tasks) dominates a refresh, yet a published page
 // is immutable and an edit republishes every other page unchanged. Keep each
@@ -35,6 +37,13 @@ const fileMemos = new WeakMap<DataObject, FileMemo>()
 const csvMemos = new WeakMap<DvPage, Memo<DataObject[]>>()
 
 export function snapshotFor(pages: readonly DvPage[]): Snapshot {
+  // A later query can be the first to read file dates. Don't combine them
+  // with fields interpreted under a previous set of date defaults.
+  if (snapshotZone !== Settings.defaultZone || snapshotLocale !== Settings.defaultLocale) {
+    snapshots = new WeakMap()
+    snapshotZone = Settings.defaultZone
+    snapshotLocale = Settings.defaultLocale
+  }
   let snapshot = snapshots.get(pages)
   if (!snapshot) {
     snapshot = new Snapshot(pages)

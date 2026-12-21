@@ -51,13 +51,15 @@ function parseYamlText(value: string): DateTime | Duration | Link | null {
 const parsedText = new Map<string, DateTime | Duration | Link | null>()
 const PARSED_TEXT_LIMIT = 4096
 let parsedZone = Settings.defaultZone
+let parsedLocale = Settings.defaultLocale
 
 function cachedYamlText(value: string): DateTime | Duration | Link | null {
   // A scalar may contain an entire multiline document. Don't retain large values.
   if (value.length > 512) return parseYamlText(value)
-  if (parsedZone !== Settings.defaultZone) {
+  if (parsedZone !== Settings.defaultZone || parsedLocale !== Settings.defaultLocale) {
     parsedText.clear()
     parsedZone = Settings.defaultZone
+    parsedLocale = Settings.defaultLocale
   }
   let parsed = parsedText.get(value)
   if (parsed === undefined) {
