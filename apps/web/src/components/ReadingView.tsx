@@ -202,7 +202,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
       }
       return renderNoteHtml(
         source,
-        () => (disposed ? undefined : metadata?.pages()),
+        (mode) => (disposed ? undefined : metadata?.pages(mode)),
         hasDataview ? markQuery : undefined,
         tasks?.mark,
       ).then((result) => {

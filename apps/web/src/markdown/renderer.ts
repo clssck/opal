@@ -7,7 +7,7 @@ import footnote from 'markdown-it-footnote'
 import taskLists from 'markdown-it-task-lists'
 import texmath from 'markdown-it-texmath'
 import 'katex/dist/katex.min.css'
-import { DATAVIEW_INFO_RE, type DataviewPages, renderQuery } from '../dataview'
+import { DATAVIEW_INFO_RE, type DataviewPages, queryPageMode, renderQuery } from '../dataview'
 import type { EmbedMarker, TaskMarker } from '../dataview/render'
 import type { ResolveIndex } from '../metadata/resolve'
 import { highlightCodeBlock } from './codeBlock'
@@ -116,16 +116,19 @@ export async function renderNoteDocument(
   const parsed = parseDocument(body, deps, enabled, noteTasks)
   const inline = enabled ? collectInlineDataview(parsed.tokens) : []
   let pageList: readonly DvPage[] | null = null
-  if (
-    enabled &&
-    (inline.length ||
-      parsed.tokens.some(
-        (token) => token.type === 'fence' && DATAVIEW_INFO_RE.test(token.info.trim()),
-      ))
-  ) {
-    // All real inline and fenced constructs share a single note snapshot.
+  // One note snapshot serves every real inline and fenced construct: full as
+  // soon as any of them needs it, and always for inline values.
+  let mode: 'fields' | 'full' | undefined = inline.length ? 'full' : undefined
+  if (enabled && mode === undefined) {
+    for (const token of parsed.tokens) {
+      if (token.type !== 'fence' || !DATAVIEW_INFO_RE.test(token.info.trim())) continue
+      mode = queryPageMode(token.content)
+      if (mode === 'full') break
+    }
+  }
+  if (mode) {
     try {
-      pageList = (await (typeof pages === 'function' ? pages() : pages)) ?? null
+      pageList = (await (typeof pages === 'function' ? pages(mode) : pages)) ?? null
     } catch {
       // An unavailable vault index shouldn't suppress ordinary note content.
     }

@@ -4,8 +4,12 @@ import { type EmbedMarker, renderCell, renderError, renderResult, type TaskMarke
 
 export const DATAVIEW_INFO_RE = /^(?:opal-)?dataview$/i
 
+export { queryPageMode } from './queryPageMode'
+
 export type DataviewPages =
-  readonly DvPage[] | Promise<readonly DvPage[]> | (() => Promise<readonly DvPage[]> | undefined)
+  | readonly DvPage[]
+  | Promise<readonly DvPage[]>
+  | ((mode: 'fields' | 'full') => Promise<readonly DvPage[]> | undefined)
 
 const unavailable = 'The vault index is unavailable.'
 

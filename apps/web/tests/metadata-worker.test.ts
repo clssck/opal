@@ -233,6 +233,14 @@ it('does not replay stale file snapshots over concurrent edits, deletions or new
   await client.update('Added.md', 'also here')
   gate.release()
   await scan
+  const projected = await client.pages('fields')
+  expect(projected.map((page) => page.path)).toEqual([
+    'Added.md',
+    'Alpha.md',
+    'Bravo.md',
+    'Source.md',
+  ])
+  expect(projected.at(-1)?.fields.rating).toBe(2)
   expect((await client.pages()).map((page) => page.path)).toEqual([
     'Added.md',
     'Alpha.md',
@@ -367,6 +375,74 @@ it('answers search during a bulk read and retries across a live edit without mix
   expect(await tasks).toMatchObject(expected)
 })
 
+it('keeps field-only, full and planner reads distinct across edits and Markdown renames', async () => {
+  const name = 'Résumé 2.md'
+  const source = '---\nScore: 2\ntags: [field]\n---\nscore:: 3\nscore:: 4\n[[A]]\n- [ ] review'
+  const fs = new MemoryFileSystem({ 'Résumé 10.md': '', [name]: source })
+  await client.init(fs.root, vaultId)
+  const [light, full, tasks] = await Promise.all([
+    client.pages('fields'),
+    client.pages(),
+    client.tasks(),
+  ])
+  expect(light.map((page) => page.path)).toEqual([name, 'Résumé 10.md'])
+  expect(light).toEqual(
+    full.map(({ lists: _lists, outlinks: _links, ...rest }) => ({ ...rest, tasks: [] })),
+  )
+  expect(light[0]).toMatchObject({
+    frontmatter: { Score: 2 },
+    inline: { score: ['3', '4'] },
+    tags: ['field'],
+  })
+  expect(full[0].tasks).toEqual(tasks)
+  expect(tasks).toMatchObject([{ text: 'review' }])
+  await client.rename(name, 'A.md')
+  await client.update('A.md', 'field:: 42\n- [x] edited')
+  expect((await client.pages('fields'))[0]).toMatchObject({
+    path: 'A.md',
+    inline: { field: ['42'] },
+  })
+  expect((await client.pages())[0].tasks).toMatchObject([{ text: 'edited', checked: true }])
+})
+
+it('matches a cold field snapshot with stored rows and preserves creation time on reindex', async () => {
+  const name = 'Data 12.md'
+  const source =
+    '---\nowner: [[Team]]\ntags: [team/a, team/b]\n---\nstatus:: one\nstatus:: two\n#draft'
+  const fs = new MemoryFileSystem({ [name]: source, 'Data 2.md': before })
+  await client.init(fs.root, vaultId)
+  const initial = await client.pages('fields')
+  expect(initial.map((page) => page.path)).toEqual(['Data 2.md', name])
+  expect(initial[1].inline).toEqual({ status: ['one', 'two'] })
+  await client.init(fs.root, vaultId)
+  expect(await client.pages('fields')).toEqual(initial)
+  await client.update(name, after, { mtimeMs: initial[1].mtime! + 200, size: after.length })
+  expect((await client.pages('fields'))[1]).toMatchObject({
+    ctime: initial[1].ctime,
+    mtime: initial[1].mtime! + 200,
+    fields: { rating: 2 },
+  })
+})
+
+it('discards the first projection on writes before any dashboard is opened', async () => {
+  await client.init(new MemoryFileSystem({ 'Delete.md': before, 'Move.md': before }).root, vaultId)
+  await client.remove('Delete.md')
+  await client.rename('Move.md', 'Moved.md')
+  await client.update('Moved.md', after)
+  expect(await client.pages('fields')).toMatchObject([{ path: 'Moved.md', fields: { rating: 2 } }])
+})
+
+it('refreshes CSV paths for link resolution in field-only reads', async () => {
+  const fs = new MemoryFileSystem({
+    'Notes.md': '```dataview\nTABLE FROM csv("items.csv")\n```',
+    'items.csv': 'id,label\n1,Alpha',
+  })
+  await client.init(fs.root, vaultId)
+  expect((await client.pages('fields')).map((page) => page.path)).toEqual(['Notes.md', 'items.csv'])
+  fs.remove('items.csv')
+  expect((await client.pages('fields')).map((page) => page.path)).toEqual(['Notes.md'])
+})
+
 it('keeps CSV additions private to each request sharing a Markdown scan', async () => {
   const doc = '```dataview\nTABLE FROM csv("items.csv")\n```'
   const fs = new MemoryFileSystem({
@@ -403,6 +479,33 @@ it('updates cached basename resolution in insert order and rebuilds on deletion'
   expect(await client.backlinks('a/Target.md')).toEqual([])
   await client.remove('b/Target.md')
   expect(await client.backlinks('a/Target.md')).toHaveLength(1)
+})
+
+it('restarts field projections after a mid-scan edit without mixing revisions', async () => {
+  await client.init(new MemoryFileSystem(numberedNotes(300, { 0: before })).root, vaultId)
+  const yielded = atReadYield()
+  const pending = client.pages('fields')
+  const resume = await yielded
+  await client.update('n-0000.md', after)
+  resume()
+  expect((await pending)[0].fields.rating).toBe(2)
+  expect((await client.pages())[0].tasks).toMatchObject([{ text: 'indigo', checked: true }])
+})
+
+it('releases background reads when a field scan is superseded', async () => {
+  await client.init(new MemoryFileSystem(numberedNotes(300, { 0: before })).root, vaultId)
+  const yielded = atReadYield()
+  const fields = client.pages('fields')
+  const resume = await yielded
+  const tasks = client.tasks()
+  const warmup = client.warmWordModel()
+  await client.init(new MemoryFileSystem({ 'Other.md': after }).root, `${vaultId}-other`)
+  resume()
+  expect(await fields).toEqual([])
+  expect(await tasks).toEqual([])
+  await warmup
+  expect((await client.pages('fields')).map((page) => page.path)).toEqual(['Other.md'])
+  expect(await client.tasks()).toMatchObject([{ path: 'Other.md' }])
 })
 
 it('abandons a suspended task scan on vault switch', async () => {

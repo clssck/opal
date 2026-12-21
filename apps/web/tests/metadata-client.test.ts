@@ -107,6 +107,36 @@ describe('MetadataClient lifecycle', () => {
     await expect(client.pages()).rejects.toBeInstanceOf(MetadataDisposedError)
   })
 
+  it('shares field-only reads without letting projections poison full snapshots', async () => {
+    const { client, worker } = setup()
+    const projection = client.pages('fields')
+    expect(client.pages('fields')).toBe(projection)
+    const full = client.pages()
+    expect(full).not.toBe(projection)
+    worker.emit({
+      type: 'response',
+      id: 1,
+      ok: true,
+      result: { pages: [{ tasks: [] }], reusable: true },
+    })
+    expect(await client.pages('fields')).toBe(await projection)
+    expect(client.pages()).toBe(full)
+    worker.emit({ type: 'changed' })
+    const fresh = client.pages('fields')
+    worker.emit({
+      type: 'response',
+      id: 2,
+      ok: true,
+      result: { pages: [{ tasks: [{}] }], reusable: true },
+    })
+    expect(client.pages('fields')).toBe(fresh)
+    worker.emit({ type: 'response', id: 3, ok: true, result: { pages: [], reusable: true } })
+    expect(await fresh).toEqual([])
+    expect(await full).toEqual([{ tasks: [{}] }])
+    client.dispose()
+    await expect(client.pages('fields')).rejects.toBeInstanceOf(MetadataDisposedError)
+  })
+
   it('resolves every request a single response is shared with', async () => {
     const { client, worker } = setup()
     const first = client.pages()

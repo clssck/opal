@@ -33,7 +33,15 @@ import {
   type ParsedNote,
   refreshNote,
 } from './sqlite/writes'
-import type { Backlink, GraphData, GraphMode, IndexProgress, SearchHit, TagCount } from './types'
+import type {
+  Backlink,
+  FileMeta,
+  GraphData,
+  GraphMode,
+  IndexProgress,
+  SearchHit,
+  TagCount,
+} from './types'
 
 // `self` is DOM-typed because tsconfig pulls in both DOM and WebWorker libs;
 // narrow it to the worker scope so postMessage has the single-arg signature.
@@ -45,6 +53,11 @@ let purgeCutoffToken = 0
 let currentVaultId = ''
 let currentRoot: FileSystemDirectoryHandle | undefined
 let indexRevision = 0
+// A new vault already passes every field through this worker. Keep just the
+// serialized projection until the first dashboard asks, not the Markdown or
+// task trees. A warm index (including existing creation times) stays on SQLite.
+let initialFields: string[] | undefined
+const FIELD_BUFFER_CHARS = 16 * 1024 * 1024
 let opened: OpenedDb | null = null
 let paused = false
 
@@ -169,6 +182,7 @@ const requestHandlers = {
   graph: handleGraph,
   tasks: handleTasks,
   pages: handlePages,
+  'field-pages': handlePages,
   complete: handleComplete,
   'warm-words': handleWarmWords,
 } satisfies { [K in RequestType]: RequestHandler<K> }
@@ -244,29 +258,31 @@ async function handleGraph(req: RequestOf<'graph'>): Promise<void> {
 async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
   const ready = dbReady
   const db = await ready
-  const result = db?.isOpen() && ready === dbReady ? await readRows(db, false) : undefined
+  const result = db?.isOpen() && ready === dbReady ? await readRows(db, 'tasks') : undefined
   respond(req.id, result?.tasks ?? [])
 }
 
-// Every change makes each open Dataview ask again. Coalesce requests delivered
-// together so they share the result and pay for one structured clone.
-let pageBatch: { ready: typeof dbReady; ids: number[] } | undefined
+type PageRequest = RequestOf<'pages' | 'field-pages'>
 
-async function handlePages(req: RequestOf<'pages'>): Promise<void> {
+// Coalesce overlapping requests of the same kind without ever giving a
+// full query a projection missing task or list data.
+const pageBatches = new Map<PageRequest['type'], { ready: typeof dbReady; ids: number[] }>()
+
+async function handlePages(req: PageRequest): Promise<void> {
   const ready = dbReady
-  if (pageBatch?.ready === ready) {
-    pageBatch.ids.push(req.id)
+  const batch = pageBatches.get(req.type)
+  if (batch?.ready === ready) {
+    batch.ids.push(req.id)
     return
   }
   const ids: number[] = []
-  pageBatch = { ready, ids }
+  pageBatches.set(req.type, { ready, ids })
   const tick = Promise.withResolvers<void>()
   setTimeout(tick.resolve, 0)
   await tick.promise
-  // A vault switch can start another batch before this timer fires.
-  if (pageBatch?.ready === ready) pageBatch = undefined
+  if (pageBatches.get(req.type)?.ready === ready) pageBatches.delete(req.type)
   try {
-    respond(req.id, await pageSnapshot(ready), ids)
+    respond(req.id, await pageSnapshot(ready, req.type), ids)
   } catch (err) {
     const failure = requestFailure(err)
     respondError(req.id, failure)
@@ -274,27 +290,21 @@ async function handlePages(req: RequestOf<'pages'>): Promise<void> {
   }
 }
 
-async function pageSnapshot(ready: typeof dbReady): Promise<PageSnapshot> {
+async function pageSnapshot(
+  ready: typeof dbReady,
+  mode: PageRequest['type'],
+): Promise<PageSnapshot> {
   const db = await ready
   if (ready !== dbReady) return { pages: [], reusable: false }
   const root = currentRoot
   if (!db?.isOpen() || !root) return { pages: [], reusable: false }
 
   const token = indexToken
-  const rows = await readRows(db, true)
+  const rows = await readRows(db, mode)
   if (!rows) return { pages: [], reusable: false }
-  const { notes, revision } = rows
+  const { notes, revision, sources } = rows
   const sameVault = () => indexToken === token && db.isOpen()
   const current = () => sameVault() && indexRevision === revision
-  const sources: string[][] = []
-  for (const row of db.selectObjects(
-    'SELECT path, csv_sources FROM notes WHERE csv_sources IS NOT NULL',
-  )) {
-    for (const source of jsonStringArray(row.csv_sources)) {
-      const paths = localCsvPaths(source, stringValue(row.path))
-      if (paths.length) sources.push(paths)
-    }
-  }
   // Even a missing CSV may appear without a Markdown index change.
   const csv = await csvSnapshots(db, root, sources, current)
   // Concurrent snapshots share Markdown rows, not their live CSV reads.
@@ -371,6 +381,7 @@ async function purgeLocalIndexData(): Promise<void> {
 
 async function pauseDb(): Promise<void> {
   if (paused) return
+  initialFields = undefined
   indexToken++
   if (opened) {
     if (opened.db.isOpen()) opened.db.close()
@@ -401,6 +412,7 @@ async function reindexAll(
   onReady: (db: Database) => void,
 ): Promise<void> {
   const token = ++indexToken
+  initialFields = undefined
   wordModel = null
   const db = await openReindexDb(vaultId, token)
   if (cancelInitIfStale(id, token)) return
@@ -415,6 +427,7 @@ async function reindexAll(
 
   let total = 0
   let indexed = 0
+  let projection: string[] | undefined
   try {
     // A rename can move files the scan hasn't indexed yet. Only that case needs
     // a new walk: a live update or removal already supplies the complete change.
@@ -428,17 +441,26 @@ async function reindexAll(
       if (cancelInitIfStale(id, token)) return
       if (!walkedFiles) throw new Error('Metadata file scan did not complete.')
 
-      const plan = planReindex(walkedFiles, loadNoteKeys(db), total)
+      const existing = loadNoteKeys(db)
+      const plan = planReindex(walkedFiles, existing, total)
       if (cancelInitIfStale(id, token)) return
       // A note a live edit just added is absent from this pass's walk; keep it.
       const evict = plan.evict.filter((path) => !isLiveMutation(mutations, path))
       deleteNotePaths(db, evict)
       if (evict.length) emitChanged()
 
-      const pass = await parseAndApplyChangedNotes(db, plan, total, token, mutations)
+      const pass = await parseAndApplyChangedNotes(
+        db,
+        plan,
+        total,
+        token,
+        mutations,
+        existing.size === 0,
+      )
       if (cancelInitIfStale(id, token)) return
       if (pass === null) throw new Error('Metadata indexing did not complete.')
-      indexed = pass
+      indexed = pass.indexed
+      projection = mutations.paths.size || mutations.trees.length ? undefined : pass.projection
       if (!mutations.trees.length) break
     }
   } finally {
@@ -447,6 +469,12 @@ async function reindexAll(
 
   // Invalidate partial snapshots before progress and init consumers request the final one.
   emitChanged()
+  if (projection) {
+    initialFields = projection
+    setTimeout(() => {
+      if (token === indexToken) initialFields = undefined
+    }, 10_000)
+  }
   postProgress({ indexed, total, done: true })
   respond(id, { count: indexed })
 }
@@ -560,7 +588,10 @@ async function parseAndApplyChangedNotes(
   total: number,
   token: number,
   mutations: LiveMutations,
-): Promise<number | null> {
+  emptyIndex: boolean,
+): Promise<{ indexed: number; projection?: string[] } | null> {
+  let projection: string[] | undefined = emptyIndex ? [] : undefined
+  let remaining = FIELD_BUFFER_CHARS
   const pending: ParsedNote[] = []
   const unreadable: string[] = []
   let indexed = plan.indexed
@@ -579,8 +610,14 @@ async function parseAndApplyChangedNotes(
     if (token !== indexToken) return null
     const next = toRead[i + READ_AHEAD]
     if (next) ahead[slot] = parseWalkedFile(next)
-    if (note) pending.push(note)
-    else unreadable.push(toRead[i].path)
+    if (note) {
+      pending.push(note)
+      if (projection) {
+        const row = serializeFields(note)
+        if (!row || (remaining -= row.length) < 0) projection = undefined
+        else projection.push(row)
+      }
+    } else unreadable.push(toRead[i].path)
     indexed = advanceReindexProgress(indexed, total)
     if (pending.length >= WRITE_BATCH) {
       flushParsedNotes(db, pending, plan.newPaths, mutations)
@@ -595,7 +632,17 @@ async function parseAndApplyChangedNotes(
     deleteNotePaths(db, stale)
     emitChanged()
   }
-  return indexed
+  return { indexed, projection }
+}
+
+function serializeFields({ path, mtime, size, meta }: ParsedNote): string | undefined {
+  const { fields, tags, inline, frontmatter, csvSources } = meta
+  try {
+    return JSON.stringify({ path, mtime, size, fields, tags, inline, frontmatter, csvSources })
+  } catch {
+    // Use the ordinary stored representation for non-JSON YAML.
+    return undefined
+  }
 }
 
 async function parseWalkedFile(entry: WalkedFile): Promise<ParsedNote | null> {
@@ -1111,12 +1158,17 @@ function graph(db: Database, mode: GraphMode): GraphData {
 // Bound each synchronous SQLite read. Finish all statements before handing the
 // worker back to interactive requests: a message can write, pause or close SQLite.
 const SCAN_SIZE = 256
+// Planner reads and language-model warmup can otherwise keep the first
+// visible query queued behind a full vault of task text and note bodies.
+let fieldRead: Promise<VaultRows | undefined> | undefined
 type NoteRange = [number, number]
 
 async function scanNotes<T>(
   db: Database,
   create: () => T,
   read: (result: T, range: NoteRange) => void,
+  background = true,
+  denseCount?: number,
 ): Promise<T | undefined> {
   const token = indexToken
   const revision = indexRevision
@@ -1127,10 +1179,15 @@ async function scanNotes<T>(
   try {
     for (;;) {
       // The integer primary key is assigned by SQLite and can have holes after deletion.
-      const last = db.selectValue(
-        'SELECT id FROM notes WHERE id >= ? ORDER BY id LIMIT 1 OFFSET ?',
-        [first, SCAN_SIZE - 1],
-      )
+      const last =
+        denseCount === undefined
+          ? db.selectValue('SELECT id FROM notes WHERE id >= ? ORDER BY id LIMIT 1 OFFSET ?', [
+              first,
+              SCAN_SIZE - 1,
+            ])
+          : first + SCAN_SIZE - 1 <= denseCount
+            ? first + SCAN_SIZE - 1
+            : undefined
       const end = typeof last === 'number' ? last : Number.MAX_SAFE_INTEGER
       read(result, [first, end])
       if (end === Number.MAX_SAFE_INTEGER) return result
@@ -1140,6 +1197,7 @@ async function scanNotes<T>(
       channel.port1.onmessage = () => turn.resolve()
       channel.port2.postMessage(null)
       await turn.promise
+      if (fieldRead && background) await fieldRead.catch(() => undefined)
       if (token !== indexToken || !db.isOpen()) return undefined
       if (revision !== indexRevision) {
         // Never combine two revisions. Under sustained writes complete a fresh
@@ -1159,25 +1217,44 @@ async function scanNotes<T>(
 interface VaultRows {
   notes: DvPage[]
   tasks: TaskItem[]
+  sources: string[][]
   revision: number
 }
 
 let pageRead:
   { token: number; revision: number; result: Promise<VaultRows | undefined> } | undefined
 
-function readRows(db: Database, includePages: boolean): Promise<VaultRows | undefined> {
+function readRows(
+  db: Database,
+  mode: PageRequest['type'] | 'tasks',
+): Promise<VaultRows | undefined> {
   // Planner and Dataview often arrive together. A page scan already decodes
   // every task in note/line order, before Dataview sorts its pages by name.
-  if (pageRead?.token === indexToken && pageRead.revision === indexRevision) return pageRead.result
+  if (
+    mode !== 'field-pages' &&
+    pageRead?.token === indexToken &&
+    pageRead.revision === indexRevision
+  )
+    return pageRead.result
+  const projection = mode === 'field-pages' ? initialFields : undefined
+  if (projection) initialFields = undefined
+  const revision = indexRevision
   const result = scanNotes<VaultRows>(
     db,
-    () => ({ notes: [], tasks: [], revision: indexRevision }),
+    () => ({ notes: [], tasks: [], sources: [], revision: indexRevision }),
     (rows, range) => {
-      const byPath = includePages ? readPages(db, rows.notes, range) : undefined
-      readTasks(db, rows.tasks, range, byPath)
+      if (projection && revision === indexRevision) {
+        readInitialFields(projection, rows, range)
+        return
+      }
+      const byPath =
+        mode === 'tasks' ? undefined : readPages(db, rows, range, mode === 'field-pages')
+      if (mode !== 'field-pages') readTasks(db, rows.tasks, range, byPath)
     },
+    mode === 'tasks',
+    projection?.length,
   )
-  if (!includePages) return result
+  if (mode === 'tasks') return result
   const sorted = result.then((rows) => {
     if (rows) {
       const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -1185,30 +1262,72 @@ function readRows(db: Database, includePages: boolean): Promise<VaultRows | unde
     }
     return rows
   })
+  if (mode === 'field-pages') {
+    fieldRead = sorted
+    return sorted.finally(() => {
+      if (fieldRead === sorted) fieldRead = undefined
+    })
+  }
   pageRead = { token: indexToken, revision: indexRevision, result: sorted }
   return sorted.finally(() => {
     if (pageRead?.result === sorted) pageRead = undefined
   })
 }
 
-function readPages(db: Database, notes: DvPage[], range: NoteRange): Map<string, DvPage> {
+function readInitialFields(projection: string[], rows: VaultRows, [first, last]: NoteRange): void {
+  const end = Math.min(last, projection.length)
+  for (let i = first - 1; i < end; i++) {
+    const { path, mtime, size, fields, tags, inline, frontmatter, csvSources } = JSON.parse(
+      projection[i],
+    ) as Pick<ParsedNote, 'path' | 'mtime' | 'size'> &
+      Pick<FileMeta, 'fields' | 'tags' | 'inline' | 'frontmatter' | 'csvSources'>
+    const page = dataviewPage(path, fields, tags, [])
+    page.ctime = page.mtime = mtime
+    page.size = size
+    page.frontmatter = frontmatter ?? undefined
+    page.inline = inline
+    rows.notes.push(page)
+    addCsvSources(rows, csvSources, path)
+  }
+}
+
+function addCsvSources(rows: VaultRows, sources: string[], path: string): void {
+  for (const source of sources) {
+    const paths = localCsvPaths(source, path)
+    if (paths.length) rows.sources.push(paths)
+  }
+}
+
+function readPages(
+  db: Database,
+  rows: VaultRows,
+  range: NoteRange,
+  fieldsOnly: boolean,
+): Map<string, DvPage> {
   const byPath = new Map<string, DvPage>()
-  for (const row of db.selectObjects(
-    'SELECT path, fields, frontmatter, ctime, mtime, size, dv_meta FROM notes WHERE id BETWEEN ? AND ? ORDER BY id',
-    range,
-  )) {
+  const sql = fieldsOnly
+    ? `SELECT path, fields, frontmatter, ctime, mtime, size, csv_sources,
+              CASE WHEN json_valid(dv_meta) THEN json_extract(dv_meta, '$.inline') END AS inline
+         FROM notes WHERE id BETWEEN ? AND ? ORDER BY id`
+    : 'SELECT path, fields, frontmatter, ctime, mtime, size, csv_sources, dv_meta FROM notes WHERE id BETWEEN ? AND ? ORDER BY id'
+  for (const row of db.selectObjects(sql, range)) {
     const path = stringValue(row.path)
-    const metadata = jsonObject(row.dv_meta)
     const page = dataviewPage(path, jsonObject(row.fields), [], [])
     page.ctime = numberValue(row.ctime)
     page.mtime = numberValue(row.mtime)
     page.size = numberValue(row.size)
     page.frontmatter = row.frontmatter === null ? undefined : jsonObject(row.frontmatter)
-    page.outlinks = metadata.outlinks as DvPage['outlinks']
-    page.lists = metadata.lists as DvPage['lists']
-    page.inline = metadata.inline as DvPage['inline']
+    if (fieldsOnly) {
+      if (row.inline !== null) page.inline = jsonObject(row.inline) as DvPage['inline']
+    } else {
+      const metadata = jsonObject(row.dv_meta)
+      page.outlinks = metadata.outlinks as DvPage['outlinks']
+      page.lists = metadata.lists as DvPage['lists']
+      page.inline = metadata.inline as DvPage['inline']
+    }
+    if (row.csv_sources !== null) addCsvSources(rows, jsonStringArray(row.csv_sources), path)
     byPath.set(path, page)
-    notes.push(page)
+    rows.notes.push(page)
   }
   // Drive both joins from the bounded notes range, never scan the child table per batch.
   for (const row of db.selectObjects(
@@ -1222,7 +1341,9 @@ function readPages(db: Database, notes: DvPage[], range: NoteRange): Map<string,
 }
 
 function notePaths(db: Database): string[] {
-  const rows = db.selectObjects('SELECT path FROM notes ORDER BY id') as Row[]
+  // The unary + lets SQLite sort the narrow covering path index in ID
+  // order rather than paging every note body back in for a single backlink.
+  const rows = db.selectObjects('SELECT path FROM notes ORDER BY +id') as Row[]
   const paths: string[] = []
   for (const row of rows) paths.push(stringValue(row.path))
   return paths
@@ -1388,6 +1509,7 @@ function respondError(id: number, error: WorkerResponseError): void {
   ctx.postMessage(message)
 }
 function emitChanged(): void {
+  initialFields = undefined
   indexRevision++
   const message = { type: 'changed' }
   ctx.postMessage(message)

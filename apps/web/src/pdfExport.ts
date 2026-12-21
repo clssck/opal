@@ -226,7 +226,7 @@ export async function printNotePdf(input: PrintNotePdfInput): Promise<void> {
         ? { planner: getTaskPlanner(), statuses: plannerSettings().statuses }
         : false,
     },
-    () => getMetadata()?.pages(),
+    (mode) => getMetadata()?.pages(mode),
   )
 
   const iframe = document.createElement('iframe')

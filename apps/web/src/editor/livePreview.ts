@@ -37,6 +37,7 @@ import katex from 'katex'
 import {
   DATAVIEW_INFO_RE,
   inlineExpression,
+  queryPageMode,
   renderInlineExpression,
   renderInlineField,
   renderQuery,
@@ -354,6 +355,7 @@ class MathWidget extends WidgetType {
 }
 
 type DataviewIndex = Pick<MetadataClient, 'pages' | 'onChange'>
+type DataviewPageMode = 'fields' | 'full'
 
 // CodeMirror can reuse DOM across equivalent WidgetType instances. Tie the
 // subscription and request cancellation to the DOM, not the widget instance.
@@ -366,13 +368,14 @@ function watchDataviewPages(
   resolve: ResolveIndex,
   origin: string,
   render: (pages: readonly DvPage[] | null, markEmbed: EmbedMarker) => boolean,
+  mode: DataviewPageMode = 'full',
 ): void {
   const adapter = getAdapter()
   let revision = 0
   let embeds: DataviewEmbeds | undefined
   const refresh = async (): Promise<void> => {
     const current = ++revision
-    const pages = (await metadata?.pages().catch(() => null)) ?? null
+    const pages = (await metadata?.pages(mode).catch(() => null)) ?? null
     if (revision !== current || adapter !== getAdapter()) return
     const next = new DataviewEmbeds(adapter, resolve, origin)
     if (!render(pages, next.mark)) return
@@ -1586,6 +1589,7 @@ class DataviewWidget extends WidgetType {
     readonly owner: LivePreviewOwner,
     readonly from: number,
     readonly metadata: DataviewIndex | null,
+    readonly mode: DataviewPageMode,
     readonly editable: boolean,
     readonly resolve: ResolveIndex,
   ) {
@@ -1599,6 +1603,7 @@ class DataviewWidget extends WidgetType {
       other.owner.vaultId === this.owner.vaultId &&
       other.from === this.from &&
       other.metadata === this.metadata &&
+      other.mode === this.mode &&
       other.editable === this.editable &&
       other.resolve === this.resolve
     )
@@ -1636,23 +1641,34 @@ class DataviewWidget extends WidgetType {
     let rendered = ''
     let sort: DataviewTable | undefined
     const origin = this.owner.path
-    watchDataviewPages(div, view, this.metadata, this.resolve, origin, (pages, markEmbed) => {
-      const tasks = new DataviewTaskControls(!canWrite())
-      const html = DOMPurify.sanitize(renderQuery(this.query, pages, origin, tasks.mark, markEmbed))
-      if (html === rendered) return false
-      rendered = html
-      const focused = sort ? focusedDataviewHeader(div)?.cellIndex : undefined
-      const calendar = captureCalendarState(div)
-      div.innerHTML = html
-      tasks.mount(div, canWrite, this.owner.groupId)
-      mountCalendars(div, calendar)
-      const table = div.querySelector<HTMLTableElement>('.dv-table-scroll > table.dv-table')
-      if (table) {
-        sort ??= new DataviewTable()
-        sort.attach(table, focused)?.focus({ preventScroll: true })
-      }
-      return true
-    })
+    watchDataviewPages(
+      div,
+      view,
+      this.metadata,
+      this.resolve,
+      origin,
+      (pages, markEmbed) => {
+        const tasks = new DataviewTaskControls(!canWrite())
+        const html = DOMPurify.sanitize(
+          renderQuery(this.query, pages, origin, tasks.mark, markEmbed),
+        )
+        if (html === rendered) return false
+        rendered = html
+        const focused = sort ? focusedDataviewHeader(div)?.cellIndex : undefined
+        const calendar = captureCalendarState(div)
+        div.innerHTML = html
+        tasks.mount(div, canWrite, this.owner.groupId)
+        mountCalendars(div, calendar)
+        const table = div.querySelector<HTMLTableElement>('.dv-table-scroll > table.dv-table')
+        if (table) {
+          sort ??= new DataviewTable()
+          sort.attach(table, focused)?.focus({ preventScroll: true })
+        }
+
+        return true
+      },
+      this.mode,
+    )
     return div
   }
   destroy(dom: HTMLElement): void {
@@ -1799,6 +1815,24 @@ class MermaidWidget extends WidgetType {
   }
 }
 
+// One coherent snapshot per note: every mounted query, including offscreen
+// ones, requests the same projection. Inline values and any whole-note
+// candidate (tables, fields) need full pages.
+const pageModes = new WeakMap<CodeFenceRange[], DataviewPageMode>()
+
+function previewPageMode(doc: Text, ranges: CodeFenceRange[]): DataviewPageMode {
+  const cached = pageModes.get(ranges)
+  if (cached) return cached
+  const full =
+    hasInlineDataviewCandidate(docText(doc)) ||
+    ranges.some(
+      ({ preview }) => preview?.kind === 'dataview' && queryPageMode(preview.source) === 'full',
+    )
+  const mode = full ? 'full' : 'fields'
+  pageModes.set(ranges, mode)
+  return mode
+}
+
 function codeQueryRender(resolveOwner: LivePreviewOwnerResolver): Extension {
   return EditorView.decorations.compute(
     [
@@ -1819,7 +1853,8 @@ function codeQueryRender(resolveOwner: LivePreviewOwnerResolver): Extension {
       const editable = !editor.readOnly && editor.facet(EditorView.editable)
       const fm = planner ? frontmatterRange(editor) : null
       const decorations: Range<Decoration>[] = []
-      for (const range of collectCodeFenceRanges(editor)) {
+      const ranges = collectCodeFenceRanges(editor)
+      for (const range of ranges) {
         if (!range.preview || range.preview.kind === 'mermaid' || range.closeFrom === undefined)
           continue
         const { kind, source } = range.preview
@@ -1832,6 +1867,7 @@ function codeQueryRender(resolveOwner: LivePreviewOwnerResolver): Extension {
             owner,
             range.openFrom,
             dataviewMetadata(),
+            previewPageMode(editor.doc, ranges),
             editable,
             resolveIndexForTree(vaultTree()),
           )

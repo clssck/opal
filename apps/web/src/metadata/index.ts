@@ -10,6 +10,11 @@ import type {
 } from './protocol'
 import type { Backlink, GraphData, GraphMode, IndexProgress, SearchHit, TagCount } from './types'
 
+interface PageCache {
+  pending?: Promise<DvPage[]>
+  snapshot?: WeakRef<DvPage[]>
+}
+
 interface Pending {
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
@@ -47,8 +52,10 @@ export class MetadataClient {
   private readonly worker: Worker
   private seq = 0
   private readonly pending = new Map<number, Pending>()
-  private pendingPages?: Promise<DvPage[]>
-  private snapshot?: WeakRef<DvPage[]>
+  private readonly full: PageCache = {}
+  private readonly fields: PageCache = {}
+  private recentFields?: DvPage[]
+  private releaseFields?: Parameters<typeof clearTimeout>[0]
   private readonly progressCbs = new Set<(p: IndexProgress) => void>()
   private readonly changeCbs = new Set<() => void>()
   private readonly terminalErrorCbs = new Set<(error: MetadataClientError) => void>()
@@ -114,21 +121,32 @@ export class MetadataClient {
   tasks(): Promise<TaskItem[]> {
     return this.request<TaskItem[]>({ type: 'tasks' })
   }
-  pages(): Promise<DvPage[]> {
-    // Reusing the array also reuses Dataview's per-revision typed records.
-    // A closed dashboard must not pin the entire vault in the renderer.
-    const cached = this.snapshot?.deref()
-    if (cached) return Promise.resolve(cached)
-    if (this.pendingPages) return this.pendingPages
-    const request = this.request<PageSnapshot>({ type: 'pages' })
+  pages(mode: 'full' | 'fields' = 'full'): Promise<DvPage[]> {
+    // Opening a search hit unmounts the dashboard. Keep its narrow snapshot
+    // alive across brief navigation even when planner allocations trigger GC.
+    const cache = this[mode]
+    if (mode === 'fields') {
+      const fields = this.recentFields ?? cache.snapshot?.deref()
+      if (fields) {
+        this.retainFields(fields)
+        return Promise.resolve(fields)
+      }
+    }
+    const full = this.full.snapshot?.deref()
+    if (full) return Promise.resolve(full)
+    if (cache.pending) return cache.pending
+    const request = this.request<PageSnapshot>({ type: mode === 'full' ? 'pages' : 'field-pages' })
       .then(({ pages, reusable }) => {
-        if (reusable && this.pendingPages === request) this.snapshot = new WeakRef(pages)
+        if (reusable && cache.pending === request) {
+          cache.snapshot = new WeakRef(pages)
+          if (mode === 'fields') this.retainFields(pages)
+        }
         return pages
       })
       .finally(() => {
-        if (this.pendingPages === request) this.pendingPages = undefined
+        if (cache.pending === request) cache.pending = undefined
       })
-    this.pendingPages = request
+    cache.pending = request
     return request
   }
   /** Vault-wide word completions ranked by an n-gram model; see ./ngram. */
@@ -164,9 +182,19 @@ export class MetadataClient {
     this.failTerminal(new MetadataDisposedError())
   }
 
+  private retainFields(pages: DvPage[]): void {
+    this.recentFields = pages
+    clearTimeout(this.releaseFields)
+    this.releaseFields = setTimeout(() => {
+      this.recentFields = undefined
+    }, 10_000)
+  }
+
   private invalidatePages(): void {
-    this.snapshot = undefined
-    this.pendingPages = undefined
+    clearTimeout(this.releaseFields)
+    this.recentFields = undefined
+    this.full.snapshot = this.fields.snapshot = undefined
+    this.full.pending = this.fields.pending = undefined
   }
 
   private request<T>(msg: RequestMessage): Promise<T> {

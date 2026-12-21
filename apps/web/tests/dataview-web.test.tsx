@@ -24,7 +24,7 @@ import type { TFolder } from '../src/types'
 const query = '```opal-dataview\nLIST FROM #project\n```'
 const tableQuery = '```opal-dataview\nTABLE rating AS "Score" LIMIT 5\n```'
 const metadata = {
-  pages: vi.fn<() => Promise<DvPage[]>>(),
+  pages: vi.fn<(mode?: 'fields' | 'full') => Promise<DvPage[]>>(),
   onChange(handler: () => void): () => void {
     subscribers.add(handler)
     return () => subscribers.delete(handler)
@@ -548,6 +548,58 @@ describe('Web Dataview rendering', () => {
       'https://example.test/a?x=1&y=2',
     )
     expect(root.querySelectorAll('a')).toHaveLength(2)
+  })
+
+  it('requests one fields snapshot only when every query is fields-safe, otherwise one full snapshot', async () => {
+    const safe = '```dataview\nTABLE rating FROM #project WHERE rating > 1 SORT rating\n```'
+    const safeList = '```opal-dataview\nLIST FROM "Projects"\n```'
+    const unsafe = [
+      '```dataview\nTABLE file.outlinks\n```',
+      '```dataview\nTASK\n```',
+      '```dataview\nTABLE rows.file.name GROUP BY rating\n```',
+      '```dataview\nLIST FROM "data.csv"\n```',
+      '```dataview\nINVALID\n```',
+    ]
+    const request = async (content: string, ...rest: string[]) => {
+      const loadPages = vi.fn(async () => [page('Result')])
+      await renderNoteHtml({ ...source, content: [content, ...rest].join('\n\n') }, loadPages)
+      return loadPages.mock.calls
+    }
+    expect(await request(safe, safeList)).toEqual([['fields']])
+    for (const hard of unsafe) {
+      expect(await request(safe, hard)).toEqual([['full']])
+      expect(await request(hard, safe)).toEqual([['full']])
+    }
+    expect(await request(safe, 'Value `= this.rating`')).toEqual([['full']])
+    expect(await request(safe, 'Value [rating:: 7] and (hidden:: x)')).toEqual([['full']])
+    // Examples and lookalikes are not queries, so they cannot widen the snapshot.
+    expect(await request(safe, '````text\n```dataview\nTASK\n```\n````')).toEqual([['fields']])
+    expect(await request('Plain note')).toEqual([])
+  })
+
+  it('asks reading view for fields pages only when the note is fields-safe', async () => {
+    metadata.pages.mockResolvedValue([page('Ready')])
+    for (const [content, mode] of [
+      [query, 'fields'],
+      [`${query}\n\n\`\`\`dataview\nTASK\n\`\`\``, 'full'],
+    ] as const) {
+      metadata.pages.mockClear()
+      setMockState((draft) => {
+        draft.testContent = content
+        draft.indexVersion++
+      })
+      const root = document.createElement('div')
+      document.body.append(root)
+      const dispose = render(() => <ReadingView group='main' />, root)
+      try {
+        flush()
+        await vi.waitFor(() => expect(root.textContent).toContain('Ready'))
+        expect(metadata.pages.mock.calls).toEqual([[mode]])
+      } finally {
+        dispose()
+        root.remove()
+      }
+    }
   })
 
   it('distinguishes no matches, invalid queries, and a failed index', async () => {
@@ -1116,6 +1168,42 @@ describe('Web Dataview rendering', () => {
       parent.remove()
     }
     expect(subscribers.size).toBe(0)
+  })
+
+  it('keeps one live preview snapshot mode per note, including off-screen queries and inline values', async () => {
+    metadata.pages.mockResolvedValue([page('Ready')])
+    const safe = '```opal-dataview\nLIST FROM #project\n```'
+    const hard = '```opal-dataview\nTASK\n```'
+    const filler = Array.from({ length: 80 }, (_, i) => `line ${i}`).join('\n\n')
+    const modes = async (doc: string): Promise<unknown[]> => {
+      metadata.pages.mockClear()
+      const parent = document.createElement('div')
+      document.body.append(parent)
+      const view = new EditorView({
+        parent,
+        state: EditorState.create({
+          doc,
+          extensions: [
+            editorSetup.markdownExtension(),
+            livePreview(() => ({ groupId: 'main', path: 'Dashboard.md' })),
+          ],
+        }),
+      })
+      try {
+        await vi.waitFor(() => expect(metadata.pages).toHaveBeenCalled())
+        await vi.waitFor(() => expect(view.contentDOM.textContent).toContain('Ready'))
+        // Every widget of the note must have asked for the same projection.
+        return [...new Set(metadata.pages.mock.calls.map(([mode]) => mode))]
+      } finally {
+        view.destroy()
+        parent.remove()
+      }
+    }
+    expect(await modes(`# Dashboard\n\n${safe}`)).toEqual(['fields'])
+    expect(await modes(`# Dashboard\n\n${safe}\n\n${hard}`)).toEqual(['full'])
+    expect(await modes(`# Dashboard\n\n${safe}\n\n${filler}\n\n${hard}`)).toEqual(['full'])
+    expect(await modes(`# Dashboard\n\n${safe}\n\nValue \`= this.rating\``)).toEqual(['full'])
+    expect(await modes(`# Dashboard\n\n${safe}\n\n[rating:: 7] (x:: 1)`)).toEqual(['full'])
   })
 
   it('edits source and navigates preview links without losing subscriptions or reviving old results', async () => {
