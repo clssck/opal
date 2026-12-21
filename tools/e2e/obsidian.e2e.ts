@@ -1,7 +1,8 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { placeRectangle } from './canvas'
+import { dashboard } from './dashboard'
 import { test, expect } from './obsidian'
 
 async function openFieldNotes(obsidian: Page) {
@@ -50,6 +51,66 @@ test('Editing toolbar changes just the selected heading in the saved note', asyn
   await expect
     .poll(() => readFile(path, 'utf8'), { timeout: 15_000 })
     .toBe(before.replace('\n## Observations\n', '\n### Observations\n'))
+})
+
+test('portable dashboard updates the task source and both query results', async ({
+  obsidian,
+  vault,
+}) => {
+  await obsidian.locator('.nav-file-title[data-path="Survey.md"]').click()
+  const editor = obsidian.locator('.markdown-source-view:visible')
+  await expect(editor.locator('.opal-diagram svg')).toBeVisible()
+  await expect(editor.locator('.opal-toc-link')).toHaveText(['Survey', 'Follow up'])
+  await editor.locator('.opal-toc-link').last().click()
+  const open = editor.locator('.opq-checkbox')
+  await expect(open).toBeVisible()
+  const result = editor.locator('input[data-opal-dv-task]')
+  await result.click()
+  await expect(open).toHaveCount(0)
+  await expect(result).toBeChecked()
+  await expect
+    .poll(async () =>
+      (await readFile(join(vault, 'Survey.md'), 'utf8')).replace(
+        / \u2705 \d{4}-\d\d-\d\d/,
+        ' [completed]',
+      ),
+    )
+    .toBe(dashboard.replace('- [ ] Collect samples', '- [x] Collect samples [completed]'))
+})
+
+test('Opal settings save and restore preferences from the vault', async ({ obsidian, vault }) => {
+  await obsidian.keyboard.press('ControlOrMeta+,')
+  const settings = await Promise.any(
+    obsidian
+      .context()
+      .pages()
+      .map(async (window) => {
+        await window.getByText('Opal', { exact: true }).click({ timeout: 5000 })
+        return window
+      }),
+  )
+  await settings.getByRole('button', { name: 'Save to vault' }).click()
+  const path = join(vault, 'opal-preferences.json')
+  await expect(async () => {
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({
+      version: 1,
+      planner: {
+        filters: [],
+        statuses: expect.arrayContaining([expect.objectContaining({ marker: 'x' })]),
+      },
+      templates: { rules: [] },
+    })
+  }).toPass({ timeout: 5000 })
+  const filter = { name: 'Outstanding', view: 'all', query: 'not done' }
+  const preferences = JSON.parse(await readFile(path, 'utf8'))
+  preferences.planner.filters = [filter]
+  await writeFile(path, JSON.stringify(preferences))
+  await settings.getByRole('button', { name: 'Load from vault' }).click()
+  await settings.getByRole('button', { name: 'Replace settings' }).click()
+  const saved = join(vault, '.obsidian', 'plugins', 'opal', 'data.json')
+  await expect(async () => {
+    expect(JSON.parse(await readFile(saved, 'utf8')).tasks.filters).toEqual([filter])
+  }).toPass({ timeout: 5000 })
 })
 
 test('Canvas picker creates an Opal canvas and saves a placed rectangle', async ({

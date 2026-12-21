@@ -204,7 +204,11 @@ describe('Mermaid in Live Preview', () => {
     expect(editor.contentDOM.querySelector('img')).toBeNull()
 
     editor.dispatch({
-      changes: { from: 0, to: editor.state.doc.length, insert: '```mermaid\nflowchart LR\nA --> B' },
+      changes: {
+        from: 0,
+        to: editor.state.doc.length,
+        insert: '```mermaid\nflowchart LR\nA --> B',
+      },
     })
     await vi.dynamicImportSettled()
     expect(diagrams(editor)).toHaveLength(0)

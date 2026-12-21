@@ -1,4 +1,5 @@
 import { placeRectangle } from './canvas'
+import { dashboard } from './dashboard'
 import { expect, test } from './web'
 
 test.beforeEach(async ({ page }) => {
@@ -77,6 +78,73 @@ test('a saved note is searchable by its body and survives reopening the demo vau
   await page.getByRole('treeitem', { name: 'Field report', exact: true }).click()
   await expect(editor).toHaveText(body)
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+})
+
+test('keyboard focus enters the active toolbar and reset restores the default size', async ({
+  page,
+}) => {
+  await page.getByRole('treeitem', { name: 'Sandbox', exact: true }).click()
+  const toolbar = page.getByRole('toolbar', { name: 'Editing tools' })
+  const reset = toolbar.getByRole('button', { name: 'Reset font size' })
+  await toolbar.getByRole('button', { name: 'Increase font size' }).click()
+  await expect(reset).toContainText('16')
+  await page.getByRole('button', { name: /^Command palette/ }).click()
+  const search = page.getByRole('combobox', { name: 'Type a command' })
+  await search.fill('Focus editing toolbar')
+  await search.press('Enter')
+  await expect(toolbar.locator('button:focus')).toHaveCount(1)
+  await page.keyboard.press('Home')
+  await expect(toolbar.getByRole('button', { name: 'Heading 1' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(toolbar.getByRole('button', { name: 'Heading 2' })).toBeFocused()
+  await page.keyboard.press('End')
+  await page.keyboard.press('ArrowUp')
+  await expect(reset).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(reset).toContainText('15')
+})
+
+test('vault preferences require confirmation before replacing local settings', async ({ page }) => {
+  await page.getByRole('button', { name: /^Settings \(/ }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('button', { name: 'Save to vault' }).click()
+  const result = settings.locator('[data-preferences-result]')
+  await expect(result).toContainText('Saved opal-preferences.json')
+  const load = settings.getByRole('button', { name: 'Load from vault' })
+  await load.click()
+  const confirm = page.getByRole('dialog', { name: 'Load settings from vault' })
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(confirm).toHaveCount(0)
+  await load.click()
+  await confirm.getByRole('button', { name: 'Replace settings' }).click()
+  await expect(result).toContainText(/^Loaded .*opal-preferences\.json/)
+})
+
+test('portable dashboard updates the task source and both query results', async ({ page }) => {
+  await page.getByRole('treeitem', { name: 'Sandbox', exact: true }).click()
+  await page.getByTitle('Source view', { exact: true }).click()
+  const editor = page.locator('.editor-cm').getByRole('textbox')
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText(dashboard)
+  await expect(editor).toContainText('End of survey')
+  await page.getByTitle('Live preview view', { exact: true }).click()
+  const diagram = editor.locator('.cm-lp-mermaid img.mermaid-diagram')
+  await expect(diagram).toBeVisible()
+  await diagram.click()
+  await expect(editor).toContainText('flowchart LR')
+  await editor.getByText('End of survey', { exact: true }).click()
+  await expect(diagram).toBeVisible()
+  const open = editor.locator('.opq-checkbox')
+  await expect(open).toBeVisible()
+  const results = editor.locator('.dv-task input')
+  await expect(results).toBeEnabled()
+  await results.click()
+  await expect(results).toBeChecked()
+  await expect(open).toHaveCount(0)
+  await page.getByTitle('Source view', { exact: true }).click()
+  await expect(editor).toContainText(/- \[x\] Collect samples \u2705 \d{4}-\d\d-\d\d/)
 })
 
 test('drawing, undo and redo survive a canvas save and reopen', async ({ page }) => {

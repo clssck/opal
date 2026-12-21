@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { dashboard } from './dashboard'
 
 export { expect }
 
@@ -30,6 +31,7 @@ async function seed(root: string, vault: string) {
     }),
   )
   await writeFile(join(settings, 'community-plugins.json'), '["opal"]')
+  await writeFile(join(vault, 'Survey.md'), dashboard)
   await writeFile(
     join(settings, 'app.json'),
     JSON.stringify({ defaultViewMode: 'source', livePreview: true }),
