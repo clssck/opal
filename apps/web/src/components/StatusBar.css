@@ -82,8 +82,10 @@
   outline-offset: -2px;
 }
 
+/* A filled chip as well as the accent, so the current mode is not colour alone. */
 .sb-mode.active {
   color: var(--accent);
+  background: var(--surface);
 }
 @media (max-width: 480px) {
   .statusbar {

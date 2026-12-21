@@ -1,10 +1,11 @@
+/* The strip sits on its pane bar's surface; only the active tab lifts to the
+   editor background. No clipping here: the strip scrolls itself, and the
+   overflow menu must be free to drop below the bar. */
 .tab-strip-shell {
   flex: 0 0 auto;
   min-height: 34px;
   display: flex;
   align-items: stretch;
-  overflow: hidden;
-  background: var(--bg-deep);
   border-bottom: 1px solid var(--border);
 }
 
@@ -16,15 +17,27 @@
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
+  /* Keep the scrollbar off the tab labels until the pointer is over the strip;
+     keyboard focus already scrolls the focused tab into view. */
+  scrollbar-color: transparent transparent;
+}
+
+.tab-strip:hover {
+  scrollbar-color: var(--surface-active) transparent;
 }
 
 .tab-strip::-webkit-scrollbar {
-  height: 8px;
+  height: 4px;
 }
 
+.tab-strip::-webkit-scrollbar-track,
 .tab-strip::-webkit-scrollbar-thumb {
-  background: var(--surface);
+  background: transparent;
   border-radius: var(--radius-sm);
+}
+
+.tab-strip:hover::-webkit-scrollbar-thumb {
+  background: var(--surface-active);
 }
 
 .tab-strip-tab {
@@ -34,7 +47,7 @@
   display: inline-flex;
   align-items: stretch;
   color: var(--text-muted);
-  background: color-mix(in srgb, var(--surface) 44%, transparent);
+  background: transparent;
   border-right: 1px solid var(--border);
   transition:
     color var(--dur-fast) var(--ease),
@@ -56,6 +69,12 @@
   cursor: pointer;
 }
 
+/* Inset so the strip's scroll clipping cannot cut the ring. */
+.tab-strip-tab-button:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
 .tab-strip-shell[data-width-mode='fixed'] .tab-strip-tab {
   flex: 0 0 var(--tab-width, 180px);
   width: var(--tab-width, 180px);
@@ -67,7 +86,7 @@
 
 .tab-strip-tab:hover {
   color: var(--text);
-  background: var(--surface-hover);
+  background: var(--surface);
 }
 
 .tab-strip-tab.active {
@@ -87,11 +106,6 @@
 
 .tab-strip-tab.preview .tab-strip-title {
   font-style: italic;
-  color: var(--text-faint);
-}
-
-.tab-strip-tab.active.preview .tab-strip-title {
-  color: var(--text-muted);
 }
 
 .tab-strip-dirty {
@@ -128,11 +142,9 @@
 .tab-strip-close:focus-visible {
   color: var(--text);
   background: var(--surface-active);
-  outline: none;
 }
 
 .tab-overflow {
-  position: relative;
   flex: 0 0 auto;
   border-left: 1px solid var(--border);
 }
@@ -152,22 +164,29 @@
 }
 
 .tab-overflow > summary:hover,
-.tab-overflow > summary:focus-visible {
+.tab-overflow[open] > summary {
   color: var(--text);
   background: var(--surface-hover);
-  outline: none;
+}
+
+.tab-overflow > summary:focus-visible {
+  color: var(--text);
+  outline-offset: -2px;
 }
 
 .tab-overflow-menu {
+  /* Size against the pane, not the viewport or the 34px summary. Keep the
+     menu beside the pane controls when it fits, then slide it inward. */
   position: absolute;
   z-index: 40;
-  top: calc(100% + 4px);
-  right: 4px;
-  width: min(260px, calc(100vw - 16px));
-  max-height: min(360px, 70vh);
+  top: 38px;
+  right: clamp(4px, 100% - 264px, 94px);
+  width: min(260px, 100% - 8px);
+  max-height: min(360px, 100% - 42px);
   overflow: auto;
   padding: 4px;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 2px;
   background: var(--bg-alt);
   border: 1px solid var(--border);
@@ -179,7 +198,7 @@
   min-width: 0;
   padding: 7px 9px;
   overflow: hidden;
-  color: var(--text-muted);
+  color: var(--ctp-subtext1);
   font: inherit;
   font-size: 12px;
   text-align: left;
@@ -192,11 +211,19 @@
 }
 
 .tab-overflow-menu button:hover,
-.tab-overflow-menu button:focus-visible,
-.tab-overflow-menu button[aria-checked='true'] {
+.tab-overflow-menu button:focus-visible {
   color: var(--text);
   background: var(--surface-hover);
-  outline: none;
+}
+
+.tab-overflow-menu button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The current file reads by weight, so it stays distinct from hover and focus. */
+.tab-overflow-menu button[aria-checked='true'] {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* Roomier touch targets on coarse pointers / narrow viewports (NARROW_MAX in
