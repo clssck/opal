@@ -1,16 +1,6 @@
-import { statusFor, type TaskMarker } from '@opal/core/planner/model'
-import { parseTasks, statusToChar, type TaskItem, type TaskPatch } from '@opal/core/tasks'
+import { parseTasks, statusToChar, type TaskItem } from '@opal/core/tasks'
 import type { Editor, MarkdownSectionInformation } from 'obsidian'
 import { reconcileEditors } from './noteEdit'
-
-export function taskTogglePatch(
-  task: TaskItem,
-  statuses: readonly TaskMarker[],
-): TaskPatch | undefined {
-  const status = statusFor(task, statuses)
-  // Leave native checklist behavior alone for symbols configured as non-tasks.
-  if (status.status !== 'non-task') return { marker: status.next }
-}
 
 export function reconcileTaskEditors(editors: Iterable<Editor>): Editor | undefined {
   return reconcileEditors(editors, 'Task note')

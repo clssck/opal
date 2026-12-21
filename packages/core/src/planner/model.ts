@@ -139,6 +139,15 @@ export function statusFor(task: TaskItem, statuses: readonly TaskMarker[]): Task
   )
 }
 
+export function taskTogglePatch(
+  task: TaskItem,
+  statuses: readonly TaskMarker[],
+): TaskPatch | undefined {
+  const status = statusFor(task, statuses)
+  // Leave the host's checklist behavior alone for symbols configured as non-tasks.
+  if (status.status !== 'non-task') return { marker: status.next }
+}
+
 export function withTaskStatuses(
   tasks: readonly TaskItem[],
   statuses: readonly TaskMarker[],

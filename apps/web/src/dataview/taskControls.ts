@@ -56,7 +56,9 @@ export class DataviewTaskControls {
         const next = box.checked
         box.checked = snapshot.checked
         box.disabled = true
-        if (await toggleDataviewTask(snapshot, next, writable)) {
+        // A configured Tasks edit can advance dates, insert a recurrence or remove
+        // the row, so only a marker-only write may be shown before the index publishes.
+        if ((await toggleDataviewTask(snapshot, next, writable)) === 'marker') {
           // A second click can arrive before the next metadata publication.
           const status = next ? 'done' : 'todo'
           snapshot = { ...snapshot, checked: next, marker: next ? 'x' : ' ', status }

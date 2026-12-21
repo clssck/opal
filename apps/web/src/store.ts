@@ -10,6 +10,7 @@ import {
   readPlannerSettings,
   statusFor,
   TaskPlanner,
+  taskTogglePatch,
 } from '@opal/core/planner'
 import { folderHome, projectHome } from '@opal/core/project'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from '@opal/core/snippets'
@@ -4119,26 +4120,35 @@ export async function completeFocusTask(task: TaskItem): Promise<void> {
   )
 }
 
+/**
+ * `'marker'` replaced only the checkbox symbol, so the control may show it at once.
+ * `'edited'` followed the configured Tasks cycle (dates, recurrence, deletion), which
+ * can add or remove rows; the shared index must publish the real result.
+ */
+export type DataviewToggle = 'marker' | 'edited' | false
+
 export async function toggleDataviewTask(
   task: DvTaskResult['task'],
   checked: boolean,
   isCurrent: () => boolean,
-): Promise<boolean> {
+): Promise<DataviewToggle> {
   const instance = getTaskPlanner()
-  return tryTaskWrite(
+  const statuses = instance?.settings.statuses
+  // Symbols configured as non-tasks, and Tasks being off, keep plain Dataview behavior.
+  const patch = instance && statuses ? taskTogglePatch(task, statuses) : undefined
+  const written = await tryTaskWrite(
     task.path,
-    () => workspace.settings.modules.dataview && getTaskPlanner() === instance && isCurrent(),
+    () =>
+      workspace.settings.modules.dataview &&
+      getTaskPlanner() === instance &&
+      instance?.settings.statuses === statuses &&
+      isCurrent(),
     (content) =>
-      instance && task.recurring
-        ? editTask(
-            content,
-            task,
-            { marker: checked ? 'x' : ' ' },
-            localDay(),
-            instance.settings.statuses,
-          )
+      patch
+        ? editTask(content, task, patch, localDay(), statuses)
         : setDataviewTask(content, task, checked),
   )
+  return written && (patch ? 'edited' : 'marker')
 }
 
 // ---- Folder templates --------------------------------------------------

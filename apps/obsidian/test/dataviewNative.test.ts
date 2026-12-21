@@ -1,12 +1,12 @@
 /// <reference types="bun" />
 import type { DvTaskResult } from '@opal/core/dataview'
-import { readPlannerSettings } from '@opal/core/planner/model'
+import { readPlannerSettings, taskTogglePatch } from '@opal/core/planner/model'
 import { editTask, parseTasks } from '@opal/core/tasks'
 import { expect, test } from 'bun:test'
 import type { Editor, Vault } from 'obsidian'
 import { inlineCodeSpans, sourceInlineFields } from '../src/dataviewInlineSource'
 import { writeDataviewTask, writeNoteTask } from '../src/dataviewTask'
-import { readingTasks, reconcileTaskEditors, taskTogglePatch } from '../src/taskNote'
+import { readingTasks, reconcileTaskEditors } from '../src/taskNote'
 
 const sourceTask: DvTaskResult['task'] = {
   path: 'Projects/Note.md',

@@ -95,7 +95,7 @@ beforeEach(() => {
   getMetadata.mockClear()
   openFileAtHeading.mockClear()
   openFileAtLine.mockClear()
-  toggleDataviewTask.mockReset().mockResolvedValue(true)
+  toggleDataviewTask.mockReset().mockResolvedValue('marker')
   toggleTaskAt.mockReset().mockResolvedValue(undefined)
   plannerEdit.mockClear()
   setMockState((draft) => {
@@ -687,6 +687,49 @@ describe('Web Dataview rendering', () => {
       await vi.waitFor(() => expect(childBox()?.disabled).toBe(true))
       childBox()?.click()
       expect(toggleDataviewTask).toHaveBeenCalledTimes(2)
+    } finally {
+      dispose()
+      root.remove()
+    }
+  })
+
+  it('shows only marker-only Dataview writes before the index publishes, never configured edits', async () => {
+    metadata.pages.mockResolvedValue([page('Checklist')])
+    setMockState((draft) => {
+      draft.testContent = '```dataview\nTASK\n```'
+    })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ReadingView group='right' />, root)
+    try {
+      flush()
+      const box = () => root.querySelector<HTMLInputElement>('.dv-task input')
+      const row = () => root.querySelector<HTMLElement>('.dv-task')
+      await vi.waitFor(() => expect(box()?.disabled).toBe(false))
+
+      // A configured cycle may add a recurrence or remove the row: keep the source state.
+      toggleDataviewTask.mockResolvedValueOnce('edited')
+      box()?.click()
+      await vi.waitFor(() => expect(box()?.disabled).toBe(false))
+      expect(box()?.checked).toBe(false)
+      expect(box()?.dataset.taskStatus).toBe('todo')
+      expect(row()?.dataset.taskStatus).toBe('todo')
+
+      // A rejected write restores the checkbox too.
+      toggleDataviewTask.mockResolvedValueOnce(false)
+      box()?.click()
+      await vi.waitFor(() => expect(box()?.disabled).toBe(false))
+      expect(box()?.checked).toBe(false)
+
+      // Neither edit made the next request use a stale optimistic marker.
+      toggleDataviewTask.mockResolvedValueOnce('marker')
+      box()?.click()
+      await vi.waitFor(() => expect(box()?.checked).toBe(true))
+      expect(box()?.dataset.taskStatus).toBe('done')
+      const [first, ...later] = toggleDataviewTask.mock.calls.map(([task]) => task)
+      expect(later).toHaveLength(2)
+      for (const task of later) expect(task).toEqual(first)
+      expect(first).toMatchObject({ checked: false, status: 'todo' })
     } finally {
       dispose()
       root.remove()

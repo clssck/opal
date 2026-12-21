@@ -1,7 +1,7 @@
 import type { Text } from '@codemirror/state'
 import { EditorView, ViewPlugin } from '@codemirror/view'
 import type { DvTaskResult } from '@opal/core/dataview'
-import { localDay, type PlannerSettings, TaskPlanner } from '@opal/core/planner'
+import { localDay, type PlannerSettings, TaskPlanner, taskTogglePatch } from '@opal/core/planner'
 import {
   editTask,
   parseTaskLine,
@@ -25,7 +25,7 @@ import {
 import type { DataviewIndex } from './dataviewIndex'
 import { writeDataviewTask, writeNoteTask } from './dataviewTask'
 import { editableFile, hasVisibleSource, paneEditor } from './editor'
-import { readingTasks, reconcileTaskEditors, taskTogglePatch } from './taskNote'
+import { readingTasks, reconcileTaskEditors } from './taskNote'
 
 const TASKS_VIEW = 'opal-tasks'
 const TASKS_ICON = 'list-checks'

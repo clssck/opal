@@ -1,7 +1,7 @@
 import { emptyCanvas, parseCanvas, serializeCanvas } from '@opal/canvas-ui/file'
 import { EditorState, type TransactionSpec } from '@codemirror/state'
-import { readPlannerSettings } from '@opal/core/planner/model'
-import { parseTasks, type TaskItem } from '@opal/core/tasks'
+import { localDay, readPlannerSettings } from '@opal/core/planner/model'
+import { editTask, parseTasks, type TaskItem } from '@opal/core/tasks'
 import { createEffect, createRoot, flush } from 'solid-js'
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import { resolveLink } from '../src/metadata/resolve'
@@ -1678,7 +1678,7 @@ describe('persisted workspace continuity store', () => {
     adapter.files.set(path, { content, stat: statFor(content, 1) })
     const modules = { ...state.settings.modules }
     try {
-      expect(await toggleDataviewTask(task, true, () => true)).toBe(true)
+      expect(await toggleDataviewTask(task, true, () => true)).toBe('edited')
       const rescheduled = adapter.files.get(path)!.content
       expect(rescheduled).toMatch(/^- \[ \] Water plants 🔁 every day 📅 2026-03-09\r?$/m)
       expect(rescheduled).toMatch(
@@ -1688,11 +1688,85 @@ describe('persisted workspace continuity store', () => {
 
       adapter.files.set(path, { content, stat: statFor(content, 3) })
       setSetting('modules', { ...modules, tasks: false })
-      expect(await toggleDataviewTask(task, true, () => true)).toBe(true)
+      expect(await toggleDataviewTask(task, true, () => true)).toBe('marker')
       expect(adapter.files.get(path)?.content).toBe(content.replace('[ ]', '[x]'))
     } finally {
       setSetting('modules', modules)
     }
+  })
+
+  it('follows configured Tasks cycles, dates and deletion, but leaves non-tasks as plain checkboxes', async () => {
+    const id = 'dataview-task-cycles'
+    const session = createEmptyVaultSession(id)
+    const settings = readPlannerSettings(undefined)
+    settings.statuses.push(
+      { marker: '?', name: 'Waiting', status: 'on-hold', next: '/' },
+      { marker: 'w', name: 'Parked', status: 'on-hold', next: '-' },
+      { marker: 'i', name: 'Information', status: 'non-task', next: 'i' },
+    )
+    session.preferences.planner = settings
+    persistence.sessions.set(session.vaultId, session)
+    const adapter = await emptyVault(id)
+    const path = 'cycles.md'
+    const content = [
+      '- [?] Waiting',
+      '- [w] Parked',
+      '- [i] Information 📅 2026-03-08',
+      '- [ ] Remove 🏁 delete',
+      '- [ ] Keep',
+    ].join('\n')
+    adapter.files.set(path, { content, stat: statFor(content, 1) })
+    const toggle = async (line: number, checked: boolean) => {
+      const [task] = parseTasks(path, adapter.files.get(path)!.content).filter(
+        (candidate) => candidate.line === line,
+      )
+      return toggleDataviewTask(task, checked, () => true)
+    }
+    const lines = () => adapter.files.get(path)!.content.split('\n')
+
+    // The configured next marker wins over the clicked checkbox state.
+    expect(await toggle(0, true)).toBe('edited')
+    expect(lines()[0]).toBe('- [/] Waiting')
+    expect(await toggle(0, false)).toBe('edited')
+    expect(lines()[0]).toBe('- [x] Waiting ✅ ' + localDay())
+
+    expect(await toggle(1, true)).toBe('edited')
+    expect(lines()[1]).toBe('- [-] Parked ❌ ' + localDay())
+
+    // Non-task symbols keep plain Dataview marker replacement, with no stamp.
+    expect(await toggle(2, true)).toBe('marker')
+    expect(lines()[2]).toBe('- [x] Information 📅 2026-03-08')
+
+    expect(await toggle(3, true)).toBe('edited')
+    expect(lines()).toEqual([
+      '- [x] Waiting ✅ ' + localDay(),
+      '- [-] Parked ❌ ' + localDay(),
+      '- [x] Information 📅 2026-03-08',
+      '- [ ] Keep',
+    ])
+  })
+
+  it('rejects a Dataview toggle when the status cycle changes before the write', async () => {
+    const adapter = await emptyVault('dataview-task-cycle-change')
+    const path = 'change.md'
+    const content = '- [ ] Review'
+    adapter.files.set(path, { content, stat: statFor(content, 1) })
+    const [task] = parseTasks(path, content)
+    adapter.deferredReadPaths.add(path)
+    const pending = toggleDataviewTask(task, true, () => true)
+    await vi.waitFor(() => expect(adapter.pendingReads.get(path)).toHaveLength(1))
+    const { statuses, filters } = getTaskPlanner()!.settings
+    getTaskPlanner()!.replaceSettings({
+      filters,
+      statuses: statuses.map((row) => (row.marker === ' ' ? { ...row, next: '-' } : row)),
+    })
+    adapter.resolveRead(path)
+    expect(await pending).toBe(false)
+    expect(adapter.files.get(path)?.content).toBe(content)
+    expect(adapter.writes.some((write) => write.path === path)).toBe(false)
+    adapter.deferredReadPaths.delete(path)
+    expect(await toggleDataviewTask(task, true, () => true)).toBe('edited')
+    expect(adapter.files.get(path)?.content).toBe(`- [-] Review ❌ ${localDay()}`)
   })
 
   it('writes Dataview tasks to the source draft and rejects stale or detached results', async () => {
@@ -1708,8 +1782,15 @@ describe('persisted workspace continuity store', () => {
     await openFile('dashboard.md', { groupId: secondary, preview: false })
     const [task] = parseTasks(path, content)
 
-    expect(await toggleDataviewTask(task, true, () => true)).toBe(true)
-    const expected = content.replace('[/]', '[x]')
+    expect(await toggleDataviewTask(task, true, () => true)).toBe('edited')
+    const expected = editTask(
+      content,
+      task,
+      { marker: 'x' },
+      localDay(),
+      readPlannerSettings(undefined).statuses,
+    )
+    expect(expected).toContain(`[x] Review draft  📅 2027-01-05 ✅ ${localDay()}`)
     expect(state.session?.workspace.documents[path]?.content).toBe(expected)
     expect(activeDocument(secondary)?.content).toBe(dashboard)
     expect(await toggleDataviewTask(task, false, () => true)).toBe(false)
@@ -1733,7 +1814,7 @@ describe('persisted workspace continuity store', () => {
     expect(adapter.files.get(background)?.content).toBe(content)
     expect(adapter.writes.some((write) => write.path === background)).toBe(false)
     adapter.deferredReadPaths.delete(background)
-    expect(await toggleDataviewTask(snapshot, true, () => true)).toBe(true)
+    expect(await toggleDataviewTask(snapshot, true, () => true)).toBe('edited')
     expect(adapter.files.get(background)?.content).toBe(expected)
     expect(adapter.writes.filter((write) => write.path === background)).toEqual([
       { path: background, content: expected },
