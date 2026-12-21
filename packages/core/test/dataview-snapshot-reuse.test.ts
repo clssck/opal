@@ -94,6 +94,18 @@ describe('page values reused across snapshots', () => {
     expect(table(query, pages)).toEqual(before)
   })
 
+  it('uses the same zone for cached fields and newly requested file dates', () => {
+    const page = parseDataviewPage('Dated.md', '---\ndate: 2025-03-01\n---')
+    page.mtime = Date.UTC(2025, 2, 1, 23, 30)
+    const pages = [page]
+    Settings.defaultZone = 'UTC'
+    expect(table('TABLE WITHOUT ID dateformat(date, "ZZ")', pages)).toEqual([['+00:00']])
+    Settings.defaultZone = 'Asia/Tokyo'
+    const query =
+      'TABLE WITHOUT ID dateformat(date, "ZZ"), dateformat(file.mtime, "ZZ"), file.mday.day'
+    expect(table(query, pages)).toEqual([['+09:00', '+09:00', 2]])
+  })
+
   it('keeps dates in the zone that is current for each snapshot', () => {
     const page = parseDataviewPage('Dated.md', '')
     page.mtime = Date.UTC(2025, 2, 1, 23, 30)
