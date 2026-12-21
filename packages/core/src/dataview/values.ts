@@ -19,6 +19,15 @@ export interface PageData {
 
 type Resolve = (link: Link) => Link
 
+export function inferOutlink(target: string, display?: string): Link {
+  if (!target.includes('\\#')) return Link.infer(target, false, display)
+  const fragment = target.search(/(?<!\\)#/)
+  if (fragment < 0) return Link.file(target.replaceAll('\\#', '#'), false, display)
+  return Link.infer(target.slice(fragment), false, display).withPath(
+    target.slice(0, fragment).replaceAll('\\#', '#'),
+  )
+}
+
 // Quoted YAML strings stay strings unless they encode a date, duration or
 // wikilink. Inline annotations also support raw numbers and comma lists.
 function fromYaml(value: unknown, resolve: Resolve): Literal {
@@ -180,8 +189,7 @@ function listData(
       real: isTask,
       annotated: !!item.inline,
       outlinks:
-        item.outlinks?.map(({ target, display }) => resolve(Link.infer(target, false, display))) ??
-        [],
+        item.outlinks?.map(({ target, display }) => resolve(inferOutlink(target, display))) ?? [],
       children,
       subtasks: children,
     }

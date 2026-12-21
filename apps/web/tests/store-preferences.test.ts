@@ -111,6 +111,7 @@ describe('store boot preferences', () => {
     const store = await bootStore()
     const modules = {
       canvas: false,
+      folders: false,
       diagrams: true,
       tables: false,
       toolbar: false,

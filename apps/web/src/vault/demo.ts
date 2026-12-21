@@ -1,4 +1,5 @@
 import { localDay } from '@opal/core/planner/model'
+import { projectHome } from '@opal/core/project'
 
 // Sample notes seeded into an OPFS demo vault on first run. They showcase the
 // feature set (wikilinks, tags, tasks, callouts, frontmatter, math, code) and
@@ -49,6 +50,7 @@ Production builds do not send vault content to the app host.
 - Check off something in [[Tasks]].
 - Skim the [[Callouts]] gallery.
 - Browse the [[Index]] for a map of every note.
+- Click the **Projects** folder to open its dashboard. Use **New note from template** to try [[Templates/Meeting|Meeting]].
 - Press \`Ctrl/Cmd + O\` for the quick switcher, \`Ctrl/Cmd + P\` for commands.
 
 > [!tip] This is a demo vault
@@ -160,12 +162,21 @@ sort by due
   },
   {
     path: 'Projects/Projects.md',
-    content: `# Projects
+    content: projectHome('Projects'),
+  },
+  {
+    path: 'Templates/Meeting.md',
+    content: `# {{title}}
 
-This is a **folder note** — click the folder name in the explorer to open it.
-The map below is generated automatically by Waypoint:
+{{date:dddd, D MMMM YYYY}} · {{time:HH:mm}}
 
-%% Waypoint %%
+## {{prompt:Topic|Planning}}
+
+Attendees: {{prompt:Attendees}}
+
+## Decisions
+
+## Next steps
 `,
   },
   {
@@ -311,7 +322,7 @@ A map of content for this demo vault — click any link to jump around.
 
 - [[Planner]] — dated tasks that feed the Focus panel.
 - [[Dataview]] — live queries over your notes.
-- [[Projects]] — a Waypoint-generated folder map.
+- [[Projects]] — a project dashboard with a Waypoint map, tasks and recent changes.
 
 #moc
 `,

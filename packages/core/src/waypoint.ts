@@ -1,3 +1,7 @@
+import MarkdownIt from 'markdown-it'
+import { maskInlineCode } from './markdownLines'
+import { waypointCandidateForPath } from './waypointMembership'
+
 interface WaypointFile {
   kind: 'file'
   path: string
@@ -26,18 +30,23 @@ export function getWaypointFlag(): string {
 }
 export const WAYPOINT_BEGIN = '%% Begin Waypoint %%'
 export const WAYPOINT_END = '%% End Waypoint %%'
-const WAYPOINT_BEGIN_RE = /%%\s*Begin\s+Waypoint\s*%%/i
-const WAYPOINT_END_RE = /%%\s*End\s+Waypoint\s*%%/i
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-function flagRe(): RegExp {
-  return new RegExp(escapeRegExp(flag), 'i')
+
+function markdownLabel(label: string): string {
+  return label.replace(/\p{Cc}/gu, ' ').replace(/[\\`*_~![\]<>&%]/g, '\\$&')
 }
 
-function isFolderNote(folder: WaypointFolder, file: WaypointFile): boolean {
-  if (!folder.path) return file.path === 'index.md'
-  return file.path === `${folder.path}/${folder.name}.md` || file.path === `${folder.path}/index.md`
+const WIKI_UNSAFE = /[[\]|#^%\\\p{Cc}]/u
+function waypointLink(path: string, label: string): string {
+  const target = path.replace(/\.md$/i, '')
+  if (target === target.trim() && !WIKI_UNSAFE.test(target) && !WIKI_UNSAFE.test(label)) {
+    return `[[${target}|${label}]]`
+  }
+  // Wiki syntax has no portable escapes for its delimiters. Use a standard
+  // vault-relative link whose URL decodes to the exact filename, including .md.
+  const destination = encodeURIComponent(path).replace(/%2F|[!'()*]/g, (char) =>
+    char === '%2F' ? '/' : `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+  return `[${markdownLabel(label)}](${destination})`
 }
 
 function appendChildren(
@@ -50,23 +59,30 @@ function appendChildren(
   for (const entry of folder.children) {
     if (entry.kind === 'folder') {
       const note = folderNoteTarget(entry)
-      out.push(note ? `${indent}- **[[${note}|${entry.name}]]**` : `${indent}- **${entry.name}**`)
+      const label = note ? waypointLink(note, entry.name) : markdownLabel(entry.name)
+      out.push(`${indent}- **${label}**`)
       // Recurse unless this child folder owns a waypoint — its own map covers it
       // (mirrors Obsidian Waypoint nesting; a plain folder note still recurses).
       if (!waypointFolders.has(entry.path)) appendChildren(entry, depth + 1, out, waypointFolders)
-    } else if (entry.ext === 'md' && !isFolderNote(folder, entry)) {
-      out.push(`${indent}- [[${entry.path.replace(/\.md$/i, '')}|${entry.basename}]]`)
+    } else if (
+      entry.ext === 'md' &&
+      waypointCandidateForPath(entry.path)?.folderPath !== folder.path
+    ) {
+      out.push(`${indent}- ${waypointLink(entry.path, entry.basename)}`)
     }
   }
 }
 
-// Path-with-alias links keep Waypoint maps deterministic even with duplicate
-// basenames (resolveLink prefers an exact path match).
 function folderNoteTarget(folder: WaypointFolder): string | null {
-  for (const c of folder.children) {
-    if (c.kind === 'file' && isFolderNote(folder, c)) return c.path.replace(/\.md$/i, '')
+  let index: string | null = null
+  for (const child of folder.children) {
+    if (child.kind !== 'file') continue
+    const candidate = waypointCandidateForPath(child.path)
+    if (candidate?.folderPath !== folder.path) continue
+    if (candidate.priority === 'named-note') return child.path
+    index = child.path
   }
-  return null
+  return index
 }
 
 // Nested wikilink list of a folder's contents (folders bold + linked to their
@@ -80,24 +96,97 @@ export function generateWaypointList(
   return out.length > 0 ? out.join('\n') : '_(empty)_'
 }
 
-export function hasWaypoint(content: string): boolean {
-  return flagRe().test(content) || WAYPOINT_BEGIN_RE.test(content)
+interface MarkerRange {
+  start: number
+  end: number
 }
 
-// Replace the existing Begin/End block, or the bare flag, with a freshly built
-// block. Returns null if the note has no waypoint marker at all.
-export function updateWaypointInContent(content: string, list: string): string | null {
-  const block = `${WAYPOINT_BEGIN}\n${list}\n${WAYPOINT_END}`
-  const bm = WAYPOINT_BEGIN_RE.exec(content)
-  if (bm) {
-    const after = content.slice(bm.index + bm[0].length)
-    const em = WAYPOINT_END_RE.exec(after)
-    if (em) {
-      const endAt = bm.index + bm[0].length + em.index + em[0].length
-      return content.slice(0, bm.index) + block + content.slice(endAt)
+const markdown = new MarkdownIt({ html: true })
+const INLINE_HTML_CODE = /<!--[\s\S]*?(?:-->|$)|<(code|pre)(?=[\s>])[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi
+
+// Protect code and HTML using Markdown block boundaries, then check the source
+// of candidate lines (inline backticks can span more than one line).
+function waypointRange(content: string): MarkerRange | null {
+  const escapedFlag = flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\r\n]/g, '(?!)')
+  const markers = new RegExp(
+    `^( {0,3})(?:%%[ \\t]*(Begin|End)[ \\t]+Waypoint[ \\t]*%%|${escapedFlag})[ \\t]*\\r?$`,
+    'gim',
+  )
+  let base = content.startsWith('\uFEFF') ? 1 : 0
+  if (/^\uFEFF?---[ \t]*\r?\n/.test(content)) {
+    const close = /\n(?:---|\.\.\.)[ \t]*(?=\r?\n|$)/.exec(content)
+    if (!close) return null
+    base = close.index + close[0].length
+  }
+  const body = content.slice(base)
+  let match = markers.exec(body)
+  if (!match) return null
+  const offsets = [0]
+  for (let i = body.indexOf('\n'); i !== -1; i = body.indexOf('\n', i + 1)) offsets.push(i + 1)
+  let begin = -1
+  let block: MarkerRange | null = null
+  let single: MarkerRange | null = null
+  let commentOpen = false
+  for (const { type, map } of markdown.parse(body, {})) {
+    if (!match) break
+    if (!map || (type !== 'inline' && type !== 'html_block')) continue
+    const start = offsets[map[0]]
+    const end = offsets[map[1]] ?? body.length
+    while (match && match.index < start) match = markers.exec(body)
+    if (!match) break
+    const source = body.slice(start, end)
+    const masked =
+      type === 'inline'
+        ? maskInlineCode(source).replace(INLINE_HTML_CODE, (span) => ' '.repeat(span.length))
+        : source
+    let delimiter = type === 'inline' ? masked.indexOf('%%') : -1
+    while (true) {
+      const candidate = match && match.index < end ? match : null
+      const markerStart = candidate ? candidate.index + candidate[1].length : end
+      if (delimiter !== -1 && start + delimiter < markerStart) {
+        commentOpen = !commentOpen
+        delimiter = masked.indexOf('%%', delimiter + 2)
+        continue
+      }
+      if (!candidate) break
+      match = markers.exec(body)
+      const marker = candidate[2]?.toLowerCase()
+      const markerEnd = candidate.index + candidate[0].trimEnd().length
+      // A one-line custom HTML comment can itself be the flag, but markers
+      // within a multiline HTML comment or raw code block are examples.
+      if (
+        commentOpen ||
+        (type === 'html_block' && (map[1] !== map[0] + 1 || candidate.index !== start)) ||
+        !masked.slice(markerStart - start, markerEnd - start).trim()
+      ) {
+        continue
+      }
+      if (marker === 'begin') {
+        if (begin !== -1) return null
+        begin = markerStart
+      } else if (marker === 'end') {
+        if (begin === -1) return null
+        block ??= { start: base + begin, end: base + markerEnd }
+        begin = -1
+      } else {
+        if (begin !== -1) return null
+        single ??= { start: base + markerStart, end: base + markerEnd }
+      }
     }
   }
-  const fm = flagRe().exec(content)
-  if (fm) return content.slice(0, fm.index) + block + content.slice(fm.index + fm[0].length)
-  return null
+  return begin !== -1 ? null : (block ?? single)
+}
+
+export function hasWaypoint(content: string): boolean {
+  return waypointRange(content) !== null
+}
+
+export function updateWaypointInContent(content: string, list: string): string | null {
+  const range = waypointRange(content)
+  if (!range) return null
+  const nextBreak = content.indexOf('\n', range.start)
+  const lineBreak = nextBreak === -1 ? content.indexOf('\n') : nextBreak
+  const newline = content[lineBreak - 1] === '\r' ? '\r\n' : '\n'
+  const block = [WAYPOINT_BEGIN, list.replace(/\r?\n/g, newline), WAYPOINT_END].join(newline)
+  return content.slice(0, range.start) + block + content.slice(range.end)
 }

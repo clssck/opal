@@ -62,6 +62,7 @@ export const ContextMenu: Component<ContextMenuProps> = (props) => {
       i = (i + dir + n) % n
       if (!isSeparator(items[i])) {
         select(i)
+        menuEl?.children[i]?.scrollIntoView({ block: 'nearest' })
         return
       }
     }
@@ -91,12 +92,15 @@ export const ContextMenu: Component<ContextMenuProps> = (props) => {
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('resize', close)
     window.addEventListener('blur', close)
-    window.addEventListener('scroll', close, true)
+    const onScroll = (event: Event): void => {
+      if (event.target !== menuEl) close()
+    }
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('resize', close)
       window.removeEventListener('blur', close)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('scroll', onScroll, true)
     }
   })
 
@@ -139,6 +143,7 @@ export const ContextMenu: Component<ContextMenuProps> = (props) => {
                 data-selected={selected() === i() ? '' : undefined}
                 role='menuitem'
                 onMouseEnter={() => select(i())}
+                onPointerDown={(e) => e.preventDefault()}
                 onClick={() => choose(item)}
               >
                 <Show when={item.icon} keyed fallback={<span class='ctx-icon-spacer' />}>

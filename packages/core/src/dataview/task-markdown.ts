@@ -1,4 +1,6 @@
 import MarkdownIt from 'markdown-it'
+import { markdownTarget } from '../metadata'
+import { inferOutlink } from './values'
 import type { DvLink, DvTaskPart } from './types'
 import { Link } from './vendor/data-model/value'
 
@@ -52,15 +54,7 @@ export function taskParts(text: string, resolve: (link: Link) => DvLink): DvTask
         while (++i < tokens.length && tokens[i].type !== 'link_close') label += tokens[i].content
         if (/^(?:https?:\/\/|mailto:)/i.test(url)) current.push({ kind: 'external', url, label })
         else if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(url)) current.push(label)
-        else {
-          let target = url
-          try {
-            target = decodeURIComponent(url)
-          } catch {
-            // A literal percent is legal in a vault filename.
-          }
-          current.push(resolve(Link.infer(target, false, label)))
-        }
+        else current.push(resolve(inferOutlink(markdownTarget(url), label)))
         break
       }
       case 'softbreak':

@@ -123,8 +123,21 @@ function collectTags(masked: string, tags: Set<string>, ordered?: string[]): voi
 }
 
 const LINK_RE =
-  /!?\[\[((?:\\.|[^\]\\\n])+)\]\]|!?\[[^\]\n]*\]\(\s*(<[^>\n]*>|(?:\\.|[^()\s\\]|\([^()\n]*\))+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)/gu
+  /!?\[\[((?:\\.|[^\]\\\n])+)\]\]|!?\[((?:\\.|[^\]\\\n])*)\]\(\s*(<[^>\n]*>|(?:\\.|[^()\s\\]|\([^()\n]*\))+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)/gu
 const LINK_SCHEME = /^(?:[a-z][\w+.-]*:|[/\\]{2})/i
+
+// Outlinks are stored as link text. A literal hash in a Markdown destination
+// must stay distinct from a heading separator until Dataview builds the link.
+export function markdownTarget(url: string): string {
+  const hash = url.indexOf('#')
+  try {
+    const path = hash < 0 ? url : url.slice(0, hash)
+    const fragment = hash < 0 ? '' : decodeURIComponent(url.slice(hash))
+    return decodeURIComponent(path).replaceAll('#', '\\#') + fragment
+  } catch {
+    return url
+  }
+}
 
 function collectOutlinks(masked: string, out: Set<string>, item?: DvListItem): void {
   if (!masked.includes('[')) return
@@ -136,13 +149,8 @@ function collectOutlinks(masked: string, out: Set<string>, item?: DvListItem): v
       target = path.trim()
       display = alias
     } else {
-      if (item) display = m[0].slice(m[0].indexOf('[') + 1, m[0].indexOf(']'))
-      target = m[2].replace(/^<|>$/g, '')
-      try {
-        target = decodeURIComponent(target)
-      } catch {
-        // Keep malformed escapes as written.
-      }
+      if (item) display = m[2].replace(/\\([\\[\]])/g, '$1')
+      target = markdownTarget(m[3].replace(/^<|>$/g, ''))
     }
     if (!target || LINK_SCHEME.test(target)) continue
     out.add(target)

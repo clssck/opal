@@ -1,6 +1,7 @@
 import { frontmatterTags, parseFrontmatter } from '@opal/core/metadata'
 import { describe, expect, it } from 'vitest'
 import { parseMarkdown, slugify } from '../src/metadata/parse'
+import { buildResolveIndex, resolveLink, targetNameKey } from '../src/metadata/resolve'
 
 describe('parseFrontmatter', () => {
   it('parses a YAML mapping and reports the body line offset', () => {
@@ -84,6 +85,46 @@ describe('parseMarkdown links and tags', () => {
     expect(parsed.links).toEqual([
       { target: 'Pic.png', display: 'Caption', embed: true, line: 9 },
       { target: './A note.md', display: 'A note', embed: false, line: 10 },
+    ])
+  })
+})
+
+describe('parseMarkdown vault-relative Markdown links', () => {
+  it('resolves escaped labels and encoded filename delimiters by exact vault path', () => {
+    const source = 'Work [R&D]/index.md'
+    const target = 'Work [R&D]/ Plan[#^|] (100%23).md'
+    const index = buildResolveIndex([
+      ' Plan[#^|] (100%23).md',
+      'Work [R&D]/ Plan[#^|] (100#).md',
+      'Work [R&D]/Work [R&D]/ Plan[#^|] (100%23).md',
+      target,
+    ])
+    const raw = String.raw`- [ Plan\[\#\^\|\] \(100\%23\)](Work%20%5BR%26D%5D/%20Plan%5B%23%5E%7C%5D%20%28100%2523%29.md#A%20heading)`
+    const { links } = parseMarkdown(source, raw)
+    expect(links.map((link) => [link.display, resolveLink(link.target, index, source)])).toEqual([
+      [' Plan[#^|] (100%23)', target],
+    ])
+    expect(targetNameKey(links[0].target)).toBe(' plan[#^|] (100%23)')
+  })
+
+  it('keeps literal wiki percent sequences and malformed URL escapes but skips external URLs', () => {
+    const content = [
+      '[[A%23B]] [Markdown](./A%23B.md) [Malformed](Bad%GG.md)',
+      '[Same note](#Here) [Email](mailto:a@example.com) [Remote](//example.com/Z.md)',
+      '[URL](https://example.com/X.md) [Filename with colon](Reports%3A%20%5BNew%5D.md)',
+    ].join('\n')
+    const index = buildResolveIndex([
+      'Area/A%23B.md',
+      'Area/A#B.md',
+      'Bad%GG.md',
+      'Reports: [New].md',
+    ])
+    const { links } = parseMarkdown('Area/Home.md', content)
+    expect(links.map(({ target }) => resolveLink(target, index, 'Area/Home.md'))).toEqual([
+      'Area/A%23B.md',
+      'Area/A#B.md',
+      'Bad%GG.md',
+      'Reports: [New].md',
     ])
   })
 })

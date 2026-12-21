@@ -1,6 +1,7 @@
 import { statusFor, type TaskMarker } from '@opal/core/planner/model'
 import { parseTasks, statusToChar, type TaskItem, type TaskPatch } from '@opal/core/tasks'
 import type { Editor, MarkdownSectionInformation } from 'obsidian'
+import { reconcileEditors } from './noteEdit'
 
 export function taskTogglePatch(
   task: TaskItem,
@@ -12,15 +13,7 @@ export function taskTogglePatch(
 }
 
 export function reconcileTaskEditors(editors: Iterable<Editor>): Editor | undefined {
-  let editor: Editor | undefined
-  let source: string | undefined
-  for (const candidate of editors) {
-    if (editor === candidate) continue
-    if (!editor) editor = candidate
-    else if ((source ??= editor.getValue()) !== candidate.getValue())
-      throw new Error('Task note has conflicting open editors.')
-  }
-  return editor
+  return reconcileEditors(editors, 'Task note')
 }
 
 interface RenderedCheckbox {

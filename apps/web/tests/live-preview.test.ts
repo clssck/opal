@@ -5,6 +5,7 @@ import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { livePreview } from '../src/editor/livePreview'
 import { markdownExtension, vaultTreeChanged } from '../src/editor/setup'
+import { openFileAtHeading } from '../src/store'
 import type { TFolder } from '../src/types'
 
 const tree = vi.hoisted(() => ({
@@ -43,7 +44,7 @@ afterEach(() => {
   view = null
 })
 
-function mount(doc: string): EditorView {
+function mount(doc: string, path = 'Home.md'): EditorView {
   const parent = document.createElement('div')
   document.body.append(parent)
   view = new EditorView({
@@ -51,13 +52,37 @@ function mount(doc: string): EditorView {
     state: EditorState.create({
       doc,
       selection: { anchor: 0 },
-      extensions: [markdownExtension(), livePreview(() => ({ groupId: 'main', path: 'Home.md' }))],
+      extensions: [markdownExtension(), livePreview(() => ({ groupId: 'main', path }))],
     }),
   })
   return view
 }
 
 describe('live preview', () => {
+  it('opens the exact vault note from a Waypoint Markdown link, including the real fragment', () => {
+    const path = 'Work [R&D]/A[#^|] (100%23).md'
+    const from = 'Work [R&D]/Home.md'
+    tree.current = folder([from, path, 'A[#^|] (100%23).md'])
+    vi.mocked(openFileAtHeading).mockClear()
+    const editor = mount(
+      [
+        '# Home',
+        '',
+        String.raw`- [A\[\#\^\|\] \(100\%23\)](Work%20%5BR%26D%5D/A%5B%23%5E%7C%5D%20%28100%2523%29.md#Second%20heading)`,
+        '- [Remote](https://example.com/A.md)',
+        String.raw`\[Literal](Work%20%5BR%26D%5D/A%5B%23%5E%7C%5D%20%28100%2523%29.md)`,
+      ].join('\n'),
+      from,
+    )
+    const links = editor.contentDOM.querySelectorAll<HTMLElement>('.cm-lp-wikilink')
+    expect([...links].map((link) => link.textContent)).toEqual(['A[#^|] (100%23)'])
+    links[0].click()
+    expect(openFileAtHeading).toHaveBeenCalledExactlyOnceWith(path, 'Second heading', 'main')
+
+    editor.dispatch({ selection: { anchor: editor.state.doc.line(3).from + 2 } })
+    expect(editor.contentDOM.querySelector('.cm-lp-wikilink')).toBeNull()
+  })
+
   it('re-resolves links when a later vault tree snapshot is published', () => {
     tree.current = folder(['Home.md'])
     const editor = mount('# Home\n\nSee [[Late]] and [[Home]].')

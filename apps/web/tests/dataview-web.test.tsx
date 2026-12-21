@@ -6,6 +6,7 @@ import { EditorView, keymap } from '@codemirror/view'
 import type { DvPage } from '@opal/core/dataview'
 import { readPlannerSettings, TaskPlanner } from '@opal/core/planner'
 import { editTask, parseTasks } from '@opal/core/tasks'
+import { generateWaypointList } from '@opal/core/waypoint'
 import { render } from '@solidjs/web'
 import { createStore, flush } from 'solid-js'
 import { assert, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +19,7 @@ import type {
   decorateRenderedTasks as decorateTasks,
 } from '../src/markdown/renderNote'
 import type { toggleDataviewTask as writeDataviewTask } from '../src/store'
+import type { TFolder } from '../src/types'
 
 const query = '```opal-dataview\nLIST FROM #project\n```'
 const tableQuery = '```opal-dataview\nTABLE rating AS "Score" LIMIT 5\n```'
@@ -41,6 +43,7 @@ const statuses = [
   { marker: '?', name: 'Question', status: 'doing' as const, next: 'x' },
 ]
 let planner: TaskPlanner | null = null
+let tree: TFolder | null = null
 const [mockState, setMockState] = createStore({
   activePaneId: 'main',
   editorMutationFrozen: false,
@@ -77,7 +80,7 @@ beforeAll(async () => {
     toggleDataviewTask,
     toggleTaskAt,
     state: mockState,
-    vaultTree: () => null,
+    vaultTree: () => tree,
   }))
   // Load the app modules after installing the reactive store mock.
   ;({ ReadingView } = await import('../src/components/ReadingView'))
@@ -87,6 +90,7 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
+  tree = null
   metadata.pages.mockReset()
   getMetadata.mockClear()
   openFileAtHeading.mockClear()
@@ -214,6 +218,62 @@ describe('Web Tasks in notes', () => {
     } finally {
       instance.destroy()
       planner = null
+    }
+  })
+
+  it('opens a generated Waypoint link in the reading pane without changing external links', async () => {
+    const name = 'A[#^|] (100%23)'
+    const path = `main/Work [R&D]/${name}.md`
+    const file = {
+      kind: 'file' as const,
+      name: `${name}.md`,
+      path,
+      basename: name,
+      ext: 'md',
+      stat: { size: 0, mtimeMs: 0 },
+    }
+    const folder: TFolder = {
+      kind: 'folder',
+      path: 'main/Work [R&D]',
+      name: 'Work [R&D]',
+      children: [file],
+    }
+    tree = {
+      kind: 'folder',
+      path: '',
+      name: 'vault',
+      children: [folder, { ...file, path: file.name }],
+    }
+    setMockState((draft) => {
+      draft.settings.modules.dataview = false
+      draft.testPathSuffix = '/Work [R&D]/Home'
+      draft.testContent = [
+        '%% Begin Waypoint %%',
+        generateWaypointList(folder),
+        '%% End Waypoint %%',
+        '',
+        '[Remote](https://example.com/A.md) [Unsafe](javascript:alert%281%29)',
+      ].join('\n')
+    })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ReadingView group='main' />, root)
+    try {
+      await vi.waitFor(() => {
+        expect(root.querySelector('a.internal-link')?.textContent).toBe(name)
+      })
+      const note = root.querySelector<HTMLAnchorElement>('a.internal-link')
+      assert(note)
+      expect(note.getAttribute('href')).toBeNull()
+      note.click()
+      expect(openFileAtHeading).toHaveBeenCalledExactlyOnceWith(path, null, 'main')
+      const external = root.querySelector<HTMLAnchorElement>('a[href="https://example.com/A.md"]')
+      expect(external?.getAttribute('target')).toBe('_blank')
+      expect(external?.getAttribute('rel')).toBe('noreferrer noopener')
+      expect(root.querySelector('a[href^="javascript:"]')).toBeNull()
+    } finally {
+      dispose()
+      root.remove()
     }
   })
 

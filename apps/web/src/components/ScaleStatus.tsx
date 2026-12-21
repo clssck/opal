@@ -14,7 +14,7 @@ export const ScaleStatus: Component = () => (
       state.discovery.phase === 'scanning' ||
       state.discovery.phase === 'failed' ||
       state.move.phase !== 'idle' ||
-      !state.waypoints.complete
+      (state.settings.modules.folders && !state.waypoints.complete)
     }
   >
     <section class='scale-status' aria-live='polite' aria-label='Vault activity'>
@@ -103,7 +103,7 @@ export const ScaleStatus: Component = () => (
         <Match when={state.discovery.phase === 'scanning'}>
           <span>Discovering vault… {state.discovery.scanned.toLocaleString()} entries</span>
         </Match>
-        <Match when={!state.waypoints.complete}>
+        <Match when={state.settings.modules.folders && !state.waypoints.complete}>
           <div class='scale-status__row'>
             <span>
               {state.waypoints.error ?? 'Folder maps are partial while discovery finishes.'}

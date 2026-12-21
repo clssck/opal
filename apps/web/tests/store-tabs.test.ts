@@ -1,4 +1,5 @@
 import { emptyCanvas, parseCanvas, serializeCanvas } from '@opal/canvas-ui/file'
+import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { readPlannerSettings } from '@opal/core/planner/model'
 import { parseTasks, type TaskItem } from '@opal/core/tasks'
 import { createEffect, createRoot, flush } from 'solid-js'
@@ -22,7 +23,11 @@ import type {
 } from '../src/vault/adapter'
 import { DEMO_NOTES, DEMO_VAULT_DIR, DEMO_VAULT_ID } from '../src/vault/demo'
 import { HandleAdapter } from '../src/vault/handleAdapter'
-import { createEmptyVaultSession, type VaultSessionEnvelope } from '../src/workspace/types'
+import {
+  createEmptyVaultSession,
+  parseVaultSession,
+  type VaultSessionEnvelope,
+} from '../src/workspace/types'
 import { MemoryFileSystem } from './fixtures/filesystem'
 
 const persistence = vi.hoisted(() => ({
@@ -75,6 +80,16 @@ const metadataTest = vi.hoisted(() => ({
   instances: [] as MetadataClientDouble[],
 }))
 
+const templateUI = vi.hoisted(() => ({
+  configureTemplates: vi.fn(),
+  chooseTemplate: vi.fn(),
+  promptTemplate: vi.fn(),
+}))
+vi.mock('@opal/core/template-ui', () => templateUI)
+
+const activeEditor = vi.hoisted(() => vi.fn())
+vi.mock('../src/plugins/editor', () => ({ activeEditor }))
+
 vi.mock('../src/workspace/persist', () => ({
   loadVaultSession: vi.fn(async (vaultId: string) => {
     const value = persistence.sessions.get(vaultId)
@@ -92,6 +107,14 @@ vi.mock('../src/vault/persist', () => ({
   loadMoveJournals: vi.fn(async (vaultId: string) =>
     persistence.journals.filter((journal) => journal.vaultId === vaultId),
   ),
+  saveMoveJournal: vi.fn(async (journal: MoveJournalV1) => {
+    const index = persistence.journals.findIndex(
+      (entry) => entry.id === journal.id && entry.vaultId === journal.vaultId,
+    )
+    const snapshot = structuredClone(journal)
+    if (index < 0) persistence.journals.push(snapshot)
+    else persistence.journals[index] = snapshot
+  }),
   clearMoveJournal: vi.fn(async (vaultId: string, id: string) => {
     persistence.journals = persistence.journals.filter(
       (journal) => journal.vaultId !== vaultId || journal.id !== id,
@@ -252,7 +275,9 @@ import {
   closePane,
   closeTab,
   commitCreatedFiles,
+  configureFolderTemplates,
   createCanvas,
+  createFolder,
   createFolderNote,
   createNote,
   cycleWorkspaceTab,
@@ -265,6 +290,7 @@ import {
   freezeEditorMutations,
   getMetadata,
   getTaskPlanner,
+  insertTemplate,
   MAX_DRAFT_BYTES,
   moveWorkspaceTab,
   openCreator,
@@ -279,6 +305,8 @@ import {
   reloadFromDisk,
   renameEntry,
   reopenClosedTab,
+  requestProjectFolder,
+  requestTemplatedNote,
   resolveMoveRecovery,
   restartVaultDiscovery,
   retryMetadata,
@@ -681,6 +709,10 @@ describe('persisted workspace continuity store', () => {
     metadataTest.instances.length = 0
     persistence.saveError = null
     persistence.clear.mockClear()
+    templateUI.configureTemplates.mockReset()
+    templateUI.chooseTemplate.mockReset()
+    templateUI.promptTemplate.mockReset()
+    activeEditor.mockReset()
     vi.clearAllMocks()
   })
 
@@ -2199,6 +2231,267 @@ describe('persisted workspace continuity store', () => {
     adapter.discoveryGates[0]?.resolve(undefined)
     await opening
     expect(activePath()).toBe('selected.md')
+  })
+
+  it('persists inherited template rules per vault and follows renamed rules and templates', async () => {
+    const fs = new MemoryFileSystem({
+      Library: { 'Default.md': 'Root {{title}}', 'Work.md': 'Work {{folder}}' },
+      Area: { Nested: {} },
+      Areas: {},
+    })
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'template-preferences')
+    const session = createEmptyVaultSession(adapter.vaultId)
+    session.preferences.planner = { ...readPlannerSettings(undefined), globalQuery: 'not done' }
+    persistence.sessions.set(adapter.vaultId, session)
+    await openVault(adapter)
+    templateUI.configureTemplates.mockResolvedValue({
+      folder: 'Library',
+      rules: [
+        { folder: '', template: 'Library/Default.md' },
+        { folder: 'Area', template: 'Library/Work.md' },
+      ],
+    })
+    await configureFolderTemplates()
+    expect(await createNote('Area/Nested', 'Planning')).toBe(true)
+    expect(await createNote('Areas', 'Nearby')).toBe(true)
+    expect(await createNote('Library', 'New template')).toBe(true)
+    expect(fs.text('Area/Nested/Planning.md')).toBe('Work Area/Nested')
+    expect(fs.text('Areas/Nearby.md')).toBe('Root Nearby')
+    expect(fs.text('Library/New template.md')).toBe('')
+
+    await renameEntry('Library', 'Blueprints')
+    await renameEntry('Blueprints/Work.md', 'Blueprints/Scoped.md')
+    await renameEntry('Area', 'Company')
+    await flushSessionPersistence()
+    const restored = parseVaultSession(persistence.sessions.get(adapter.vaultId), adapter.vaultId)
+    expect(restored.preferences).toMatchObject({
+      templates: {
+        folder: 'Blueprints',
+        rules: expect.arrayContaining([
+          { folder: '', template: 'Blueprints/Default.md' },
+          { folder: 'Company', template: 'Blueprints/Scoped.md' },
+        ]),
+      },
+      planner: { globalQuery: 'not done' },
+    })
+    const other = await emptyVault('template-other-vault')
+    expect(await createNote('', 'Plain')).toBe(true)
+    expect(other.files.get('Plain.md')?.content).toBe('')
+    await openVault(adapter)
+    expect(await createNote('Company/Nested', 'After moving')).toBe(true)
+    expect(fs.text('Company/Nested/After moving.md')).toBe('Work Company/Nested')
+    await deleteEntry('Blueprints/Scoped.md')
+    expect(await createNote('Company/Nested', 'Missing template')).toBe(true)
+    expect(fs.text('Company/Nested/Missing template.md')).toBe('')
+    expect(state.notice).toContain('no longer exists')
+  })
+
+  it('creates explicitly templated notes only after all prompts are accepted', async () => {
+    const fs = new MemoryFileSystem({
+      Templates: { 'Plan.md': '{{title}}: {{prompt:Owner|Someone}}' },
+      Work: {},
+    })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'template-notes'))
+    templateUI.promptTemplate.mockResolvedValueOnce('Plan').mockResolvedValueOnce('Ada')
+    templateUI.chooseTemplate.mockResolvedValueOnce('Templates/Plan.md')
+    await requestTemplatedNote('Work')
+    expect(fs.text('Work/Plan.md')).toBe('Plan: Ada')
+    expect(templateUI.chooseTemplate).toHaveBeenCalledWith(document.body, ['Templates/Plan.md'])
+
+    templateUI.chooseTemplate.mockResolvedValueOnce(null)
+    expect(await createNote('Work', 'No selection', true)).toBe(false)
+    templateUI.chooseTemplate.mockResolvedValueOnce('Templates/Plan.md')
+    templateUI.promptTemplate.mockResolvedValueOnce(null)
+    expect(await createNote('Work', 'No answer', true)).toBe(false)
+    expect(fs.exists('Work/No selection.md')).toBe(false)
+    expect(fs.exists('Work/No answer.md')).toBe(false)
+  })
+
+  it('cancels a scoped template after a module cycle, vault switch or destination collision', async () => {
+    const fs = new MemoryFileSystem({ Templates: { 'Brief.md': '{{prompt:Title|Brief}}' } })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'template-stale'))
+    templateUI.configureTemplates.mockResolvedValue({
+      folder: 'Templates',
+      rules: [{ folder: '', template: 'Templates/Brief.md' }],
+    })
+    await configureFolderTemplates()
+
+    const pending = deferred<string>()
+    templateUI.promptTemplate.mockReturnValueOnce(pending.promise)
+    const creating = createNote('', 'Disabled mid-prompt')
+    await vi.waitFor(() => expect(templateUI.promptTemplate).toHaveBeenCalledTimes(1))
+    const modules = { ...state.settings.modules }
+    setSetting('modules', { ...modules, folders: false })
+    setSetting('modules', modules)
+    pending.resolve('Do not write')
+    expect(await creating).toBe(false)
+    expect(fs.exists('Disabled mid-prompt.md')).toBe(false)
+
+    const collision = deferred<string>()
+    templateUI.promptTemplate.mockReturnValueOnce(collision.promise)
+    const colliding = createNote('', 'Collision')
+    await vi.waitFor(() => expect(templateUI.promptTemplate).toHaveBeenCalledTimes(2))
+    fs.putText('Collision.md', 'Existing external note')
+    collision.resolve('Do not overwrite')
+    expect(await colliding).toBe(false)
+    expect(fs.text('Collision.md')).toBe('Existing external note')
+
+    const switchVault = deferred<string>()
+    templateUI.promptTemplate.mockReturnValueOnce(switchVault.promise)
+    const stale = createNote('', 'Switched')
+    await vi.waitFor(() => expect(templateUI.promptTemplate).toHaveBeenCalledTimes(3))
+    const next = await emptyVault('template-stale-next')
+    switchVault.resolve('Do not write to either vault')
+    expect(await stale).toBe(false)
+    expect(fs.exists('Switched.md')).toBe(false)
+    expect(next.files.has('Switched.md')).toBe(false)
+  })
+
+  it('inserts against the active selection without applying a result over newer editor content', async () => {
+    const fs = new MemoryFileSystem({
+      'Page.md': 'Keep THIS here',
+      Templates: { 'Quote.md': '{{selection}}\r\nis in {{title}} {{prompt:Suffix|!}}' },
+    })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'template-insert'))
+    await openFile('Page.md', { preview: false })
+    setMode('source')
+    const view = {
+      state: EditorState.create({ doc: fs.text('Page.md'), selection: { anchor: 5, head: 9 } }),
+      focus: vi.fn(),
+      dispatch: vi.fn((transaction: TransactionSpec) => {
+        view.state = view.state.update(transaction).state
+        setDocContent('Page.md', view.state.doc.toString())
+      }),
+    }
+    activeEditor.mockReturnValue(view)
+    templateUI.chooseTemplate.mockResolvedValue('Templates/Quote.md')
+    templateUI.promptTemplate.mockResolvedValueOnce('!')
+    await insertTemplate()
+    expect(activeDocument()?.content).toBe('Keep THIS\nis in Page ! here')
+    expect(view.state.selection.main.anchor).toBe('Keep THIS\nis in Page !'.length)
+
+    const prompt = deferred<string>()
+    templateUI.promptTemplate.mockReturnValueOnce(prompt.promise)
+    const inserting = insertTemplate()
+    await vi.waitFor(() => expect(templateUI.promptTemplate).toHaveBeenCalledTimes(2))
+    view.dispatch({ changes: { from: 0, insert: 'New draft: ' } })
+    prompt.resolve('Ignored')
+    await inserting
+    expect(activeDocument()?.content).toBe('New draft: Keep THIS\nis in Page ! here')
+    expect(view.dispatch).toHaveBeenCalledTimes(2)
+  })
+
+  it('creates only explicit project dashboards, respects existing folder notes and disables writes', async () => {
+    const mark = '%% Waypoint %%'
+    const fs = new MemoryFileSystem({
+      Existing: { 'index.md': 'Unchanged legacy folder note' },
+      'index.md': mark,
+      Templates: { 'Base.md': 'From template' },
+    })
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'project-creation')
+    const modules = { ...state.settings.modules }
+    try {
+      setSetting('modules', { ...modules, folders: false })
+      await openVault(adapter)
+      expect(fs.text('index.md')).toBe(mark)
+      expect(await updateWaypoint('index.md')).toBe(false)
+      expect(fs.text('index.md')).toBe(mark)
+      expect(await createFolder('', 'Disabled', true)).toBe(false)
+      expect(await createNote('', 'Disabled note', true)).toBe(false)
+      await createFolderNote('Existing')
+      expect(activePath()).toBe('Existing/index.md')
+      setMode('read')
+      expect(
+        await createNote('Daily', '2026-03-15', false, {
+          fallbackContent: '# 2026-03-15',
+          createParent: true,
+          preserveView: true,
+        }),
+      ).toBe(true)
+      expect(fs.text('Daily/2026-03-15.md')).toBe('# 2026-03-15')
+      expect(state.mode).toBe('read')
+
+      setSetting('modules', modules)
+      expect(await createFolder('', 'Plain')).toBe(true)
+      expect(fs.exists('Plain/Plain.md')).toBe(false)
+      templateUI.promptTemplate.mockResolvedValueOnce('Project')
+      await requestProjectFolder()
+      expect(activePath()).toBe('Project/Project.md')
+      expect(activeDocument()?.content).toContain('## Open tasks & deadlines')
+      expect(activeDocument()?.content).toContain('## Recent changes')
+      await createFolderNote('Existing', true)
+      expect(fs.exists('Existing/Existing.md')).toBe(false)
+      expect(fs.text('Existing/index.md')).toBe('Unchanged legacy folder note')
+      await createFolderNote('Plain', true)
+      expect(activePath()).toBe('Plain/Plain.md')
+      await refreshWaypointsFor('')
+      await flushPendingSaveAsync()
+      expect(fs.text('index.md')).toContain('[[Project/Project|Project]]')
+    } finally {
+      setSetting('modules', modules)
+    }
+  })
+
+  it('refreshes both branches and nested indexes after moves and preserves dirty waypoint text', async () => {
+    const marker = '%% Waypoint %%'
+    const fs = new MemoryFileSystem({
+      Area: {
+        'index.md': `# Area\n\n${marker}`,
+        Mid: {
+          'Mid.md': `# Dashboard\n\n${marker}`,
+          Sub: { 'Sub.md': marker, 'report.md': 'status' },
+        },
+      },
+      Other: { 'index.md': marker },
+    })
+    await openVault(new HandleAdapter(fs.root, 'opfs', 'test', 'waypoint-subtree'))
+    await renameEntry('Area/Mid', 'Other/Moved')
+    await flushPendingSaveAsync()
+    expect(fs.text('Area/index.md')).not.toContain('Mid')
+    expect(fs.text('Other/index.md')).toContain('[[Other/Moved/Moved|Moved]]')
+    expect(fs.text('Other/Moved/Moved.md')).toContain('[[Other/Moved/Sub/Sub|Sub]]')
+    expect(fs.text('Other/Moved/Sub/Sub.md')).toContain('[[Other/Moved/Sub/report|report]]')
+    expect(fs.text('Other/Moved/Sub/Sub.md')).not.toContain('Area/Mid')
+
+    const home = 'Other/Moved/Moved.md'
+    await openFile(home, { preview: false })
+    expect(setDocContent(home, `Unsaved before\n\n${marker}\n\nUnsaved after`)).toBe(true)
+    expect(await createNote('Other/Moved', 'New')).toBe(true)
+    await refreshWaypointsFor('Other/Moved')
+    expect(documentForPath(home)?.content).toContain('Unsaved before')
+    expect(documentForPath(home)?.content).toContain('[[Other/Moved/New|New]]')
+    expect(documentForPath(home)?.content).toContain('Unsaved after')
+
+    expect(setDocContent(home, 'Removed the index marker')).toBe(true)
+    expect(await save(home)).toBe(true)
+    await refreshWaypointsFor('Other/Moved')
+    await flushPendingSaveAsync()
+    expect(fs.text('Other/index.md')).toContain('[[Other/Moved/New|New]]')
+  })
+
+  it('refreshes discoveries without rewriting a closed waypoint that has a crash draft', async () => {
+    const path = 'Area/index.md'
+    const marker = '%% Waypoint %%'
+    const fs = new MemoryFileSystem({ '0.md': 'General', Area: { 'index.md': marker } })
+    const adapter = new HandleAdapter(fs.root, 'opfs', 'test', 'waypoint-draft-discovery')
+    const session = createEmptyVaultSession(adapter.vaultId)
+    session.drafts[path] = {
+      path,
+      content: `Draft lead\n\n${marker}\n\nDraft tail`,
+      revision: 1,
+      updatedAt: 1,
+      baseStat: await adapter.stat(path),
+    }
+    persistence.sessions.set(adapter.vaultId, session)
+    await openVault(adapter)
+    fs.putText('Area/External.md', 'added outside the app')
+    await restartVaultDiscovery()
+    expect(fs.text(path)).toBe(marker)
+    expect(await openFile(path, { preview: false })).toBe(true)
+    await refreshWaypointsFor('Area')
+    expect(activeDocument()?.content).toContain('Draft lead')
+    expect(activeDocument()?.content).toContain('[[Area/External|External]]')
+    expect(activeDocument()?.content).toContain('Draft tail')
   })
 
   it('finalizes waypoint membership, coalesces ancestors, and rebuilds from discovery', async () => {

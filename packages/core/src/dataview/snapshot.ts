@@ -3,7 +3,7 @@ import { DataviewError, type DvPage } from './types'
 import type { Source } from './vendor/data-index/source'
 import { type DataObject, Link } from './vendor/data-model/value'
 import type { LinkHandler } from './vendor/expression/context'
-import { csvFields, serializePage, type PageData } from './values'
+import { csvFields, inferOutlink, serializePage, type PageData } from './values'
 
 // A revision is immutable. Share its lookup tables, reverse links and lazily
 // typed values between queries without retaining a closed vault or editor.
@@ -111,7 +111,7 @@ export class Snapshot {
   private links(page: DvPage): Link[] {
     let links = this.outgoing.get(page)
     if (!links) {
-      links = (page.outlinks ?? []).map((target) => this.link(Link.infer(target), page.path))
+      links = (page.outlinks ?? []).map((target) => this.link(inferOutlink(target), page.path))
       this.outgoing.set(page, links)
     }
     return links

@@ -17,14 +17,15 @@ export function keyOf(value: string): string {
   return value.replace(/\.md$/i, '').toLowerCase()
 }
 
-// Strip a written link target down to its path portion (drop #heading, ^block,
-// leading ./), matching what resolveLink resolves against.
+// Strip a link target down to its path. Markdown destinations with URL-encoded
+// filename delimiters escape them so they don't become wiki heading/block refs.
 export function cleanTarget(target: string): string {
-  return target
-    .split('#')[0]
-    .split('^')[0]
+  const subpath = target.search(/(?<!\\)[#^]/)
+  const path = subpath < 0 ? target : target.slice(0, subpath)
+  return path
     .replace(/^\.?\//, '')
     .trim()
+    .replace(/\\([#^])|^\\(\s)/g, '$1$2')
 }
 
 // The basename key of a link target. Every link that resolves to a note shares

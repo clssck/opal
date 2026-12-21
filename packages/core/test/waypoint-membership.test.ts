@@ -82,6 +82,18 @@ describe('incremental waypoint membership', () => {
     expect(winningWaypointCandidate(state.candidates.get('Area'))?.path).toBe('Area/index.md')
   })
 
+  it('never promotes an index discovered after the named note', () => {
+    let state = createWaypointMembershipState(generation)
+    for (const path of ['Area/Area.md', 'Area/index.md']) {
+      state = reduceWaypointMembership(state, { type: 'candidate-upsert', path, generation })
+    }
+    expect(pendingWaypointReads(state).map(({ path }) => path)).toEqual(['Area/Area.md'])
+    state = applyCandidateResult(state, 'Area/index.md', true)
+    state = applyCandidateResult(state, 'Area/Area.md', false)
+    expect(state.folders.has('Area')).toBe(false)
+    expect(winningWaypointCandidate(state.candidates.get('Area'))?.path).toBe('Area/Area.md')
+  })
+
   it('toggles membership from fresh content and transfers status through a rename', () => {
     let state = createWaypointMembershipState(generation)
     state = reduceWaypointMembership(state, {
@@ -176,6 +188,27 @@ describe('incremental waypoint membership', () => {
       revision: staleRevision,
     })
     expect(state.folders.has('')).toBe(true)
+  })
+
+  it('ignores a stale read when the same pending candidate is upserted again', () => {
+    const upsert = { type: 'candidate-upsert', path: 'index.md', generation } as const
+    const pending = reduceWaypointMembership(createWaypointMembershipState(generation), upsert)
+    const [stale] = pendingWaypointReads(pending)
+    if (!stale) throw new Error('missing pending read')
+    let fresh = reduceWaypointMembership(pending, upsert)
+    const [replacement] = pendingWaypointReads(fresh)
+    expect(replacement?.revision).toBeGreaterThan(stale.revision)
+
+    fresh = applyCandidateResult(fresh, 'index.md', false)
+    const replay = reduceWaypointMembership(fresh, {
+      type: 'candidate-result',
+      path: 'index.md',
+      hasWaypoint: true,
+      generation,
+      revision: stale.revision,
+    })
+    expect(replay).toBe(fresh)
+    expect(replay.folders.has('')).toBe(false)
   })
 
   it('resets all partial membership when the discovery generation changes', () => {

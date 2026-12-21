@@ -294,6 +294,13 @@ export class QueryFields {
       })
     }
 
+    // A project path is a literal prefix, not a regex or a substring of another folder.
+    const prefix = /^path starts with (.+)$/i.exec(line)
+    if (prefix) {
+      const path = prefix[1] === '/' ? '' : prefix[1]
+      return result((task) => task.path.startsWith(path))
+    }
+
     const text =
       /^(.+?)\s+(regex does not match|regex matches|does not include|do not include|includes?|is not|is)(?:\s+(.+))?$/i.exec(
         line,

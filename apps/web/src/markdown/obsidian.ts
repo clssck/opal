@@ -1,4 +1,5 @@
 import type { Env, MarkdownIt, ParserCore, ParserInline, RendererRule, Token } from 'markdown-it'
+import { resolveMarkdownNote } from '../metadata/markdownLink'
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import { escapeHtml, isImagePath } from './util'
 
@@ -435,6 +436,18 @@ export function obsidianPlugin(md: MarkdownIt): void {
   md.inline.ruler.before('link', 'tag', tagRule)
   md.core.ruler.after('block', 'opal_callouts', calloutRule)
   md.core.ruler.before('inline', 'opal_line_map', stampLines)
+  const linkOpen = md.renderer.rules.link_open
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    const href = String(tokens[idx].attrGet('href') ?? '')
+    const note =
+      href && isRenderContext(env) && resolveMarkdownNote(href, env.resolve, env.fromPath)
+    if (note) {
+      return `<a class="internal-link" data-path="${escapeHtml(note.path)}" data-target="${escapeHtml(note.target)}">`
+    }
+    return linkOpen
+      ? linkOpen(tokens, idx, options, env, self)
+      : self.renderToken(tokens, idx, options)
+  }
   md.renderer.rules.wikilink = renderWikilink
   md.renderer.rules.tag = renderTag
   md.renderer.rules.callout_open = renderCalloutOpen

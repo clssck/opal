@@ -1,6 +1,7 @@
 import { emptyCanvas, parseCanvas } from '@opal/canvas-ui/file'
 import type { DvTaskResult } from '@opal/core/dataview'
 import { setDataviewTask } from '@opal/core/dataview/task-edit'
+import { canFormat } from '@opal/core/format'
 import { isCanvasPath } from '@opal/core/modules'
 import {
   localDay,
@@ -10,6 +11,7 @@ import {
   statusFor,
   TaskPlanner,
 } from '@opal/core/planner'
+import { folderHome, projectHome } from '@opal/core/project'
 import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from '@opal/core/snippets'
 import {
   cycleTaskLine,
@@ -20,6 +22,15 @@ import {
   type TaskItem,
   type TaskStatus,
 } from '@opal/core/tasks'
+import { chooseTemplate, configureTemplates, promptTemplate } from '@opal/core/template-ui'
+import {
+  movedTemplates,
+  readTemplateSettings,
+  renderTemplate,
+  templateFiles,
+  templateFor,
+  type TemplateContext,
+} from '@opal/core/templates'
 import {
   findHeadingLine,
   generateTocList,
@@ -29,7 +40,6 @@ import {
 } from '@opal/core/toc'
 import {
   generateWaypointList,
-  getWaypointFlag,
   hasWaypoint,
   setWaypointFlag,
   updateWaypointInContent,
@@ -39,13 +49,16 @@ import {
   type PendingWaypointRead,
   pendingWaypointReads,
   reduceWaypointMembership,
+  waypointCandidateForPath,
   type WaypointMembershipState,
+  winningWaypointCandidate,
 } from '@opal/core/waypoint-membership'
 import { createProjection, createSignal, createStore, getObserver } from 'solid-js'
 import { isImagePath } from './markdown/util'
 import { MetadataClient, MetadataClientError } from './metadata'
 import { resolveLink } from './metadata/resolve'
 import type { IndexProgress } from './metadata/types'
+import { activeEditor } from './plugins/editor'
 import type { InstalledServiceWorkerUpdate } from './pwa/runtime'
 import { defaultSidebarOpen } from './responsive'
 import {
@@ -65,6 +78,8 @@ import {
   findEntry,
   findFolder,
   folderNotePath,
+  foldersForTree,
+  markdownFilesForTree,
   reduceDiscoveryTree,
   resolveIndexForTree,
 } from './tree'
@@ -104,7 +119,7 @@ import {
   openTab as openSessionTab,
   pinTab as pinSessionTab,
   removeDraft,
-  renamePath as renameSessionPath,
+  renamePath,
   resizeSplit as resizeSplitTransition,
   setActiveGroup as setActiveGroupTransition,
   splitPane as splitPaneTransition,
@@ -433,9 +448,12 @@ let discoveryGeneration = 0
 let discoveryTreeState: DiscoveryTreeState = EMPTY_DISCOVERY_TREE
 let waypointMembership: WaypointMembershipState = createWaypointMembershipState()
 let moveController: AbortController | null = null
+let folderModuleEpoch = 0
+let templateSettingsEpoch = 0
 let waypointRefreshEpoch = 0
 let waypointRefreshPending = new Set<string>()
 let waypointRefreshOperation: Promise<void> | null = null
+const folderNoteIO = new Map<string, Promise<void>>()
 const recentlyClosed: Array<{ vaultId: string; groupId: string; path: string }> = []
 
 let metadataStartScheduled = false
@@ -847,6 +865,20 @@ function updateSessionPreferences(
   replaceSession({ ...session, preferences: update(session.preferences) })
 }
 
+function renameSessionPath(
+  session: VaultSessionEnvelope,
+  from: string,
+  to: string,
+): VaultSessionEnvelope {
+  const next = renamePath(session, from, to)
+  const settings = next.preferences.templates
+  if (!settings) return next
+  const templates = movedTemplates(settings, from, to)
+  if (templates === settings) return next
+  templateSettingsEpoch += 1
+  return { ...next, preferences: { ...next.preferences, templates } }
+}
+
 function expandedFolderRecord(paths: readonly string[]): Record<string, boolean> {
   const expanded: Record<string, boolean> = {}
   for (const path of paths) defineRecordValue(expanded, path, true)
@@ -978,6 +1010,7 @@ function resetVaultSession(): void {
   moveController = null
   cancelAllSessionTimers()
   hydratedPaths.clear()
+  folderNoteIO.clear()
   durableDraftWarnings.clear()
   backgroundPersistenceWarningShown = false
   recentlyClosed.length = 0
@@ -1076,7 +1109,7 @@ function removeTreeEntry(
   return null
 }
 
-function patchCreatedEntry(path: string, kind: 'file' | 'folder'): boolean {
+function patchCreatedEntry(path: string, kind: 'file' | 'folder', content?: string): boolean {
   const root = vaultTree()
   if (!root || state.discovery.phase !== 'complete') return false
   const name = nameOf(path)
@@ -1094,16 +1127,15 @@ function patchCreatedEntry(path: string, kind: 'file' | 'folder'): boolean {
   const tree = insertTreeEntry(root, parentPath(path), entry)
   if (!tree) return false
   setVaultTree(tree)
-  applyWaypointTransition(
-    {
-      type: 'candidate-upsert',
-      path,
-      generation: waypointMembership.generation,
-    },
-    false,
-  )
-  publishWaypointMembership(pendingWaypointReads(waypointMembership).length === 0)
-  if (adapter) inspectPendingWaypointCandidates(adapter)
+  if (content !== undefined) recordWaypointContent(path, content)
+  else {
+    applyWaypointTransition(
+      { type: 'candidate-upsert', path, generation: waypointMembership.generation },
+      false,
+    )
+    publishWaypointMembership(pendingWaypointReads(waypointMembership).length === 0)
+    if (adapter) inspectPendingWaypointCandidates(adapter)
+  }
   return true
 }
 
@@ -1118,9 +1150,8 @@ function patchDeletedEntry(path: string): boolean {
     false,
   )
   syncWaypointReadErrors()
-  publishWaypointMembership(
-    pendingWaypointReads(waypointMembership).length === 0 && waypointReadErrors.size === 0,
-  )
+  publishWaypointMembership(pendingWaypointReads(waypointMembership).length === 0)
+  if (adapter) inspectPendingWaypointCandidates(adapter)
   return true
 }
 
@@ -1153,6 +1184,8 @@ export function commitCreatedFiles(paths: readonly string[]): void {
   let unsafe = false
   for (const path of paths) unsafe = !patchCreatedEntry(path, 'file') || unsafe
   if (unsafe) void restartVaultDiscovery()
+  else
+    for (const path of paths) if (isMarkdownPath(path)) void refreshWaypointsFor(parentPath(path))
 }
 
 function filePathsInTree(tree: TFolder): Set<string> {
@@ -1388,16 +1421,20 @@ function applyWaypointTransition(
 function inspectWaypointCandidate(read: PendingWaypointRead, currentAdapter: VaultAdapter): void {
   const key = `${read.generation}:${read.revision}:${read.path}`
   if (waypointReadsInFlight.has(key)) return
+  const isPending = () => {
+    const winner = winningWaypointCandidate(waypointMembership.candidates.get(read.folderPath))
+    return (
+      adapter === currentAdapter &&
+      read.generation === discoveryGeneration &&
+      waypointMembership.generation === read.generation &&
+      winner?.status === 'pending' &&
+      winner.revision === read.revision
+    )
+  }
   const operation = currentAdapter
     .read(read.path)
     .then(({ content }) => {
-      if (
-        adapter !== currentAdapter ||
-        read.generation !== discoveryGeneration ||
-        waypointMembership.generation !== read.generation
-      ) {
-        return
-      }
+      if (!isPending()) return
       applyWaypointTransition(
         {
           type: 'candidate-result',
@@ -1408,19 +1445,15 @@ function inspectWaypointCandidate(read: PendingWaypointRead, currentAdapter: Vau
         },
         false,
       )
-      waypointReadErrors.delete(read.path)
+      syncWaypointReadErrors()
       publishWaypointMembership(
         state.discovery.phase === 'complete' &&
           pendingWaypointReads(waypointMembership).length === 0,
       )
+      if (state.discovery.phase === 'complete') void refreshWaypointsFor(read.folderPath)
     })
     .catch(() => {
-      if (
-        adapter === currentAdapter &&
-        read.generation === discoveryGeneration &&
-        waypointMembership.generation === read.generation
-      ) {
-        waypointReadErrors.add(read.path)
+      if (isPending()) {
         applyWaypointTransition(
           {
             type: 'candidate-error',
@@ -1430,7 +1463,11 @@ function inspectWaypointCandidate(read: PendingWaypointRead, currentAdapter: Vau
           },
           false,
         )
-        publishWaypointMembership(false)
+        syncWaypointReadErrors()
+        publishWaypointMembership(
+          state.discovery.phase === 'complete' &&
+            pendingWaypointReads(waypointMembership).length === 0,
+        )
       }
     })
     .finally(() => waypointReadsInFlight.delete(key))
@@ -1466,6 +1503,7 @@ async function discoverVault(
   const controller = new AbortController()
   discoveryController = controller
   const generation = ++discoveryGeneration
+  resetWaypointRefreshQueue()
   const isStale = (): boolean =>
     controller.signal.aborted || adapter !== currentAdapter || generation !== discoveryGeneration
   discoveryTreeState = EMPTY_DISCOVERY_TREE
@@ -1566,12 +1604,15 @@ export function restartVaultDiscovery(): Promise<void> {
 }
 
 async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<boolean> {
+  const generation = sessionGeneration
+  const isCurrent = () => waypointContextIsCurrent(currentAdapter, generation)
   const journals = await loadMoveJournals(currentAdapter.vaultId)
   const recoveries: MoveRecoveryItem[] = []
   let changed = false
   for (const journal of journals) {
-    if (adapter !== currentAdapter) return changed
+    if (!isCurrent()) return changed
     const evidence = await currentAdapter.inspectMoveRecovery(journal)
+    if (!isCurrent()) return changed
     const recommended = classifyMoveRecovery(journal, evidence)
     if (
       recommended === 'clear' ||
@@ -1581,8 +1622,11 @@ async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<bool
     ) {
       await currentAdapter.recoverMove(journal, {
         preserveJournalOnSuccess: true,
-        onProgress: setMoveProgress,
+        onProgress: (progress) => {
+          if (isCurrent()) setMoveProgress(progress)
+        },
       })
+      if (!isCurrent()) return changed
       let reconciled = false
       if (state.session) {
         try {
@@ -1593,6 +1637,7 @@ async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<bool
         }
       }
       if (reconciled) await flushSessionPersistence()
+      if (!isCurrent()) return changed
       renameMetadata(journal.from, journal.to)
       await clearMoveJournal(currentAdapter.vaultId, journal.id)
       changed = true
@@ -1600,6 +1645,7 @@ async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<bool
     }
     recoveries.push({ journal, evidence, recommended })
   }
+  if (!isCurrent()) return changed
   updateWorkspace({
     move: {
       phase: recoveries.length > 0 ? 'needs-recovery' : 'idle',
@@ -1623,6 +1669,7 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   resetWaypointRefreshQueue()
   cancelAllSessionTimers()
   hydratedPaths.clear()
+  folderNoteIO.clear()
   durableDraftWarnings.clear()
   backgroundPersistenceWarningShown = false
   recentlyClosed.length = 0
@@ -1761,7 +1808,7 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
   const waypointReady = next
     .read('.obsidian/plugins/waypoint/data.json')
     .then(({ content }) => {
-      if (adapter !== next) return
+      if (!waypointContextIsCurrent(next, generation)) return
       const config = JSON.parse(content) as { waypointFlag?: unknown }
       if (typeof config.waypointFlag === 'string') setWaypointFlag(config.waypointFlag)
     })
@@ -1782,6 +1829,22 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
     notify(`Some restored notes could not be reopened: ${errMsg(hydrationFailure.reason)}`)
   }
 }
+
+// A closed Waypoint writes directly to disk. Don't let an opening tab take its
+// base stat from before that write and then try to save the same change again.
+async function withFolderNoteAccess(path: string, run: () => Promise<boolean>): Promise<boolean> {
+  const prior = folderNoteIO.get(path)
+  const { promise, resolve } = Promise.withResolvers<void>()
+  folderNoteIO.set(path, promise)
+  try {
+    if (prior) await prior
+    return await run()
+  } finally {
+    if (folderNoteIO.get(path) === promise) folderNoteIO.delete(path)
+    resolve()
+  }
+}
+
 export interface OpenFileOptions {
   groupId?: string
   preview?: boolean
@@ -1793,47 +1856,54 @@ export async function openFile(path: string, options: OpenFileOptions = {}): Pro
   if (!paneById(groupId)) return false
   const epoch = navigationEpoch
   const request = nextPaneNavigationRequest(groupId)
-  let prepared: PreparedOpenDocument | null = null
-  try {
-    if (documentForPath(path)) await hydrateDocument(path)
-    else prepared = await prepareOpenDocument(path)
-  } catch (error) {
-    if (isCurrentPaneNavigation(groupId, request, epoch)) {
-      notify(`Couldn't open ${path}: ${errMsg(error)}`)
+  if (waypointCandidateForPath(path)) return withFolderNoteAccess(path, open)
+  return open()
+
+  async function open(): Promise<boolean> {
+    if (!isCurrentPaneNavigation(groupId, request, epoch)) return false
+    let prepared: PreparedOpenDocument | null = null
+    try {
+      if (documentForPath(path)) await hydrateDocument(path)
+      else prepared = await prepareOpenDocument(path)
+    } catch (error) {
+      if (isCurrentPaneNavigation(groupId, request, epoch)) {
+        notify(`Couldn't open ${path}: ${errMsg(error)}`)
+      }
+      return false
     }
-    return false
+    if (!isCurrentPaneNavigation(groupId, request, epoch) || !state.session) return false
+    const group = paneById(groupId)
+    if (!group) return false
+    const existing = group.tabs.find((tab) => tab.path === path)
+    try {
+      let next = openSessionTab(state.session, groupId, {
+        id: existing?.id ?? nextTabId(),
+        path,
+        preview: options.preview ?? state.settings.tabReusePreview,
+        reusePreview: state.settings.tabReusePreview,
+        activatedAt: nextTabActivity(),
+        document: prepared?.document,
+      })
+      next = limitSessionTabs(next, groupId, tabLimitOptions())
+      next.workspace.activeGroupId = groupId
+      replaceSession(next)
+    } catch (error) {
+      notify(`Couldn't open ${path}: ${errMsg(error)}`)
+      return false
+    }
+    if (prepared) {
+      hydratedPaths.add(path)
+      if (prepared.notice) notify(prepared.notice)
+      const { content, revision, savedRevision, baseStat } = prepared.document
+      markMarkdownOpenedForMetadata(
+        path,
+        content,
+        revision === savedRevision ? (baseStat ?? undefined) : undefined,
+      )
+      if (!prepared.document.conflict) refreshOpenedWaypoint(path, content)
+    }
+    return activePath(groupId) === path
   }
-  if (!isCurrentPaneNavigation(groupId, request, epoch) || !state.session) return false
-  const group = paneById(groupId)
-  if (!group) return false
-  const existing = group.tabs.find((tab) => tab.path === path)
-  try {
-    let next = openSessionTab(state.session, groupId, {
-      id: existing?.id ?? nextTabId(),
-      path,
-      preview: options.preview ?? state.settings.tabReusePreview,
-      reusePreview: state.settings.tabReusePreview,
-      activatedAt: nextTabActivity(),
-      document: prepared?.document,
-    })
-    next = limitSessionTabs(next, groupId, tabLimitOptions())
-    next.workspace.activeGroupId = groupId
-    replaceSession(next)
-  } catch (error) {
-    notify(`Couldn't open ${path}: ${errMsg(error)}`)
-    return false
-  }
-  if (prepared) {
-    hydratedPaths.add(path)
-    if (prepared.notice) notify(prepared.notice)
-    const { content, revision, savedRevision, baseStat } = prepared.document
-    markMarkdownOpenedForMetadata(
-      path,
-      content,
-      revision === savedRevision ? (baseStat ?? undefined) : undefined,
-    )
-  }
-  return activePath(groupId) === path
 }
 
 async function hydrateDocument(path: string): Promise<void> {
@@ -1879,6 +1949,7 @@ async function hydrateDocument(path: string): Promise<void> {
     target.content,
     target.content === disk.content ? disk.stat : undefined,
   )
+  if (!target.conflict) refreshOpenedWaypoint(path, target.content)
 }
 
 // The file is gone from disk; a crash draft is the only surviving copy.
@@ -2363,7 +2434,11 @@ async function performSave(path: string): Promise<boolean> {
       if (path === state.settings.snippetsPath.trim()) void loadSnippets()
     }
     await commitSavedRevision(path, revision, content, stat)
-    if (!canvas && folderNotePath(vaultTree(), parentPath(path)) === path)
+    if (
+      !canvas &&
+      waypointContextIsCurrent(currentAdapter, generation) &&
+      folderNotePath(vaultTree(), parentPath(path)) === path
+    )
       void refreshWaypointsFor(parentPath(path))
     return true
   } catch (error) {
@@ -2449,6 +2524,7 @@ export async function reloadFromDisk(path: string | null = activePath()): Promis
     delete next.drafts[path]
     hydratedPaths.add(path)
     replaceSession(next, false)
+    refreshOpenedWaypoint(path, disk.content)
     await flushSessionPersistence()
   } catch (error) {
     if (generation !== sessionGeneration || state.editorMutationFrozen) return
@@ -2529,14 +2605,26 @@ export async function overwriteConflict(path: string | null = activePath()): Pro
     )
     next.workspace.documents[path].conflict = null
     replaceSession(next, false)
+    if (!canvas) refreshOpenedWaypoint(path, content)
     await flushSessionPersistence()
   } catch (error) {
     notify(`Save failed: ${errMsg(error)}`)
   }
 }
 
-export function createNote(folderPath: string, name: string): Promise<boolean> {
-  return createDocument('note', folderPath, name)
+interface NoteCreationOptions {
+  fallbackContent?: string
+  createParent?: boolean
+  preserveView?: boolean
+}
+
+export function createNote(
+  folderPath: string,
+  name: string,
+  choose = false,
+  options?: NoteCreationOptions,
+): Promise<boolean> {
+  return createDocument('note', folderPath, name, choose, options)
 }
 
 export function createCanvas(folderPath: string, name: string): Promise<boolean> {
@@ -2547,73 +2635,151 @@ async function createDocument(
   kind: 'note' | 'canvas',
   folderPath: string,
   name: string,
+  choose = false,
+  options?: NoteCreationOptions,
 ): Promise<boolean> {
   const currentAdapter = adapter
   const generation = sessionGeneration
+  const templatesAreCurrent = folderActionGuard()
   const canCreate = () =>
     adapter === currentAdapter &&
     generation === sessionGeneration &&
     !workspace.editorMutationFrozen &&
-    (kind !== 'canvas' || workspace.settings.modules.canvas)
-  if (!currentAdapter || !canCreate()) return false
-  if (entryNameError(findFolder(vaultTree(), folderPath), kind, name) !== null) return false
+    (kind !== 'canvas' || workspace.settings.modules.canvas) &&
+    !pathMutationPending(folderPath)
+  if (!currentAdapter || !canCreate() || (choose && !templatesAreCurrent())) return false
+
+  const nameError = () => {
+    const tree = vaultTree()
+    const folder =
+      findFolder(tree, folderPath) ??
+      (tree && options?.createParent
+        ? { kind: 'folder' as const, name: nameOf(folderPath), path: folderPath, children: [] }
+        : null)
+    return entryNameError(folder, kind, name)
+  }
+  if (nameError() !== null) return false
   const path = joinPath(folderPath, entryName(kind, name.trim()))
+  const templateIsCurrent = () => canCreate() && templatesAreCurrent()
+  let selectedTemplate: string | undefined
+  let content = kind === 'canvas' ? emptyCanvas() : (options?.fallbackContent ?? '')
   try {
+    if (kind === 'note' && templatesAreCurrent()) {
+      selectedTemplate = choose
+        ? ((await chooseTemplate(document.body, vaultTemplatePaths())) ?? undefined)
+        : templateFor(path, workspace.session?.preferences.templates ?? defaultTemplateSettings)
+      if (choose && !selectedTemplate) return false
+      if (selectedTemplate) {
+        if (!templateIsCurrent()) return false
+        try {
+          const rendered = await readRenderedTemplate(
+            currentAdapter,
+            selectedTemplate,
+            { path },
+            templateIsCurrent,
+          )
+          if (rendered === null) return false
+          content = rendered
+        } catch (error) {
+          if (!(error instanceof DOMException) || error.name !== 'NotFoundError' || choose)
+            throw error
+          if (!templateIsCurrent()) return false
+          notify(`Template "${selectedTemplate}" no longer exists. Creating the note without it.`)
+        }
+      }
+    }
     await ownership?.whenActive()
     if (!canCreate()) return false
-    if (folderPath !== '' && !(await currentAdapter.exists(folderPath))) {
-      notify(`Couldn't create ${kind}: "${folderPath}" no longer exists.`)
+    const parentMissing = folderPath !== '' && !(await currentAdapter.exists(folderPath))
+    if (parentMissing && !options?.createParent) {
+      if (canCreate()) notify(`Couldn't create ${kind}: "${folderPath}" no longer exists.`)
       return false
     }
-    if (!canCreate()) return false
-    if (entryNameError(findFolder(vaultTree(), folderPath), kind, name) !== null) return false
-    const stat = await currentAdapter.create(path, kind === 'canvas' ? emptyCanvas() : '')
-    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
-    if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
-    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
-    if (kind === 'note') updateMetadata(path, '', stat)
-    await openFile(path, { preview: false })
-    if (kind === 'note' && adapter === currentAdapter && generation === sessionGeneration) {
-      updateWorkspace({ mode: 'live' })
-      markMarkdownOpenedForMetadata(path, '', stat)
+    if (await currentAdapter.exists(path)) {
+      if (canCreate()) notify(`Couldn't create ${kind}: "${path}" already exists.`)
+      return false
+    }
+    if (
+      !canCreate() ||
+      (selectedTemplate && !templateIsCurrent()) ||
+      nameError() !== null ||
+      hasLocalDraft(path)
+    )
+      return false
+    if (parentMissing) {
+      await currentAdapter.createFolder(folderPath)
+      if (!waypointContextIsCurrent(currentAdapter, generation)) return false
+      patchCreatedEntry(folderPath, 'folder')
+      if (!canCreate() || (selectedTemplate && !templateIsCurrent())) return false
+    }
+    const stat = await currentAdapter.create(path, content)
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
+    if (!patchCreatedEntry(path, 'file', kind === 'note' ? content : undefined))
+      await restartVaultDiscovery()
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
+    if (kind === 'note') {
+      updateMetadata(path, content, stat)
       void refreshWaypointsFor(folderPath)
+    }
+    const opened = await openFile(path, options?.preserveView ? undefined : { preview: false })
+    if (
+      opened &&
+      kind === 'note' &&
+      !options?.preserveView &&
+      activePath() === path &&
+      waypointContextIsCurrent(currentAdapter, generation)
+    ) {
+      updateWorkspace({ mode: 'live' })
+      markMarkdownOpenedForMetadata(path, content, stat)
     }
     return true
   } catch (err) {
-    if (adapter === currentAdapter && generation === sessionGeneration)
+    if (canCreate() && (!selectedTemplate || templateIsCurrent()))
       notify(`Couldn't create ${kind}: ${errMsg(err)}`)
     return false
   }
 }
 
-export async function createFolder(parent: string, name: string): Promise<boolean> {
-  if (!adapter || state.editorMutationFrozen) return false
+export async function createFolder(
+  parent: string,
+  name: string,
+  project = false,
+): Promise<boolean> {
   const currentAdapter = adapter
   const generation = sessionGeneration
+  const projectIsCurrent = folderActionGuard()
+  const canCreate = () =>
+    adapter === currentAdapter &&
+    generation === sessionGeneration &&
+    !workspace.editorMutationFrozen &&
+    (!project || projectIsCurrent()) &&
+    !pathMutationPending(parent)
+  if (!currentAdapter || !canCreate()) return false
   const trimmed = name.trim()
-  if (entryNameError(findFolder(vaultTree(), parent), 'folder', trimmed) != null) return false
-  await ownership?.whenActive()
-  if (adapter !== currentAdapter || generation !== sessionGeneration) return false
-  if (parent !== '' && !(await currentAdapter.exists(parent))) {
-    notify(`Couldn't create folder: "${parent}" no longer exists.`)
-    return false
-  }
-  const path = parent ? `${parent}/${trimmed}` : trimmed
-  if (await currentAdapter.exists(path)) {
-    notify(`Couldn't create folder: "${path}" already exists.`)
-    return false
-  }
+  if (entryNameError(findFolder(vaultTree(), parent), 'folder', trimmed) !== null) return false
+  const path = joinPath(parent, trimmed)
   try {
-    if (state.editorMutationFrozen) return false
-    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+    if (project && !(await flushPendingSaveAsync())) return false
+    await ownership?.whenActive()
+    if (!canCreate()) return false
+    if (parent !== '' && !(await currentAdapter.exists(parent))) {
+      if (canCreate()) notify(`Couldn't create folder: "${parent}" no longer exists.`)
+      return false
+    }
+    if (await currentAdapter.exists(path)) {
+      if (canCreate()) notify(`Couldn't create folder: "${path}" already exists.`)
+      return false
+    }
+    if (!canCreate()) return false
     await currentAdapter.createFolder(path)
-    if (adapter !== currentAdapter || generation !== sessionGeneration) return false
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
     setFolderExpanded(path, true)
     if (!patchCreatedEntry(path, 'folder')) await restartVaultDiscovery()
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
     void refreshWaypointsFor(parent)
-    return true
+    return project ? canCreate() && ensureFolderHome(path, true, false) : true
   } catch (err) {
-    notify(`Couldn't create folder: ${errMsg(err)}`)
+    if (canCreate()) notify(`Couldn't create folder: ${errMsg(err)}`)
     return false
   }
 }
@@ -2692,7 +2858,7 @@ export async function renameEntry(from: string, to: string): Promise<void> {
   moveController = controller
   updateWorkspace({ move: { phase: 'moving', progress: null, error: null, recoveries: [] } })
   if (!(await moveOnDisk(currentAdapter, from, to, controller))) return
-  if (adapter !== currentAdapter || !state.session) {
+  if (!waypointContextIsCurrent(currentAdapter, generation) || !state.session) {
     if (moveController === controller) {
       pendingRenameSources.delete(from)
       moveController = null
@@ -2702,13 +2868,22 @@ export async function renameEntry(from: string, to: string): Promise<void> {
 
   applyCommittedRename(from, to)
   await persistCommittedMutation('Move')
+  if (!waypointContextIsCurrent(currentAdapter, generation)) return
   if (!patchMovedEntry(from, to, sourceIsFolder ? 'folder' : 'file')) {
     await restartVaultDiscovery()
   }
+  if (!waypointContextIsCurrent(currentAdapter, generation)) return
   await revalidateActiveDocuments()
-  if (renameFolderNote) await renameMovedFolderNote(currentAdapter, from, to, controller)
-  await refreshWaypointsFor(to)
-  await refreshWaypointsFor(parentPath(from))
+  if (!waypointContextIsCurrent(currentAdapter, generation)) return
+  if (renameFolderNote)
+    await renameMovedFolderNote(currentAdapter, generation, from, to, controller)
+  if (!waypointContextIsCurrent(currentAdapter, generation)) return
+  await settleWaypointCandidates(discoveryGeneration, currentAdapter)
+  if (!waypointContextIsCurrent(currentAdapter, generation)) return
+  await Promise.all([
+    refreshWaypointsFor(sourceIsFolder ? to : parentPath(to), sourceIsFolder),
+    refreshWaypointsFor(parentPath(from)),
+  ])
   if (moveController === controller) {
     moveController = null
     updateWorkspace({ move: { phase: 'idle', progress: null, error: null, recoveries: [] } })
@@ -2729,7 +2904,7 @@ async function saveBeforeRename(
   const session = state.session
   if (!session) return false
   try {
-    renameSessionPath(session, from, to)
+    renamePath(session, from, to)
   } catch (error) {
     notify(`Couldn't move: ${errMsg(error)}`)
     return false
@@ -2814,6 +2989,7 @@ function applyCommittedRename(from: string, to: string): void {
 // rename it follows the new name unless that name is already taken.
 async function renameMovedFolderNote(
   currentAdapter: VaultAdapter,
+  generation: number,
   from: string,
   to: string,
   controller: AbortController,
@@ -2823,7 +2999,8 @@ async function renameMovedFolderNote(
   if (
     candidate === renamedNote ||
     !(await currentAdapter.exists(candidate)) ||
-    (await currentAdapter.exists(renamedNote))
+    (await currentAdapter.exists(renamedNote)) ||
+    !waypointContextIsCurrent(currentAdapter, generation)
   ) {
     return
   }
@@ -2834,13 +3011,13 @@ async function renameMovedFolderNote(
         if (moveController === controller) setMoveProgress(progress)
       },
     })
-    if (state.session) {
-      replaceSession(renameSessionPath(state.session, candidate, renamedNote), false)
-      renameMetadata(candidate, renamedNote)
-      await persistCommittedMutation('Folder-note move')
-    }
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return
+    applyCommittedRename(candidate, renamedNote)
+    await persistCommittedMutation('Folder-note move')
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return
     if (!patchMovedEntry(candidate, renamedNote, 'file')) await restartVaultDiscovery()
   } catch (error) {
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return
     notify(
       `Folder moved, but its folder note kept the old name. You can retry moving "${candidate}" to "${renamedNote}": ${errMsg(error)}`,
     )
@@ -2861,7 +3038,11 @@ export function cancelMove(): void {
   moveController.abort(new DOMException('Move cancelled', 'AbortError'))
 }
 
-async function reconcileRecoveredMove(journal: MoveJournalV1): Promise<void> {
+async function reconcileRecoveredMove(
+  journal: MoveJournalV1,
+  controller: AbortController,
+): Promise<void> {
+  if (controller.signal.aborted || state.session?.vaultId !== journal.vaultId) return
   if (state.session) {
     try {
       replaceSession(renameSessionPath(state.session, journal.from, journal.to), false)
@@ -2870,6 +3051,7 @@ async function reconcileRecoveredMove(journal: MoveJournalV1): Promise<void> {
       // The recovered path may not have been part of the restored workspace.
     }
   }
+  if (controller.signal.aborted || state.session?.vaultId !== journal.vaultId) return
   renameMetadata(journal.from, journal.to)
   await restartVaultDiscovery()
 }
@@ -2894,6 +3076,7 @@ export async function resolveMoveRecovery(id: string, choice: MoveRecoveryChoice
   updateWorkspace({ move: { ...workspace.move, phase: 'moving', error: null } })
   try {
     const evidence = await currentAdapter.inspectMoveRecovery(journal, controller.signal)
+    if (controller.signal.aborted || moveController !== controller) return
     await MOVE_RECOVERY_HANDLERS[choice](currentAdapter, journal, evidence, controller)
     if (adapter === currentAdapter) await inspectPersistedMoves(currentAdapter)
   } catch (error) {
@@ -2949,7 +3132,7 @@ const MOVE_RECOVERY_HANDLERS: Record<MoveRecoveryChoice, MoveRecoveryHandler> = 
     await discardStageAndJournal(currentAdapter, journal, evidence)
     await restartVaultDiscovery()
   },
-  'keep-destination': async (currentAdapter, journal, evidence) => {
+  'keep-destination': async (currentAdapter, journal, evidence, controller) => {
     if (evidence.destination !== 'matches') {
       throw new Error('The destination does not match the move journal; nothing was deleted.')
     }
@@ -2961,7 +3144,7 @@ const MOVE_RECOVERY_HANDLERS: Record<MoveRecoveryChoice, MoveRecoveryHandler> = 
     }
     if (evidence.source === 'matches') await currentAdapter.remove(journal.from)
     await discardStageAndJournal(currentAdapter, journal, evidence)
-    await reconcileRecoveredMove(journal)
+    await reconcileRecoveredMove(journal, controller)
   },
   resume: async (currentAdapter, journal, evidence, controller) => {
     if (classifyMoveRecovery(journal, evidence) === 'needs-recovery') {
@@ -2973,7 +3156,7 @@ const MOVE_RECOVERY_HANDLERS: Record<MoveRecoveryChoice, MoveRecoveryHandler> = 
         if (moveController === controller) setMoveProgress(progress)
       },
     })
-    await reconcileRecoveredMove(journal)
+    await reconcileRecoveredMove(journal, controller)
   },
 }
 
@@ -3014,7 +3197,7 @@ export async function deleteEntry(path: string): Promise<void> {
     if (adapter !== currentAdapter || generation !== sessionGeneration) return
     await currentAdapter.remove(path)
     if (adapter !== currentAdapter || generation !== sessionGeneration) return
-    await commitDelete(path, isFolder)
+    await commitDelete(path, isFolder, currentAdapter, generation)
   } catch (err) {
     pendingDeletePaths.delete(path)
     rescheduleDirtyDocumentsWithin(path)
@@ -3062,7 +3245,12 @@ async function settlePendingWritesWithin(path: string): Promise<void> {
   )
 }
 
-async function commitDelete(path: string, isFolder: boolean): Promise<void> {
+async function commitDelete(
+  path: string,
+  isFolder: boolean,
+  currentAdapter: VaultAdapter,
+  generation: number,
+): Promise<void> {
   if (state.session) {
     replaceSession(deleteSessionPath(state.session, path, state.settings.tabCloseBehavior), false)
   }
@@ -3071,7 +3259,9 @@ async function commitDelete(path: string, isFolder: boolean): Promise<void> {
   }
   pendingDeletePaths.delete(path)
   await persistCommittedMutation('Delete')
+  if (!waypointContextIsCurrent(currentAdapter, generation)) return
   if (!patchDeletedEntry(path)) await restartVaultDiscovery()
+  if (!waypointContextIsCurrent(currentAdapter, generation)) return
   void refreshWaypointsFor(parentPath(path))
   if (isFolder) {
     forgetPendingMetadataPath(path)
@@ -3288,6 +3478,7 @@ function applySettings(s: OpalSettings): void {
 }
 
 export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSettings[K]): void {
+  const foldersWereEnabled = workspace.settings.modules.folders
   const settings = { ...workspace.settings, [key]: value }
   updateWorkspace({
     settings,
@@ -3298,7 +3489,10 @@ export function setSetting<K extends keyof OpalSettings>(key: K, value: OpalSett
   })
   applySettings(workspace.settings)
   persistSettings()
-  if (key === 'modules') applyPlannerActivation()
+  if (key === 'modules') {
+    applyPlannerActivation()
+    applyFolderModuleChange(foldersWereEnabled)
+  }
   if (key === 'snippetsPath') void loadSnippets()
   const session = workspace.session
   if ((key === 'tabOpenLimitEnabled' || key === 'tabOpenLimit') && session) {
@@ -3316,11 +3510,21 @@ export function setSettingsWindowBounds(bounds: SettingsWindowBounds | null): vo
 }
 
 export function resetSettings(): void {
+  const foldersWereEnabled = workspace.settings.modules.folders
   updateWorkspace({ settings: { ...DEFAULT_SETTINGS } })
   applySettings(workspace.settings)
   persistSettings()
   applyPlannerActivation()
+  applyFolderModuleChange(foldersWereEnabled)
   void loadSnippets()
+}
+
+function applyFolderModuleChange(wasEnabled: boolean): void {
+  const enabled = workspace.settings.modules.folders
+  if (wasEnabled === enabled) return
+  folderModuleEpoch += 1
+  resetWaypointRefreshQueue()
+  if (enabled && state.discovery.phase === 'complete') void refreshAllWaypoints()
 }
 
 // ---- Snippets ----------------------------------------------------------
@@ -3811,21 +4015,194 @@ export async function toggleDataviewTask(
   )
 }
 
+// ---- Folder templates --------------------------------------------------
+
+const defaultTemplateSettings = readTemplateSettings(undefined)
+
+function folderActionGuard(): () => boolean {
+  const currentAdapter = adapter
+  const generation = sessionGeneration
+  const moduleEpoch = folderModuleEpoch
+  const settingsEpoch = templateSettingsEpoch
+  const navigation = navigationEpoch
+  return () =>
+    currentAdapter !== null &&
+    adapter === currentAdapter &&
+    generation === sessionGeneration &&
+    moduleEpoch === folderModuleEpoch &&
+    settingsEpoch === templateSettingsEpoch &&
+    navigation === navigationEpoch &&
+    workspace.settings.modules.folders &&
+    !workspace.editorMutationFrozen
+}
+
+function pathMutationPending(path: string): boolean {
+  for (const target of pendingRenameSources) if (pathWithin(path, target)) return true
+  for (const target of pendingDeletePaths) if (pathWithin(path, target)) return true
+  return false
+}
+
+function hasLocalDraft(path: string): boolean {
+  const document = documentForPath(path)
+  return (
+    !!(document && document.revision !== document.savedRevision) ||
+    (workspace.session !== null && Object.hasOwn(workspace.session.drafts, path))
+  )
+}
+
+function vaultTemplatePaths(): string[] {
+  return templateFiles(
+    markdownFilesForTree(vaultTree()).map((file) => file.path),
+    workspace.session?.preferences.templates ?? defaultTemplateSettings,
+  )
+}
+
+async function readRenderedTemplate(
+  currentAdapter: VaultAdapter,
+  path: string,
+  context: TemplateContext,
+  isCurrent: () => boolean,
+): Promise<string | null> {
+  const template = documentForPath(path)
+  const source =
+    template &&
+    hydratedPaths.has(path) &&
+    !template.conflict &&
+    template.revision !== template.savedRevision
+      ? template.content
+      : (await currentAdapter.read(path)).content
+  if (!isCurrent()) return null
+  return renderTemplate(source, context, (label, initial) =>
+    isCurrent() ? promptTemplate(document.body, label, initial) : Promise.resolve(null),
+  )
+}
+
+export async function configureFolderTemplates(): Promise<void> {
+  const isCurrent = folderActionGuard()
+  const session = workspace.session
+  if (!session || !isCurrent()) return
+  const tree = vaultTree()
+  const settings = await configureTemplates(
+    document.body,
+    session.preferences.templates ?? defaultTemplateSettings,
+    foldersForTree(tree),
+    markdownFilesForTree(tree).map((file) => file.path),
+  )
+  if (!settings || !isCurrent()) return
+  templateSettingsEpoch += 1
+  updateSessionPreferences((preferences) => ({ ...preferences, templates: settings }))
+}
+
+async function requestFolderChild(parent: string, project: boolean): Promise<void> {
+  const isCurrent = folderActionGuard()
+  if (!isCurrent()) return
+  const label = project ? 'Project folder name' : 'Note name'
+  const name = await promptTemplate(document.body, label, '')
+  if (name === null || !isCurrent()) return
+  const problem = entryNameError(findFolder(vaultTree(), parent), project ? 'folder' : 'note', name)
+  if (problem) {
+    notify(problem)
+    return
+  }
+  if (project) await createFolder(parent, name, true)
+  else await createNote(parent, name, true)
+}
+
+export function requestProjectFolder(parent = ''): Promise<void> {
+  return requestFolderChild(parent, true)
+}
+
+export function requestTemplatedNote(parent = ''): Promise<void> {
+  return requestFolderChild(parent, false)
+}
+
+export async function insertTemplate(): Promise<void> {
+  const currentAdapter = adapter
+  const actionIsCurrent = folderActionGuard()
+  if (!currentAdapter || !actionIsCurrent() || workspace.ui.planner) return
+  const group = state.activePaneId
+  const tab = activeTab(group)
+  const path = tab?.path ?? null
+  const revision = documentForPath(path)?.revision
+  if (!path || !isMarkdownPath(path) || revision === undefined) return
+  const navigation = selectionRequestSeq
+  const view = activeEditor()
+  if (!view || !canFormat(view)) return
+  const editorState = view.state
+  const { doc, selection } = editorState
+  const isCurrent = () =>
+    actionIsCurrent() &&
+    selectionRequestSeq === navigation &&
+    !workspace.ui.planner &&
+    state.activePaneId === group &&
+    activeTab(group)?.id === tab?.id &&
+    documentForPath(path)?.revision === revision &&
+    activeEditor() === view &&
+    view.state === editorState &&
+    canFormat(view)
+  if (!isCurrent()) return
+  try {
+    const selected = await chooseTemplate(document.body, vaultTemplatePaths())
+    if (selected === null || !isCurrent()) return
+    const { from, to } = selection.main
+    const content = await readRenderedTemplate(
+      currentAdapter,
+      selected,
+      { path, selection: doc.sliceString(from, to) },
+      isCurrent,
+    )
+    if (content === null || !isCurrent()) return
+    const insert = editorState.toText(content)
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      scrollIntoView: true,
+      userEvent: 'input.template',
+    })
+    view.focus()
+  } catch (error) {
+    if (isCurrent()) notify(`Couldn't insert template: ${errMsg(error)}`)
+  }
+}
+
 // ---- Waypoint ----------------------------------------------------------
 
 function recordWaypointContent(path: string, content: string): void {
-  if (!isMarkdownPath(path)) return
+  const identity = waypointCandidateForPath(path)
+  if (!identity) return
+  const { folderPath, priority } = identity
+  const slot = priority === 'named-note' ? 'namedNote' : 'index'
+  const containsWaypoint = hasWaypoint(content)
+  const status = containsWaypoint ? 'waypoint' : 'plain'
+  const previous = waypointMembership.candidates.get(folderPath)?.[slot]
+  if (previous?.status === status) return
   const generation = waypointMembership.generation
-  applyWaypointTransition({ type: 'candidate-upsert', path, generation })
-  const pending = pendingWaypointReads(waypointMembership).find((read) => read.path === path)
-  if (!pending) return
-  applyWaypointTransition({
-    type: 'candidate-result',
-    path,
-    hasWaypoint: hasWaypoint(content),
-    generation,
-    revision: pending.revision,
-  })
+  const hadWaypoint = waypointMembership.folders.has(folderPath)
+  applyWaypointTransition({ type: 'candidate-upsert', path, generation }, false)
+  const candidate = waypointMembership.candidates.get(folderPath)?.[slot]
+  if (!candidate) return
+  applyWaypointTransition(
+    {
+      type: 'candidate-result',
+      path,
+      hasWaypoint: containsWaypoint,
+      generation,
+      revision: candidate.revision,
+    },
+    false,
+  )
+  syncWaypointReadErrors()
+  publishWaypointMembership(
+    state.discovery.phase === 'complete' && pendingWaypointReads(waypointMembership).length === 0,
+  )
+  if (hadWaypoint !== waypointMembership.folders.has(folderPath))
+    void refreshWaypointsFor(folderPath)
+}
+
+function refreshOpenedWaypoint(path: string, content: string): void {
+  if (folderNotePath(vaultTree(), parentPath(path)) !== path) return
+  recordWaypointContent(path, content)
+  void refreshWaypointsFor(parentPath(path))
 }
 
 function waypointContextIsCurrent(currentAdapter: VaultAdapter, generation: number): boolean {
@@ -3837,44 +4214,56 @@ async function updateWaypointFor(
   currentAdapter: VaultAdapter,
   generation: number,
 ): Promise<boolean> {
-  if (
-    !isMarkdownPath(path) ||
-    !waypointContextIsCurrent(currentAdapter, generation) ||
-    state.editorMutationFrozen
-  ) {
-    return false
+  const epoch = waypointRefreshEpoch
+  const isCurrent = () =>
+    waypointContextIsCurrent(currentAdapter, generation) &&
+    epoch === waypointRefreshEpoch &&
+    workspace.settings.modules.folders &&
+    !state.editorMutationFrozen &&
+    !ownershipReleasing &&
+    !pathMutationPending(path)
+  if (!isMarkdownPath(path) || !isCurrent()) return false
+  const expand = (content: string): string | null => {
+    if (!hasWaypoint(content)) return null
+    const folder = findFolder(vaultTree(), parentPath(path))
+    if (!folder) return null
+    const next = updateWaypointInContent(
+      content,
+      generateWaypointList(folder, waypointMembership.folders),
+    )
+    return next === content ? null : next
   }
-  const currentOwnership = ownership
-  await currentOwnership?.whenActive()
-  if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
-    return false
-  const folder = findFolder(vaultTree(), parentPath(path))
-  if (!folder) return false
-  const list = generateWaypointList(folder, waypointMembership.folders)
-  const document = documentForPath(path)
-  if (document) {
-    const next = updateWaypointInContent(document.content, list)
-    if (next === null || next === document.content) return false
-    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
-      return false
-    setDocContent(path, next, document.revision)
+
+  const updateOpen = (document: DocumentSession): boolean => {
+    if (!hydratedPaths.has(path) || document.conflict) return false
+    const next = expand(document.content)
+    if (next === null || !setDocContent(path, next, document.revision)) return false
     recordWaypointContent(path, next)
     return true
   }
   try {
-    const { content, stat } = await currentAdapter.read(path)
-    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
-      return false
-    const next = updateWaypointInContent(content, list)
-    if (next === null || next === content) return false
-    const written = await currentAdapter.write(path, next, stat)
-    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
-    updateMetadata(path, next, written)
-    recordWaypointContent(path, next)
-    return true
+    await ownership?.whenActive()
+    if (!isCurrent()) return false
+    return await withFolderNoteAccess(path, async () => {
+      if (!isCurrent()) return false
+      const document = documentForPath(path)
+      if (document) return updateOpen(document)
+      if (hasLocalDraft(path)) return false
+      const { content, stat } = await currentAdapter.read(path)
+      if (!isCurrent()) return false
+      const opened = documentForPath(path)
+      if (opened) return updateOpen(opened)
+      if (hasLocalDraft(path)) return false
+      const next = expand(content)
+      if (next === null) return false
+      const written = await currentAdapter.write(path, next, stat)
+      if (!waypointContextIsCurrent(currentAdapter, generation)) return false
+      updateMetadata(path, next, written)
+      recordWaypointContent(path, next)
+      return true
+    })
   } catch (err) {
-    if (waypointContextIsCurrent(currentAdapter, generation))
-      notify(`Couldn't update waypoint: ${errMsg(err)}`)
+    if (isCurrent()) notify(`Couldn't update waypoint: ${errMsg(err)}`)
     return false
   }
 }
@@ -3887,17 +4276,32 @@ export async function updateWaypoint(path: string): Promise<boolean> {
 
 // Coalesce all callers onto one ancestor pass. A note is written at most once
 // per pass even when several mutations affect the same branch.
-export function refreshWaypointsFor(folderPath: string): Promise<void> {
+export function refreshWaypointsFor(folderPath: string, subtree = false): Promise<void> {
   const currentAdapter = adapter
-  if (!currentAdapter) return Promise.resolve()
+  if (
+    !currentAdapter ||
+    !workspace.settings.modules.folders ||
+    state.discovery.phase !== 'complete'
+  )
+    return Promise.resolve()
   const generation = sessionGeneration
   const epoch = waypointRefreshEpoch
   const pending = waypointRefreshPending
-  let dir: string | null = folderPath
-  while (dir !== null) {
-    const note = folderNotePath(vaultTree(), dir)
+  const tree = vaultTree()
+  const enqueue = (dir: string) => {
+    if (!waypointMembership.folders.has(dir)) return
+    const note = folderNotePath(tree, dir)
     if (note) pending.add(note)
-    dir = dir === '' ? null : parentPath(dir)
+  }
+  let dir = folderPath
+  for (;;) {
+    enqueue(dir)
+    if (!dir) break
+    dir = parentPath(dir)
+  }
+  if (subtree) {
+    for (const dir of waypointMembership.folders)
+      if (!folderPath || dir.startsWith(`${folderPath}/`)) enqueue(dir)
   }
   if (!waypointRefreshOperation) {
     let operation: Promise<void>
@@ -3929,60 +4333,67 @@ export function refreshWaypointsFor(folderPath: string): Promise<void> {
   return waypointRefreshOperation
 }
 
-export async function refreshAllWaypoints(): Promise<void> {
-  const currentAdapter = adapter
-  if (!currentAdapter) return
-  const generation = sessionGeneration
-  const paths = new Set<string>()
-  for (const folderPath of waypointMembership.folders) {
-    const note = folderNotePath(vaultTree(), folderPath)
-    if (note) paths.add(note)
-  }
-  for (const path of paths) {
-    if (!waypointContextIsCurrent(currentAdapter, generation)) return
-    await updateWaypointFor(path, currentAdapter, generation)
-  }
+export function refreshAllWaypoints(): Promise<void> {
+  return refreshWaypointsFor('', true)
 }
 
 export async function rebuildWaypointMembership(): Promise<void> {
-  await restartVaultDiscovery()
-  if (state.waypoints.complete) await refreshAllWaypoints()
+  if (workspace.settings.modules.folders) await restartVaultDiscovery()
 }
 
-// Create (or open) a folder's note: Folder/Folder.md seeded with a waypoint marker.
-export async function createFolderNote(folderPath: string): Promise<void> {
+export async function createFolderNote(folderPath: string, project = false): Promise<void> {
+  await ensureFolderHome(folderPath, project, true)
+}
+
+async function ensureFolderHome(
+  folderPath: string,
+  project: boolean,
+  flush: boolean,
+): Promise<boolean> {
   const currentAdapter = adapter
   const generation = sessionGeneration
-  if (!currentAdapter || state.editorMutationFrozen) return
-  const currentOwnership = ownership
-  await currentOwnership?.whenActive()
-  if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
-  const existing = folderNotePath(vaultTree(), folderPath)
-  if (existing) {
-    if (waypointContextIsCurrent(currentAdapter, generation)) await openFile(existing)
-    return
-  }
-  if (!(await flushPendingSaveAsync())) return
-  if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
-  const name = nameOf(folderPath)
-  const path = `${folderPath}/${name}.md`
-  const content = `# ${name}\n\n${getWaypointFlag()}\n`
-  try {
-    if (await currentAdapter.exists(path)) {
-      if (waypointContextIsCurrent(currentAdapter, generation)) await openFile(path)
-      return
+  const folderIsCurrent = folderActionGuard()
+  if (!currentAdapter || !waypointContextIsCurrent(currentAdapter, generation)) return false
+  const canCreate = () => folderIsCurrent() && !pathMutationPending(folderPath)
+  const openExisting = async (path: string): Promise<boolean> => {
+    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
+      return false
+    if (project) {
+      if (canCreate()) notify('This folder already has a folder note.')
+      return false
     }
-    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen) return
+    return openFile(path)
+  }
+
+  try {
+    await ownership?.whenActive()
+    if (!waypointContextIsCurrent(currentAdapter, generation) || state.editorMutationFrozen)
+      return false
+    const existing = folderNotePath(vaultTree(), folderPath)
+    if (existing) return openExisting(existing)
+    if (!canCreate() || (flush && !(await flushPendingSaveAsync())) || !canCreate()) return false
+    if (folderPath && !(await currentAdapter.exists(folderPath))) {
+      if (canCreate()) notify(`Couldn't create folder note: "${folderPath}" no longer exists.`)
+      return false
+    }
+    const index = joinPath(folderPath, 'index.md')
+    const path = folderPath ? joinPath(folderPath, `${nameOf(folderPath)}.md`) : index
+    if (await currentAdapter.stat(path)) return openExisting(path)
+    if (index !== path && (await currentAdapter.stat(index))) return openExisting(index)
+    if (!canCreate() || hasLocalDraft(path) || (index !== path && hasLocalDraft(index)))
+      return false
+    const content = project ? projectHome(folderPath) : folderHome(folderPath)
     const stat = await currentAdapter.create(path, content)
-    if (!waypointContextIsCurrent(currentAdapter, generation)) return
-    if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
+    if (!patchCreatedEntry(path, 'file', content)) await restartVaultDiscovery()
+    if (!waypointContextIsCurrent(currentAdapter, generation)) return false
     updateMetadata(path, content, stat)
-    recordWaypointContent(path, content)
     await openFile(path)
-    await refreshWaypointsFor(folderPath)
+    if (waypointContextIsCurrent(currentAdapter, generation)) await refreshWaypointsFor(folderPath)
+    return true
   } catch (err) {
-    if (waypointContextIsCurrent(currentAdapter, generation))
-      notify(`Couldn't create folder note: ${errMsg(err)}`)
+    if (canCreate()) notify(`Couldn't create folder note: ${errMsg(err)}`)
+    return false
   }
 }
 

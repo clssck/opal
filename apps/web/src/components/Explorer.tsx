@@ -4,7 +4,10 @@ import {
   ChevronRight,
   FilePlus,
   FileText,
+  FileType,
   FolderPlus,
+  ListChecks,
+  ListTree,
   Pencil,
   SquareAxisVertical,
   Trash as Trash2,
@@ -35,6 +38,8 @@ import {
   parentPath,
   readNoteForExport,
   renameEntry,
+  requestProjectFolder,
+  requestTemplatedNote,
   setOverlay,
   state,
   toggleFolder,
@@ -152,7 +157,14 @@ export const Explorer: Component = () => {
   }
 
   // --- context menu -------------------------------------------------------
-  const [menu, setMenu] = createSignal<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const folderActionsEnabled = (): boolean =>
+    state.status === 'ready' && state.settings.modules.folders && !state.editorMutationFrozen
+  const [menu, setMenu] = createSignal<{
+    x: number
+    y: number
+    items: MenuItem[]
+    root?: boolean
+  } | null>(null)
 
   // --- inline rename ------------------------------------------------------
   type Rename = { path: string; initial: string }
@@ -240,48 +252,86 @@ export const Explorer: Component = () => {
   ]
 
   // --- context-menu builder ----------------------------------------------
+  const creationItems = (parent: string): MenuItem[] => {
+    const items: MenuItem[] = [
+      { label: 'New note', icon: FilePlus, onSelect: () => openCreator('note', parent) },
+    ]
+    if (state.settings.modules.canvas) {
+      items.push({
+        label: 'New canvas',
+        icon: SquareAxisVertical,
+        onSelect: () => openCreator('canvas', parent),
+      })
+    }
+    items.push({
+      label: 'New folder',
+      icon: FolderPlus,
+      onSelect: () => openCreator('folder', parent),
+    })
+    if (folderActionsEnabled()) {
+      items.push(
+        { separator: true },
+        {
+          label: 'New project folder',
+          icon: ListTree,
+          onSelect: () => void requestProjectFolder(parent),
+        },
+        {
+          label: 'New note from template',
+          icon: FileType,
+          onSelect: () => void requestTemplatedNote(parent),
+        },
+      )
+    }
+    return items
+  }
+
+  const openRootMenu = (e: MouseEvent): void => {
+    if (!folderActionsEnabled()) return
+    e.preventDefault()
+    const trigger = e.currentTarget instanceof HTMLButtonElement ? e.currentTarget : null
+    trigger?.focus({ preventScroll: true })
+    const anchor = trigger?.getBoundingClientRect()
+    setMenu({
+      x: anchor?.left ?? e.clientX,
+      y: anchor?.bottom ?? e.clientY,
+      items: creationItems(''),
+      root: true,
+    })
+  }
+
   const openMenu = (e: MouseEvent, entry: TAbstractFile): void => {
     e.preventDefault()
     e.stopPropagation()
-    const folderNote = folderNoteOf(entry)
-    const items: MenuItem[] =
-      entry.kind === 'folder'
-        ? [
-            { label: 'New note', icon: FilePlus, onSelect: () => openCreator('note', entry.path) },
-            ...(state.settings.modules.canvas
-              ? [
-                  {
-                    label: 'New canvas',
-                    icon: SquareAxisVertical,
-                    onSelect: () => openCreator('canvas', entry.path),
-                  },
-                ]
-              : []),
-            {
-              label: 'New folder',
-              icon: FolderPlus,
-              onSelect: () => openCreator('folder', entry.path),
-            },
-            ...(folderNote
-              ? pdfItems(folderNote)
-              : [
-                  {
-                    label: 'Create folder note',
-                    icon: FileText,
-                    onSelect: () => void createFolderNote(entry.path),
-                  } as MenuItem,
-                ]),
-            { separator: true },
-            { label: 'Rename', icon: Pencil, onSelect: () => startRename(entry) },
-            { label: 'Delete', icon: Trash2, danger: true, onSelect: () => confirmDelete(entry) },
-          ]
-        : [
-            { label: 'Open', icon: FileText, onSelect: () => openExplorerFile(entry.path) },
-            ...(entry.ext === 'md' ? pdfItems(entry.path) : []),
-            { separator: true },
-            { label: 'Rename', icon: Pencil, onSelect: () => startRename(entry) },
-            { label: 'Delete', icon: Trash2, danger: true, onSelect: () => confirmDelete(entry) },
-          ]
+    if (!currentRename) (e.currentTarget as HTMLElement).focus({ preventScroll: true })
+    const items: MenuItem[] = entry.kind === 'folder' ? creationItems(entry.path) : []
+    if (entry.kind === 'folder') {
+      const home = folderNoteOf(entry)
+      if (home) items.push({ separator: true }, ...pdfItems(home))
+      else if (folderActionsEnabled()) {
+        items.push(
+          { separator: true },
+          {
+            label: 'Create folder note',
+            icon: FileText,
+            onSelect: () => void createFolderNote(entry.path),
+          },
+          {
+            label: 'Create project dashboard',
+            icon: ListChecks,
+            onSelect: () => void createFolderNote(entry.path, true),
+          },
+        )
+      }
+    } else {
+      items.push({ label: 'Open', icon: FileText, onSelect: () => openExplorerFile(entry.path) })
+      if (entry.ext === 'md') items.push(...pdfItems(entry.path))
+    }
+    items.push(
+      { separator: true },
+      { label: 'Rename', icon: Pencil, onSelect: () => startRename(entry) },
+      { label: 'Delete', icon: Trash2, danger: true, onSelect: () => confirmDelete(entry) },
+    )
     setMenu({ x: e.clientX, y: e.clientY, items })
   }
 
@@ -461,7 +511,7 @@ export const Explorer: Component = () => {
 
   return (
     <div class='explorer'>
-      <div class='explorer-head'>
+      <div class='explorer-head' onContextMenu={openRootMenu}>
         <span class='explorer-title'>Files</span>
         <span class='explorer-actions'>
           <Tooltip>
@@ -496,6 +546,20 @@ export const Explorer: Component = () => {
             </TooltipTrigger>
             <TooltipContent>New folder</TooltipContent>
           </Tooltip>
+          <Show when={folderActionsEnabled()}>
+            <Tooltip>
+              <TooltipTrigger
+                class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+                aria-label='More file actions'
+                aria-haspopup='menu'
+                aria-expanded={menu()?.root ? 'true' : 'false'}
+                onClick={openRootMenu}
+              >
+                <ChevronDown size={16} />
+              </TooltipTrigger>
+              <TooltipContent>More file actions</TooltipContent>
+            </Tooltip>
+          </Show>
         </span>
       </div>
 
@@ -505,6 +569,7 @@ export const Explorer: Component = () => {
         role='tree'
         aria-label='Files'
         data-icon-theme={state.settings.iconTheme}
+        onContextMenu={openRootMenu}
         onDragOver={onRootDragOver}
         onDragLeave={onRootDragLeave}
         onDrop={onRootDrop}

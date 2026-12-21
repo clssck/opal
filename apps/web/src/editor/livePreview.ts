@@ -49,6 +49,7 @@ import { mountTaskQuery, TASKS_INFO_RE } from '../markdown/noteTasks'
 import { isTaskChipKey, taskChip, type TaskChipKey } from '../markdown/taskChips'
 import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from '../markdown/util'
 import type { MetadataClient } from '../metadata'
+import { markdownLabel, markdownLinkPattern, resolveMarkdownNote } from '../metadata/markdownLink'
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import {
   activePath,
@@ -90,9 +91,8 @@ export type LivePreviewOwnerResolver = () => LivePreviewOwner | null
 // stays editable, while styling marks still apply. Decorations rebuild only on
 // document / viewport / selection changes, so typing stays smooth.
 
-// An atomic widget standing in for a wikilink: shows the alias-or-basename and
-// hides the brackets/target. Replaced inline only on non-active lines.
-class WikilinkWidget extends WidgetType {
+// A note link shows its label on non-active lines and reveals source when edited.
+class NoteLinkWidget extends WidgetType {
   constructor(
     readonly label: string,
     readonly target: string,
@@ -101,7 +101,7 @@ class WikilinkWidget extends WidgetType {
   ) {
     super()
   }
-  eq(other: WikilinkWidget): boolean {
+  eq(other: NoteLinkWidget): boolean {
     return (
       other.label === this.label &&
       other.target === this.target &&
@@ -632,10 +632,8 @@ const headingLine: Record<number, Decoration> = {
 }
 
 const WIKILINK = /!?\[\[([^\]\n]+)\]\]/g
-// Standard markdown links/images [t](url) / ![a](url): collected (not styled —
-// live mode shows them raw) so a "#frag" in the destination is not pilled as a
-// tag, matching the reading view (its link rule consumes the destination).
-const MD_LINK = /!?\[(?:\\.|[^\]\\\n])*\](\([^)\n]*\))/g
+// Also shield Markdown link and image destinations from tag pills.
+const MD_LINK = markdownLinkPattern()
 // Two-char paired delimiters the grammar misses: ==highlight==, ~~strike~~.
 const HIGHLIGHT = /==([^=\n]+)==/g
 const STRIKE = /~~([^~\n]+)~~/g
@@ -901,7 +899,7 @@ function scanInline(
       const widget =
         link[0].startsWith('!') && isImagePath(clean)
           ? new ImageWidget(inner, owner.path, resolveImageTarget(inner, owner.path))
-          : new WikilinkWidget(
+          : new NoteLinkWidget(
               wikilinkLabel(inner),
               target,
               owner,
@@ -917,9 +915,25 @@ function scanInline(
   while (mdLink) {
     // Exclude only the (destination); tags in the link TEXT still pill, matching
     // the reading view (which parses inline content, tags included, in link text).
-    const open = mdLink[0].length - mdLink[1].length
-    const matchStart = from + mdLink.index
-    linkRanges.push({ from: matchStart + open, to: matchStart + mdLink[0].length })
+    const [match, image, label, href] = mdLink
+    const start = from + mdLink.index
+    const end = start + match.length
+    linkRanges.push({ from: end - href.length - 2, to: end })
+
+    const tree = owner && !image && !isActive(start) && !overlapsCode(start, end) && vaultTree()
+    if (tree && owner) {
+      const note = resolveMarkdownNote(href, resolveIndexForTree(tree), owner.path)
+      if (note) {
+        // Only replace syntax the Markdown grammar recognizes, not a literal
+        // escaped opening bracket or a fragment of a larger link.
+        let node = syntaxTree(view.state).resolveInner(start, 1)
+        while (node.parent && node.name !== 'Link' && node.from === start) node = node.parent
+        if (node.name === 'Link' && node.from === start && node.to === end) {
+          const widget = new NoteLinkWidget(markdownLabel(label), note.target, owner, note.path)
+          replaces.push({ from: start, to: end, deco: Decoration.replace({ widget }) })
+        }
+      }
+    }
     mdLink = MD_LINK.exec(text)
   }
 

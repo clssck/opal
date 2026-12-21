@@ -1,15 +1,18 @@
 import {
   activePath,
-  commitCreatedFiles,
+  configureFolderTemplates,
+  createFolderNote,
+  createNote,
   getAdapter,
-  getMetadata,
   getTaskPlanner,
+  insertTemplate,
   notify,
   openCreator,
   openFile,
   parentPath,
   rebuildWaypointMembership,
-  refreshWaypointsFor,
+  requestProjectFolder,
+  requestTemplatedNote,
   setFlavor,
   setOverlay,
   showVaultSelector,
@@ -17,10 +20,17 @@ import {
   switchToDemoVault,
   toggleSettings,
   updateWaypoint,
+  vaultTree,
 } from '../store'
 import { FLAVORS } from '../theme/catppuccin'
+import { folderNotePath } from '../tree'
 import { DEMO_VAULT_ACTIONS } from '../vault/demo'
 import { registerPlugin } from './api'
+import { activeEditor } from './editor'
+
+const folderActionsEnabled = (): boolean =>
+  state.status === 'ready' && state.settings.modules.folders && !state.editorMutationFrozen
+const currentFolder = (): string => parentPath(activePath() ?? '')
 
 // Web-native equivalents of the Obsidian core plugins users expect: daily
 // notes, the graph view, and one-shot theme switches. They register through the
@@ -87,20 +97,64 @@ export function registerBuiltins(): void {
         run: () => runVaultAction(() => switchToDemoVault({ reset: true })),
       })
       ctx.addCommand({
+        id: 'opal:new-project-folder',
+        name: 'New project folder',
+        icon: 'folder-plus',
+        enabled: folderActionsEnabled,
+        run: () => requestProjectFolder(currentFolder()),
+      })
+      ctx.addCommand({
+        id: 'opal:create-project-dashboard',
+        name: 'Create project dashboard',
+        icon: 'list-checks',
+        enabled: () => {
+          if (!folderActionsEnabled()) return false
+          const folder = currentFolder()
+          return !!folder && !folderNotePath(vaultTree(), folder)
+        },
+        run: () => createFolderNote(currentFolder(), true),
+      })
+      ctx.addCommand({
+        id: 'opal:new-note-from-template',
+        name: 'New note from template',
+        icon: 'file-plus',
+        enabled: folderActionsEnabled,
+        run: () => requestTemplatedNote(currentFolder()),
+      })
+      ctx.addCommand({
+        id: 'opal:insert-template',
+        name: 'Insert template',
+        icon: 'file-text',
+        enabled: () =>
+          folderActionsEnabled() &&
+          !state.ui.planner &&
+          /\.md$/i.test(activePath() ?? '') &&
+          !!activeEditor(),
+        run: insertTemplate,
+      })
+      ctx.addCommand({
+        id: 'opal:configure-folder-templates',
+        name: 'Configure folder templates',
+        icon: 'settings',
+        enabled: folderActionsEnabled,
+        run: configureFolderTemplates,
+      })
+      ctx.addCommand({
         id: 'opal:update-waypoint',
         name: 'Update waypoint in this note',
         icon: 'map',
-        enabled: () => /\.md$/i.test(activePath() ?? ''),
-        run: () => {
+        enabled: () => folderActionsEnabled() && /\.md$/i.test(activePath() ?? ''),
+        run: async () => {
           const path = activePath()
-          if (path) void updateWaypoint(path)
+          if (path) await updateWaypoint(path)
         },
       })
       ctx.addCommand({
         id: 'opal:rebuild-waypoints',
         name: 'Rebuild waypoint membership',
         icon: 'refresh-cw',
-        run: () => void rebuildWaypointMembership(),
+        enabled: folderActionsEnabled,
+        run: rebuildWaypointMembership,
       })
       for (const f of FLAVORS) {
         ctx.addCommand({
@@ -129,24 +183,17 @@ async function openDailyNote(): Promise<void> {
   if (!adapter) return
   const stamp = dailyStamp()
   const path = `Daily/${stamp}.md`
-  let created = false
   const exists = await adapter.exists(path)
   if (getAdapter() !== adapter) return
   if (!exists) {
-    const template = `# ${stamp}\n\n`
-    try {
-      await adapter.create(path, template)
-      if (getAdapter() !== adapter) return
-      commitCreatedFiles([path])
-      void getMetadata()?.update(path, template)
-      created = true
-    } catch {
-      // Lost a create race (or it appeared meanwhile) — fall through and open it.
-    }
+    const created = await createNote('Daily', stamp, false, {
+      fallbackContent: `# ${stamp}\n\n`,
+      createParent: true,
+      preserveView: true,
+    })
+    if (created || getAdapter() !== adapter || !(await adapter.exists(path))) return
   }
-  if (getAdapter() !== adapter) return
-  await openFile(path)
-  if (created) void refreshWaypointsFor('Daily')
+  if (getAdapter() === adapter) await openFile(path)
 }
 
 function dailyStamp(): string {

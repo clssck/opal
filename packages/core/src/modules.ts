@@ -25,6 +25,12 @@ export const modules = [
       'Plan tasks across notes, save filters, reschedule recurring work and get reminders while the vault is open.',
   },
   {
+    id: 'folders',
+    name: 'Folder Notes & Templates',
+    description:
+      'Create project dashboards, apply templates to new notes and keep Waypoint indexes up to date.',
+  },
+  {
     id: 'toc',
     name: 'Table of contents',
     description: 'Build linked outlines from note headings.',

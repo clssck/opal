@@ -24,6 +24,7 @@ import { CANVAS_VIEW, OpalCanvasView } from './canvas'
 import { Dataview } from './dataview'
 import { DataviewIndex } from './dataviewIndex'
 import { sourceFocus } from './editor'
+import { NativeFolders } from './folders'
 import { registerTables } from './tables'
 import { NativeTasks } from './tasks'
 import { registerToolbar } from './toolbar'
@@ -35,6 +36,7 @@ export default class OpalPlugin extends Plugin {
   private writing!: Writing
   private dataview!: Dataview
   private tasks!: NativeTasks
+  private folders!: NativeFolders
   private refreshToolbar!: () => void
   private settingsWrites = Promise.resolve()
   private running = false
@@ -56,6 +58,9 @@ export default class OpalPlugin extends Plugin {
       this.persistSettings(),
     )
     this.dataview = new Dataview(this, this.moduleSettings.dataview, index, this.tasks)
+    this.folders = new NativeFolders(this, this.moduleSettings.folders, saved?.templates, () =>
+      this.persistSettings(),
+    )
 
     // Keep owning the extension when disabled: its source is never Markdown.
     this.registerView(
@@ -113,6 +118,7 @@ export default class OpalPlugin extends Plugin {
         (id, value) => this.setModule(id, value),
         this.writing,
         this.tasks,
+        this.folders,
       ),
     )
 
@@ -176,6 +182,8 @@ export default class OpalPlugin extends Plugin {
       this.dataview.setEnabled(value)
     } else if (id === 'tasks') {
       this.tasks.setEnabled(value)
+    } else if (id === 'folders') {
+      this.folders.setEnabled(value)
     } else if (id === 'diagrams') {
       for (const update of this.diagrams) update(value)
     } else if (id === 'toolbar' || (id === 'tables' && this.moduleSettings.toolbar)) {
@@ -190,6 +198,7 @@ export default class OpalPlugin extends Plugin {
       modules: this.moduleSettings,
       writing: this.writing.settings,
       tasks: this.tasks.settings,
+      templates: this.folders.settings,
     }
     this.settingsWrites = this.settingsWrites
       .then(() => this.saveData(data))
@@ -294,6 +303,7 @@ class OpalSettingsTab extends PluginSettingTab {
     private readonly change: (id: ModuleId, value: boolean) => void,
     private readonly writing: Writing,
     private readonly tasks: NativeTasks,
+    private readonly folders: NativeFolders,
   ) {
     super(plugin.app, plugin)
   }
@@ -303,7 +313,9 @@ class OpalSettingsTab extends PluginSettingTab {
     const moduleControls = this.containerEl.createDiv()
     this.writing.display(this.containerEl)
     const updateTasks = this.tasks.displaySettings(this.containerEl)
+    const updateFolders = this.folders.displaySettings(this.containerEl)
     updateTasks(this.read().tasks)
+    updateFolders(this.read().folders)
     for (const { id, name, description } of modules) {
       new Setting(moduleControls)
         .setName(name)
@@ -312,6 +324,7 @@ class OpalSettingsTab extends PluginSettingTab {
           toggle.setValue(this.read()[id]).onChange((value) => {
             this.change(id, value)
             if (id === 'tasks') updateTasks(value)
+            if (id === 'folders') updateFolders(value)
           }),
         )
     }

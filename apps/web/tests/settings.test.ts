@@ -22,6 +22,7 @@ type StringSetting = 'snippetsPath' | 'fontUi' | 'fontText' | 'fontMono'
 const validStoredSettings: OpalSettings = {
   modules: {
     canvas: true,
+    folders: false,
     diagrams: false,
     tables: false,
     toolbar: false,
@@ -75,6 +76,7 @@ describe('parseStoredSettings', () => {
   it('defaults legacy and invalid module flags independently', () => {
     expect(parseStoredSettings({ accent: 'blue' }).modules).toEqual({
       canvas: true,
+      folders: true,
       diagrams: true,
       tables: true,
       toolbar: true,
@@ -83,12 +85,13 @@ describe('parseStoredSettings', () => {
       toc: true,
     })
     const parsed = parseStoredSettings({
-      modules: { canvas: false, toc: 'off', unknown: true },
+      modules: { canvas: false, folders: 'off', toc: 'off', unknown: true },
       accent: 'blue',
     })
     expect(parsed.accent).toBe('blue')
     expect(parsed.modules).toEqual({
       canvas: false,
+      folders: true,
       diagrams: true,
       tables: true,
       toolbar: true,

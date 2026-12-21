@@ -35,7 +35,13 @@ describe('OPFS demo vault lifecycle', () => {
     expect(planner).toContain('```tasks\nnot done')
     expect((await adapter.read('Callouts.md')).content).toContain('$$\\int_0^1')
     expect((await adapter.read('Dataview.md')).content).toContain('```dataview')
-    expect((await adapter.read('Projects/Projects.md')).content).toContain('%% Waypoint %%')
+    const projects = (await adapter.read('Projects/Projects.md')).content
+    expect(projects).toContain('%% Waypoint %%')
+    expect(projects).toContain('```tasks')
+    expect(projects).toContain('```dataview')
+    expect((await adapter.read('Templates/Meeting.md')).content).toContain(
+      '{{prompt:Topic|Planning}}',
+    )
     expect((await adapter.read('Image.md')).content).toContain('![[opal.svg]]')
     expect((await adapter.read('Assets/opal.svg')).content).toContain('<svg')
   })

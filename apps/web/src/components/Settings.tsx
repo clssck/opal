@@ -15,6 +15,7 @@ import {
   TAB_WIDTH_MODES,
 } from '../settings'
 import {
+  configureFolderTemplates,
   forgetVaultOnThisDevice,
   openSnippetsFile,
   resetSettings,
@@ -329,6 +330,24 @@ export const Settings: Component = () => {
               )}
             </For>
           </SettingsSection>
+
+          <Show when={state.settings.modules.folders}>
+            <SettingsSection title='Folder templates'>
+              <p class='settings-help'>
+                Choose a library of Markdown templates and set which template new notes use in each
+                folder. These settings apply to the current vault.
+              </p>
+              <div class='settings-actions'>
+                <Button
+                  variant='secondary'
+                  disabled={state.status !== 'ready' || state.editorMutationFrozen}
+                  onClick={() => void configureFolderTemplates()}
+                >
+                  Configure folder templates…
+                </Button>
+              </div>
+            </SettingsSection>
+          </Show>
 
           <SettingsSection title='Appearance'>
             <div class='settings-row'>

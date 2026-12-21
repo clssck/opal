@@ -1,4 +1,5 @@
 import { type PlannerSettings, readPlannerSettings } from '@opal/core/planner/model'
+import { readTemplateSettings, type TemplateSettings } from '@opal/core/templates'
 import * as v from 'valibot'
 import type { FileStat } from '../types'
 
@@ -82,6 +83,7 @@ export type WorkspaceViewMode = 'source' | 'live' | 'read'
 
 export interface VaultSessionPreferences {
   planner?: PlannerSettings
+  templates?: TemplateSettings
   expandedFolders: string[]
   sidebar: {
     leftOpen: boolean
@@ -221,6 +223,7 @@ const WorkspaceStateSchema = v.object({
 })
 const VaultSessionPreferencesSchema = v.object({
   planner: v.optional(v.pipe(v.unknown(), v.transform(readPlannerSettings))),
+  templates: v.optional(v.pipe(v.unknown(), v.transform(readTemplateSettings))),
   expandedFolders: v.array(NonEmptyStringSchema),
   sidebar: v.object({
     leftOpen: v.boolean(),
@@ -299,13 +302,17 @@ export function createDefaultVaultSessionPreferences(): VaultSessionPreferences 
 export function cloneSessionPreferences(
   preferences: VaultSessionPreferences,
 ): VaultSessionPreferences {
-  const { expandedFolders, sidebar, viewMode, planner } = preferences
+  const { expandedFolders, sidebar, viewMode, planner, templates } = preferences
   return {
     expandedFolders: [...expandedFolders],
     sidebar: { ...sidebar },
     viewMode,
+    ...(templates && {
+      templates: { folder: templates.folder, rules: templates.rules.map((rule) => ({ ...rule })) },
+    }),
     ...(planner && {
       planner: {
+        ...planner,
         statuses: planner.statuses.map((row) => ({ ...row })),
         filters: planner.filters.map((row) => ({ ...row })),
       },

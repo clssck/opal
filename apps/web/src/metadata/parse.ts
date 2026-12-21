@@ -1,11 +1,11 @@
 import { parseMetadata } from '@opal/core/metadata'
 import { basenameOf, nameOf } from '../vault/walk'
+import { markdownLabel, markdownLinkPattern, markdownTarget } from './markdownLink'
 import type { FileMeta, Heading, LinkRef } from './types'
 
 const HEADING_RE = /^(#{1,6})\s+(.*)$/
 const WIKILINK_RE = /(!?)\[\[([^\]\n]+?)\]\]/g
-const MDLINK_RE = /(!?)\[([^\]\n]*)\]\(([^)\n]+)\)/g
-const EXTERNAL_RE = /^[a-z][\w+.-]*:\/\//i
+const MDLINK_RE = markdownLinkPattern()
 
 // GitHub-ish heading slug, reused for outline anchors and #heading links.
 export function slugify(text: string): string {
@@ -57,15 +57,15 @@ function collectLinks(line: string, lineNo: number, out: LinkRef[]): void {
   }
   MDLINK_RE.lastIndex = 0
   for (let m = MDLINK_RE.exec(line); m; m = MDLINK_RE.exec(line)) {
-    const url = m[3].trim()
-    if (!url || url.startsWith('#') || url.startsWith('mailto:') || EXTERNAL_RE.test(url)) continue
-    let target = url.split('#')[0]
-    try {
-      target = decodeURIComponent(target)
-    } catch {
-      // Keep the raw target if it isn't valid percent-encoding.
+    const target = markdownTarget(m[3].trim())
+    if (target) {
+      out.push({
+        target,
+        display: markdownLabel(m[2]) || undefined,
+        embed: m[1] === '!',
+        line: lineNo,
+      })
     }
-    out.push({ target, display: m[2] || undefined, embed: m[1] === '!', line: lineNo })
   }
 }
 

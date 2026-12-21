@@ -92,7 +92,8 @@ function upsertCandidate(
   const current = state.candidates.get(identity.folderPath) ?? {}
   const slot = identity.priority === 'named-note' ? 'namedNote' : 'index'
   const existing = current[slot]
-  if (existing?.path === path && existing.status === status) return state
+  // An upsert can supersede an in-flight read even while the slot is pending.
+  if (status !== 'pending' && existing?.path === path && existing.status === status) return state
   const revision = state.nextRevision + 1
   const folderCandidates = {
     ...current,
