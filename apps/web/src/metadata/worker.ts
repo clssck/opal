@@ -61,8 +61,10 @@ function deferred<T>(): Deferred<T> {
 }
 let dbReady: Promise<Database | null> = Promise.resolve(null)
 
-const STAT_CHUNK = 16
-const READ_CHUNK = 12
+// File handles answer through the browser's file-system process, so throughput
+// comes from keeping many requests in flight, not from the thread's own work.
+const STAT_WINDOW = 64
+const READ_AHEAD = 32
 const WRITE_BATCH = 500
 const SEARCH_MARK_START = '\u0001'
 const SEARCH_MARK_END = '\u0002'
@@ -399,13 +401,10 @@ async function reindexAll(
     for (;;) {
       const mutations: LiveMutations = { paths: new Set(), trees: [] }
       scanMutations = mutations
-      const entries = await collectMarkdownEntries(root)
-      if (cancelInitIfStale(id, token)) return
-
-      total = entries.length
-      postProgress({ indexed: 0, total, done: total === 0 })
-
-      const walkedFiles = await statMarkdownEntries(entries, token)
+      const walkedFiles = await walkMarkdownFiles(root, token, (walked) => {
+        total = walked
+        postProgress({ indexed: 0, total, done: total === 0 })
+      })
       if (cancelInitIfStale(id, token)) return
       if (!walkedFiles) throw new Error('Metadata file scan did not complete.')
 
@@ -447,25 +446,45 @@ async function openReindexDb(vaultId: string, token: number): Promise<Database |
   }
 }
 
-async function collectMarkdownEntries(root: FileSystemDirectoryHandle): Promise<FileEntry[]> {
-  const entries: FileEntry[] = []
-  for await (const f of walkFiles(root)) {
-    if (extOf(f.path) === 'md') entries.push({ path: f.path, handle: f.handle })
-  }
-  return entries
-}
-
-async function statMarkdownEntries(
-  entries: FileEntry[],
+// Stats each note as the walk finds it, so file-handle latency overlaps the walk
+// instead of following it. `onWalked` gets the note count when the walk ends,
+// before the last stats land. Notes that cannot be stat'd are left out; the
+// rest keep walk order.
+async function walkMarkdownFiles(
+  root: FileSystemDirectoryHandle,
   token: number,
+  onWalked: (total: number) => void,
 ): Promise<WalkedFile[] | null> {
-  const walkedFiles: WalkedFile[] = []
-  for (let i = 0; i < entries.length; i += STAT_CHUNK) {
-    const stats = await Promise.all(entries.slice(i, i + STAT_CHUNK).map(statMarkdownEntry))
-    for (const stat of stats) if (stat) walkedFiles.push(stat)
-    if (token !== indexToken) return null
+  const stats: (WalkedFile | null)[] = []
+  let active = 0
+  let wake: (() => void) | undefined
+  // Only the walker waits for a slot. Racing the entire window on each file
+  // would attach another listener to every outstanding stat on every iteration.
+  const waitForStat = () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    wake = resolve
+    return promise
   }
-  return walkedFiles
+  for await (const entry of walkFiles(root)) {
+    if (token !== indexToken) return null
+    if (extOf(entry.path) !== 'md') continue
+    if (active === STAT_WINDOW) await waitForStat()
+    if (token !== indexToken) return null
+    const index = stats.length
+    stats.push(null)
+    active++
+    void statMarkdownEntry(entry).then((stat) => {
+      stats[index] = stat
+      active--
+      wake?.()
+      wake = undefined
+    })
+  }
+  if (token !== indexToken) return null
+  onWalked(stats.length)
+  while (active) await waitForStat()
+  if (token !== indexToken) return null
+  return stats.filter((stat) => stat !== null)
 }
 
 async function statMarkdownEntry(entry: FileEntry): Promise<WalkedFile | null> {
@@ -525,17 +544,27 @@ async function parseAndApplyChangedNotes(
   const unreadable: string[] = []
   let indexed = plan.indexed
 
-  for (let i = 0; i < plan.toRead.length; i += READ_CHUNK) {
-    const chunk = plan.toRead.slice(i, i + READ_CHUNK)
-    const parsed = await Promise.all(chunk.map(parseWalkedFile))
+  // Reads run READ_AHEAD notes ahead of the one being consumed, and are topped
+  // up before every write: a flush blocks this thread, but not the reads. Notes
+  // are still consumed, and so written, in plan order.
+  const ahead: Promise<ParsedNote | null>[] = []
+  const { toRead } = plan
+  for (let i = 0; i < Math.min(READ_AHEAD, toRead.length); i++) {
+    ahead.push(parseWalkedFile(toRead[i]))
+  }
+  for (let i = 0; i < toRead.length; i++) {
+    const slot = i % READ_AHEAD
+    const note = await ahead[slot]
     if (token !== indexToken) return null
-    parsed.forEach((note, index) => {
-      if (note) pending.push(note)
-      else unreadable.push(chunk[index].path)
-      indexed = advanceReindexProgress(indexed, total)
-    })
-    if (pending.length >= WRITE_BATCH) flushParsedNotes(db, pending, plan.newPaths, mutations)
-    if (token !== indexToken) return null
+    const next = toRead[i + READ_AHEAD]
+    if (next) ahead[slot] = parseWalkedFile(next)
+    if (note) pending.push(note)
+    else unreadable.push(toRead[i].path)
+    indexed = advanceReindexProgress(indexed, total)
+    if (pending.length >= WRITE_BATCH) {
+      flushParsedNotes(db, pending, plan.newPaths, mutations)
+      if (token !== indexToken) return null
+    }
   }
 
   flushParsedNotes(db, pending, plan.newPaths, mutations)

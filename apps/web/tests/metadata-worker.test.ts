@@ -277,6 +277,40 @@ it.each(['*', 'meta_kv', 'tasks'])(
   },
 )
 
+function numberedNotes(count: number, special?: Record<number, string>): Record<string, string> {
+  return Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [
+      `n-${String(index).padStart(4, '0')}.md`,
+      special?.[index] ?? `filler ${index}`,
+    ]),
+  )
+}
+
+it('stores notes in vault order even when later reads finish first', async () => {
+  const fs = new MemoryFileSystem(numberedNotes(60))
+  const gate = holdRead()
+  const scan = client.init(fs.root, vaultId)
+  await gate.started
+  gate.release()
+  await scan
+  const stored = db.selectObjects('SELECT path FROM notes ORDER BY id').map((row) => row.path)
+  expect(stored).toEqual(Object.keys(numberedNotes(60)))
+})
+
+it('keeps a live update across write batches while later reads are in flight', async () => {
+  const fs = new MemoryFileSystem(numberedNotes(520, { 510: before }))
+  const gate = holdRead()
+  const scan = client.init(fs.root, vaultId)
+  await gate.started
+  // The visible handle still returns the older text, as in a lagging file system.
+  await client.update('n-0510.md', after)
+  gate.release()
+  await scan
+  expect(await client.search('violet')).toEqual([])
+  expect(await client.search('indigo')).toMatchObject([{ path: 'n-0510.md' }])
+  expect(await client.pages()).toHaveLength(520)
+})
+
 it('never discards a locked cache as corruption', async () => {
   openFailure = Object.assign(new Error('locked'), { resultCode: 5 })
   await expect(client.init(new MemoryFileSystem().root, vaultId)).rejects.toThrow('locked')
