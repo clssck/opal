@@ -1,3 +1,4 @@
+import { Settings } from 'luxon'
 import { localCsvPaths } from '../metadata'
 import { DataviewError, type DvPage } from './types'
 import type { Source } from './vendor/data-index/source'
@@ -8,6 +9,27 @@ import { csvFields, inferOutlink, serializePage, type PageData } from './values'
 // A revision is immutable. Share its lookup tables, reverse links and lazily
 // typed values between queries without retaining a closed vault or editor.
 const snapshots = new WeakMap<readonly DvPage[], Snapshot>()
+
+// Typing a page (dates, links, tasks) dominates a refresh, yet a published page
+// is immutable and an edit republishes every other page unchanged. Keep each
+// page's typed value across snapshots and reuse it only after checking every
+// outside input it read: how each link resolved, its inlinks, and the Luxon
+// zone and locale that shaped its dates.
+interface Memo<T> {
+  zone: unknown
+  locale: string
+  // Flat [link path, resolved path, ...] pairs from the build.
+  trace: string[]
+  value: T
+}
+
+interface RecordMemo extends Memo<PageData> {
+  outlinks: Link[]
+  inlinks: string[]
+}
+
+const recordMemos = new WeakMap<DvPage, RecordMemo>()
+const csvMemos = new WeakMap<DvPage, Memo<DataObject[]>>()
 
 export function snapshotFor(pages: readonly DvPage[]): Snapshot {
   let snapshot = snapshots.get(pages)
@@ -95,17 +117,40 @@ export class Snapshot {
     return best
   }
 
-  link(link: Link, origin: string): Link {
-    const resolved = this.paths.get(link.path) ?? this.resolve(link.path, origin)
-    if (resolved) return resolved.path === link.path ? link : link.withPath(resolved.path)
+  private destination(path: string, origin: string): string {
+    const resolved = this.paths.get(path) ?? this.resolve(path, origin)
+    if (resolved) return resolved.path
     // Attachments are not metadata pages. Resolve relative links before
     // passing the vault path to a host, without permitting traversal above it.
-    if (/^\.{1,2}\//.test(link.path)) {
+    if (/^\.{1,2}\//.test(path)) {
       const base = origin.slice(0, origin.lastIndexOf('/') + 1)
-      const path = normalizePath(base + link.path)
-      if (path) return link.withPath(path)
+      return normalizePath(base + path) || path
     }
-    return link
+    return path
+  }
+
+  link(link: Link, origin: string): Link {
+    const path = this.destination(link.path, origin)
+    return path === link.path ? link : link.withPath(path)
+  }
+
+  private fresh(memo: Memo<unknown>, origin: string): boolean {
+    if (memo.zone !== Settings.defaultZone || memo.locale !== Settings.defaultLocale) return false
+    for (let i = 0; i < memo.trace.length; i += 2)
+      if (this.destination(memo.trace[i], origin) !== memo.trace[i + 1]) return false
+    return true
+  }
+
+  private build<T>(page: DvPage, make: (resolve: (link: Link) => Link) => T): Memo<T> {
+    const trace: string[] = []
+    const zone = Settings.defaultZone
+    const locale = Settings.defaultLocale
+    const value = make((link) => {
+      const resolved = this.link(link, page.path)
+      trace.push(link.path, resolved.path)
+      return resolved
+    })
+    return { zone, locale, trace, value }
   }
 
   private links(page: DvPage): Link[] {
@@ -115,6 +160,14 @@ export class Snapshot {
       this.outgoing.set(page, links)
     }
     return links
+  }
+
+  private sameSources(paths: string[], sources: Set<DvPage> | undefined): boolean {
+    if (!sources) return paths.length === 0
+    if (paths.length !== sources.size) return false
+    let i = 0
+    for (const source of sources) if (source.path !== paths[i++]) return false
+    return true
   }
 
   private backlinks(path: string): Set<DvPage> | undefined {
@@ -135,8 +188,12 @@ export class Snapshot {
   csvRows(page: DvPage): DataObject[] {
     let rows = this.csvData.get(page)
     if (!rows) {
-      const resolve = (link: Link) => this.link(link, page.path)
-      rows = page.csv!.map((row) => csvFields(row, resolve))
+      let memo = csvMemos.get(page)
+      if (!memo || !this.fresh(memo, page.path)) {
+        memo = this.build(page, (resolve) => page.csv!.map((row) => csvFields(row, resolve)))
+        csvMemos.set(page, memo)
+      }
+      rows = memo.value
       this.csvData.set(page, rows)
     }
     return rows
@@ -145,10 +202,29 @@ export class Snapshot {
   get(page: DvPage): PageData {
     let data = this.records.get(page)
     if (!data) {
-      const inlinks = Array.from(this.backlinks(page.path) ?? [], (source) =>
-        Link.file(source.path),
-      )
-      data = serializePage(page, this.links(page), inlinks, (link) => this.link(link, page.path))
+      const outlinks = this.links(page)
+      const sources = this.backlinks(page.path)
+      let memo = recordMemos.get(page)
+      if (
+        !memo ||
+        memo.outlinks.length !== outlinks.length ||
+        !this.sameSources(memo.inlinks, sources) ||
+        !memo.outlinks.every((link, i) => link.path === outlinks[i].path) ||
+        !this.fresh(memo, page.path)
+      ) {
+        const inlinks = Array.from(sources ?? [], (source) => source.path)
+        const built = this.build(page, (resolve) =>
+          serializePage(
+            page,
+            outlinks,
+            inlinks.map((path) => Link.file(path)),
+            resolve,
+          ),
+        )
+        memo = { ...built, outlinks, inlinks }
+        recordMemos.set(page, memo)
+      }
+      data = memo.value
       this.records.set(page, data)
     }
     return data
