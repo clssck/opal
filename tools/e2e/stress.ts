@@ -5,6 +5,10 @@ export function stressVault() {
   if (!Number.isInteger(count) || count < 10 || count > 100_000) {
     throw new RangeError('OPAL_STRESS_NOTES must be an integer from 10 to 100000')
   }
+  const rounds = Number(process.env.OPAL_STRESS_ROUNDS ?? 5)
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 100) {
+    throw new RangeError('OPAL_STRESS_ROUNDS must be an integer from 1 to 100')
+  }
   const { notes } = syntheticMetadataFixture({ noteCount: count })
   const last = notes[count - 1]
   const needle = 'quartzbadger'
@@ -20,5 +24,5 @@ End of results.`
     .slice(-10)
     .reverse()
     .map(({ path }) => String(Number(path.slice(8, -3))))
-  return { notes, count, dashboard, expected, needle, target: last.path }
+  return { notes, count, rounds, dashboard, expected, needle, target: last.path }
 }

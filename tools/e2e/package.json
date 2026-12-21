@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "web": "playwright test web.e2e.ts",
+    "stress:web": "playwright test vault-browser.e2e.ts --reporter=list",
+    "stress:obsidian": "playwright test vault-desktop.e2e.ts --reporter=list",
     "obsidian": "playwright test obsidian.e2e.ts"
   },
   "devDependencies": {

@@ -14,11 +14,13 @@ const executable =
     ? '/Applications/Obsidian.app/Contents/MacOS/Obsidian'
     : 'obsidian')
 
-async function seed(root: string, vault: string) {
+export type DesktopSeed = { write: (vault: string) => Promise<void>; readyPath: string }
+export type Startup = { vaultMs: number; pluginMs: number }
+
+async function seed(root: string, vault: string, custom?: DesktopSeed) {
   const settings = join(vault, '.obsidian')
   const plugin = join(settings, 'plugins', 'opal')
   await mkdir(plugin, { recursive: true })
-  await mkdir(join(vault, 'Archive'))
   await mkdir(join(root, 'profile'))
   for (const file of ['manifest.json', 'main.js', 'styles.css', 'OFL.txt', 'table-licenses.txt']) {
     await copyFile(new URL(`../../apps/obsidian/dist/${file}`, import.meta.url), join(plugin, file))
@@ -31,11 +33,13 @@ async function seed(root: string, vault: string) {
     }),
   )
   await writeFile(join(settings, 'community-plugins.json'), '["opal"]')
-  await writeFile(join(vault, 'Survey.md'), dashboard)
   await writeFile(
     join(settings, 'app.json'),
     JSON.stringify({ defaultViewMode: 'source', livePreview: true }),
   )
+  if (custom) return custom.write(vault)
+  await mkdir(join(vault, 'Archive'))
+  await writeFile(join(vault, 'Survey.md'), dashboard)
   await writeFile(
     join(vault, 'Field notes.md'),
     `# Field notes
@@ -89,8 +93,10 @@ status: Complete
 async function withObsidian(
   chromium: BrowserType,
   profile: string,
-  use: (page: Page) => Promise<void>,
+  readyPath: string,
+  use: (page: Page, startup: Startup) => Promise<void>,
 ) {
+  const start = performance.now()
   const child = spawn(
     executable,
     [
@@ -133,21 +139,24 @@ async function withObsidian(
       // Settings may also be a page in the default context.
       const workspace = () =>
         context.pages().find((page) => page.url().startsWith('app://obsidian.md/index.html'))
-      await expect.poll(workspace).toBeDefined()
+      await expect.poll(workspace, { timeout: 60_000 }).toBeDefined()
       const page = workspace()!
       const errors: Error[] = []
       context.on('weberror', (event) => errors.push(event.error()))
-      await expect(page.locator('.nav-file-title[data-path="Field notes.md"]')).toBeVisible()
+      await expect(page.locator(`.nav-file-title[data-path="${readyPath}"]`)).toBeVisible({
+        timeout: 60_000,
+      })
       // Only this fresh profile and our own staged plugin are in scope.
       const trust = page.getByRole('button', {
         name: 'Trust author and enable plugins',
         exact: true,
       })
       const ribbon = page.locator('.workspace-ribbon [aria-label="Open Opal canvas"]')
-      await expect(trust.or(ribbon).first()).toBeVisible()
+      const vaultMs = performance.now() - start
+      await expect(trust.or(ribbon).first()).toBeVisible({ timeout: 60_000 })
       if (await trust.isVisible()) await trust.click()
-      await expect(ribbon).toBeVisible()
-      await use(page)
+      await expect(ribbon).toBeVisible({ timeout: 60_000 })
+      await use(page, { vaultMs, pluginMs: performance.now() - start })
       expect(errors).toEqual([])
     } finally {
       await browser.close()
@@ -160,16 +169,26 @@ async function withObsidian(
   }
 }
 
-type Desktop = { vault: string; obsidian: Page }
+type Desktop = { vault: string; obsidian: Page; startup: Startup }
 
-export const test = base.extend<Desktop & { desktop: Desktop }>({
-  desktop: async ({ playwright }, use) => {
+export const test = base.extend<{
+  desktop: Desktop
+  desktopSeed: DesktopSeed | undefined
+  vault: string
+  obsidian: Page
+  startup: Startup
+}>({
+  desktopSeed: [undefined, { option: true }],
+  desktop: async ({ playwright, desktopSeed }, use) => {
     const root = await mkdtemp(join(tmpdir(), 'opal-e2e-'))
     const vault = join(root, 'vault')
     try {
-      await seed(root, vault)
-      await withObsidian(playwright.chromium, join(root, 'profile'), (obsidian) =>
-        use({ vault, obsidian }),
+      await seed(root, vault, desktopSeed)
+      await withObsidian(
+        playwright.chromium,
+        join(root, 'profile'),
+        desktopSeed?.readyPath ?? 'Field notes.md',
+        (obsidian, startup) => use({ vault, obsidian, startup }),
       )
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -177,4 +196,5 @@ export const test = base.extend<Desktop & { desktop: Desktop }>({
   },
   vault: async ({ desktop }, use) => use(desktop.vault),
   obsidian: async ({ desktop }, use) => use(desktop.obsidian),
+  startup: async ({ desktop }, use) => use(desktop.startup),
 })

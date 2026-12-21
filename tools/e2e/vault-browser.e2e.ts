@@ -3,7 +3,7 @@ import { expect, test } from './web'
 
 test('cold Web vault, full-text search and live Dataview', async ({ page, browser }) => {
   test.setTimeout(180_000)
-  const { count, notes, dashboard, expected, needle, target } = stressVault()
+  const { count, rounds, notes, dashboard, expected, needle, target } = stressVault()
   await page.goto('/')
   const open = page.getByRole('button', { name: 'Open demo vault', exact: true })
   await expect(open).toBeVisible()
@@ -60,7 +60,7 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
   const dataviewMs: number[] = []
   const cells = page.locator('.dv-table tbody td')
   const name = `Note ${target.slice('notes/n-'.length, -3)}`
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < rounds; i++) {
     await page.getByRole('button', { name: /^Search all notes/ }).click()
     const input = page.getByRole('combobox', { name: 'Search all notes' })
     await input.fill('nomatchingterm')
