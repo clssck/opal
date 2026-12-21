@@ -47,6 +47,10 @@ interface Waited {
 }
 
 interface AppHandle {
+  vault: {
+    on(event: 'modify', callback: (file: { path: string }) => void): unknown
+    offref(ref: unknown): void
+  }
   workspace: { openLinkText(path: string, from: string): Promise<void> }
 }
 
@@ -215,17 +219,40 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
     const mutated = notes[Math.floor(count / 2)]
     const originalRank = String(Number(id(mutated.path)))
     const updateMs: number[] = []
+    const detectionMs: number[] = []
+    const refreshMs: number[] = []
     let ranks = expected
     for (let i = 0; i < rounds; i++) {
       const rank = String(count + 1000 + i)
       ranks = [rank, ...expected.filter((r) => r !== originalRank)].slice(0, 10)
       const content = mutated.content.replace(`\nrank: ${originalRank}\n`, `\nrank: ${rank}\n`)
       expect(content).not.toBe(mutated.content)
+      // Register before writing so even an immediate filesystem event is timed.
+      const watch = await obsidian.evaluateHandle((path) => {
+        const { app } = window as unknown as { app: AppHandle }
+        let detected: number | undefined
+        const ref = app.vault.on('modify', (file) => {
+          if (file.path === path) detected ??= Date.now()
+        })
+        return () => {
+          app.vault.offref(ref)
+          return detected
+        }
+      }, mutated.path)
       const since = Date.now()
-      await writeFile(join(vault, mutated.path), content)
-      updateMs.push(
-        await settled(obsidian, { kind: 'dataview', ranks, notes: String(count) }, since),
-      )
+      try {
+        await writeFile(join(vault, mutated.path), content)
+        updateMs.push(
+          await settled(obsidian, { kind: 'dataview', ranks, notes: String(count) }, since),
+        )
+      } finally {
+        const detected = await watch.evaluate((stop) => stop())
+        await watch.dispose()
+        if (detected !== undefined) detectionMs.push(detected - since)
+      }
+      expect(detectionMs).toHaveLength(i + 1)
+      refreshMs.push(updateMs[i] - detectionMs[i])
+      expect(refreshMs[i]).toBeGreaterThanOrEqual(0)
     }
 
     const heapAfter = await heap(cdp)
@@ -239,6 +266,8 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
         Object.entries(searchMs).map(([name, values]) => [name, summary(values)]),
       ),
       updateMs: summary(updateMs),
+      writeToModifyMs: summary(detectionMs),
+      modifyToDashboardMs: summary(refreshMs),
       heap: { ready: heapReady, indexed: heapIndexed, after: heapAfter },
     }
     const json = JSON.stringify(metrics, null, 2)

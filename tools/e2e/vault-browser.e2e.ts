@@ -43,18 +43,26 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
   const board = page.getByRole('treeitem', { name: 'Dashboard', exact: true })
   const store = '/src/store.ts'
   const elapsed = () => performance.now() - start
-  const [explorerMs, indexReadyMs] = await Promise.all([
+  const [explorerMs, index] = await Promise.all([
     board.waitFor({ timeout: 60_000 }).then(elapsed),
     page
       .evaluate(async (module) => {
         const { state } = await import(module)
+        // Frame-sampled milestones: a fast scan can cross both in one frame.
+        while (!state.index.total && state.metadataHealth.status !== 'ready') {
+          if (state.metadataHealth.status === 'failed') throw new Error('Vault discovery failed')
+          await new Promise(requestAnimationFrame)
+        }
+        const discovered = performance.now()
         while (state.metadataHealth.status !== 'ready') {
           if (state.metadataHealth.status === 'failed') throw new Error('Vault indexing failed')
           await new Promise(requestAnimationFrame)
         }
+        return { scanMs: performance.now() - discovered, total: state.index.total }
       }, store)
-      .then(elapsed),
+      .then(({ scanMs, total }) => ({ indexReadyMs: elapsed(), scanMs, total })),
   ])
+  expect(index.total).toBe(count + 1)
   const indexedBytes = await heap()
   const searchMs: number[] = []
   const dataviewMs: number[] = []
@@ -97,7 +105,8 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
       chrome: browser.version(),
       count,
       explorerMs,
-      indexReadyMs,
+      indexReadyMs: index.indexReadyMs,
+      discoveryToReadyMs: index.scanMs,
       searchMs,
       dataviewMs,
       mainThreadHeapAfterGC: { beforeBytes, indexedBytes, afterBytes },
