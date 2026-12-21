@@ -63,6 +63,10 @@ html[data-flavor='latte'] {
   color-scheme: light;
 }
 
+html[data-flavor='latte'] :is(.explorer, .tab-strip, .editor-toolbar, .ov-panel, .opal-right) {
+  --text-muted: var(--ctp-subtext1);
+}
+
 /* Latte's bright accents need darker ink at prose and syntax sizes. Keep
    the raw palette for fills, borders and icons. */
 html[data-flavor='latte'] :is(.markdown, .cm-editor, .opal-right) {

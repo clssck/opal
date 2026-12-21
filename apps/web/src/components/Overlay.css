@@ -128,6 +128,13 @@
   padding: 0 1px;
 }
 
+@media (forced-colors: active) {
+  .ov-mark {
+    background: Mark;
+    color: MarkText;
+  }
+}
+
 /* Search: result-count / loading bar under the input. */
 .ov-meta {
   display: flex;
@@ -160,8 +167,18 @@
 /* Create note/folder dialog: a compact form panel rather than a result list. */
 .ov-create {
   width: min(440px, 92vw);
-  max-height: none;
+  max-height: calc(88vh - 12px);
+  overflow-y: auto;
+  scroll-padding-block: 8px;
   padding: 20px;
+}
+
+@media (max-height: 420px) {
+  .ov-create {
+    top: 8px;
+    max-height: calc(100vh - 16px);
+    padding-block: 12px;
+  }
 }
 
 .ov-create-title {
