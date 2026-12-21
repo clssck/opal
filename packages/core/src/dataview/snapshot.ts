@@ -40,6 +40,30 @@ const fieldMemos = new WeakMap<DvPage, Memo<DataObject>>()
 const fileMemos = new WeakMap<DataObject, FileMemo>()
 const csvMemos = new WeakMap<DvPage, Memo<DataObject[]>>()
 
+// V8 can share a descriptor array with unrelated objects such as editor
+// frontmatter. A getter that captures a snapshot can then pin the whole vault.
+const fileLoaders = new WeakMap<DataObject, () => FileData>()
+const fileDescriptor = {
+  get(this: DataObject) {
+    return fileLoaders.get(this)!().file
+  },
+  enumerable: true,
+  configurable: true,
+}
+
+class PageRecord {
+  constructor(
+    readonly data: DataObject,
+    private readonly load: () => FileData,
+  ) {
+    fileLoaders.set(data, load)
+    Object.defineProperty(data, 'file', fileDescriptor)
+  }
+  get tasks() {
+    return this.load().tasks
+  }
+}
+
 export function snapshotFor(pages: readonly DvPage[]): Snapshot {
   // A later query can be the first to read file dates. Don't combine them
   // with fields interpreted under a previous set of date defaults.
@@ -72,7 +96,7 @@ export class Snapshot {
   private readonly paths = new Map<string, DvPage>()
   private readonly folded = new Map<string, DvPage>()
   private readonly names = new Map<string, DvPage[]>()
-  private readonly records = new Map<DvPage, { data: DataObject; tasks: FileData['tasks'] }>()
+  private readonly records = new Map<DvPage, PageRecord>()
   private readonly csvData = new Map<DvPage, DataObject[]>()
   private readonly outgoing = new Map<DvPage, Link[]>()
   private incoming?: Map<string, Set<DvPage>>
@@ -226,17 +250,7 @@ export class Snapshot {
     const fields = memo.value
     let file: FileData | undefined
     const load = () => (file ??= this.fileData(page, fields))
-    const record = {
-      data: {
-        ...fields,
-        get file() {
-          return load().file
-        },
-      },
-      get tasks() {
-        return load().tasks
-      },
-    }
+    const record = new PageRecord({ ...fields }, load)
     this.records.set(page, record)
     return record
   }
