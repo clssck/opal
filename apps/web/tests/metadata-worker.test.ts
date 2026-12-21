@@ -144,6 +144,20 @@ it('refreshes pages, tasks, FTS and backlinks on same-stat edits, folder moves a
   expect(await client.backlinks('Archive/Bravo.md')).toEqual([])
 })
 
+it('skips redundant refreshes only for identical Markdown saves', async () => {
+  await client.init(new MemoryFileSystem({ 'Source.md': before }).root, vaultId)
+  const [page] = await client.pages()
+  const changed = vi.fn()
+  client.onChange(changed)
+  const stat = { mtimeMs: page.mtime!, size: page.size! }
+  await client.update(page.path, before, stat)
+  expect(changed).not.toHaveBeenCalled()
+  await client.update(page.path, after, stat)
+  expect(changed).toHaveBeenCalledTimes(1)
+  await client.update('scores.csv', 'x,y')
+  expect(changed).toHaveBeenCalledTimes(2)
+})
+
 it('answers page requests that overlap an edit with one snapshot that includes it', async () => {
   const fs = new MemoryFileSystem({ 'Source.md': before, 'Alpha.md': '', 'Bravo.md': '' })
   await client.init(fs.root, vaultId)

@@ -212,7 +212,8 @@ async function handleResume(req: RequestOf<'resume'>): Promise<void> {
 
 async function handleUpdate(req: RequestOf<'update'>): Promise<void> {
   await mutateDb(req.id, { paths: [req.path] }, (db) => {
-    if (extOf(req.path) === 'md') updateNote(db, req.path, req.content, req.stat)
+    if (extOf(req.path) === 'md') return updateNote(db, req.path, req.content, req.stat)
+    return true // A referenced CSV may have changed.
   })
 }
 
@@ -317,13 +318,14 @@ async function handleWarmWords(req: RequestOf<'warm-words'>): Promise<void> {
 async function mutateDb(
   id: number,
   touched: { paths?: string[]; trees?: string[] },
-  write: (db: Database) => void,
+  write: (db: Database) => boolean | void,
 ): Promise<void> {
   const db = await dbReady
   if (db) {
-    write(db)
+    const changed = write(db)
+    // An identical live save still supersedes a stale read in the current scan.
     noteLiveMutation(touched)
-    emitChanged()
+    if (changed !== false) emitChanged()
   }
   respond(id, null)
 }
@@ -425,9 +427,10 @@ async function reindexAll(
     if (token === indexToken) scanMutations = null
   }
 
+  // Invalidate partial snapshots before progress and init consumers request the final one.
+  emitChanged()
   postProgress({ indexed, total, done: true })
   respond(id, { count: indexed })
-  emitChanged()
 }
 
 function cancelInitIfStale(id: number, token: number): boolean {
@@ -699,7 +702,7 @@ function updateNote(
   path: string,
   content: string,
   stat: RequestOf<'update'>['stat'],
-): void {
+): boolean {
   const [previous] = db.selectObjects('SELECT mtime, size FROM notes WHERE path = ?', [path])
   if (
     stat &&
@@ -707,7 +710,7 @@ function updateNote(
     previous.size === stat.size &&
     db.selectValue('SELECT content = ? FROM notes WHERE path = ?', [content, path]) === 1
   )
-    return
+    return false
 
   const meta = parseMarkdown(path, content)
   const note: ParsedNote = {
@@ -719,6 +722,7 @@ function updateNote(
     tasks: meta.tasks,
   }
   applyParsedNotes(db, [note], previous === undefined)
+  return true
 }
 
 function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = false): void {
