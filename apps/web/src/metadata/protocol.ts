@@ -1,5 +1,11 @@
+import type { DvPage } from '@opal/core/dataview'
 import type { FileStat } from '../types'
 import type { GraphMode } from './types'
+
+export interface PageSnapshot {
+  pages: DvPage[]
+  reusable: boolean
+}
 
 // Message contract between the metadata client (main thread) and worker.
 export type WorkerRequest =

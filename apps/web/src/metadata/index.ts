@@ -2,7 +2,12 @@ import type { DvPage } from '@opal/core/dataview'
 import type { TaskItem } from '@opal/core/tasks'
 import type { FileStat } from '../types'
 import { DEMO_VAULT_ID } from '../vault/demo'
-import type { RequestMessage, WorkerResponseError, WorkerResponseErrorCode } from './protocol'
+import type {
+  PageSnapshot,
+  RequestMessage,
+  WorkerResponseError,
+  WorkerResponseErrorCode,
+} from './protocol'
 import type { Backlink, GraphData, GraphMode, IndexProgress, SearchHit, TagCount } from './types'
 
 interface Pending {
@@ -43,6 +48,7 @@ export class MetadataClient {
   private seq = 0
   private readonly pending = new Map<number, Pending>()
   private pendingPages?: Promise<DvPage[]>
+  private snapshot?: WeakRef<DvPage[]>
   private readonly progressCbs = new Set<(p: IndexProgress) => void>()
   private readonly changeCbs = new Set<() => void>()
   private readonly terminalErrorCbs = new Set<(error: MetadataClientError) => void>()
@@ -109,12 +115,19 @@ export class MetadataClient {
     return this.request<TaskItem[]>({ type: 'tasks' })
   }
   pages(): Promise<DvPage[]> {
-    // Share a worker transfer across concurrent panes/widgets, but don't retain
-    // a whole vault on the main thread once readers have rendered it.
+    // Reusing the array also reuses Dataview's per-revision typed records.
+    // A closed dashboard must not pin the entire vault in the renderer.
+    const cached = this.snapshot?.deref()
+    if (cached) return Promise.resolve(cached)
     if (this.pendingPages) return this.pendingPages
-    const request = this.request<DvPage[]>({ type: 'pages' }).finally(() => {
-      if (this.pendingPages === request) this.pendingPages = undefined
-    })
+    const request = this.request<PageSnapshot>({ type: 'pages' })
+      .then(({ pages, reusable }) => {
+        if (reusable && this.pendingPages === request) this.snapshot = new WeakRef(pages)
+        return pages
+      })
+      .finally(() => {
+        if (this.pendingPages === request) this.pendingPages = undefined
+      })
     this.pendingPages = request
     return request
   }
@@ -151,8 +164,23 @@ export class MetadataClient {
     this.failTerminal(new MetadataDisposedError())
   }
 
+  private invalidatePages(): void {
+    this.snapshot = undefined
+    this.pendingPages = undefined
+  }
+
   private request<T>(msg: RequestMessage): Promise<T> {
     if (this.terminalError) return Promise.reject(this.terminalError)
+    switch (msg.type) {
+      case 'init':
+      case 'pause':
+      case 'resume':
+      case 'purge-local-indexes':
+      case 'update':
+      case 'remove':
+      case 'rename':
+        this.invalidatePages()
+    }
 
     const id = ++this.seq
     return new Promise<T>((resolve, reject) => {
@@ -188,7 +216,7 @@ export class MetadataClient {
     }
 
     if (msg.type === 'changed') {
-      this.pendingPages = undefined
+      this.invalidatePages()
       for (const cb of this.changeCbs) cb()
     }
   }
@@ -220,7 +248,7 @@ export class MetadataClient {
   private failTerminal(error: MetadataClientError): void {
     if (this.terminalError) return
     this.terminalError = error
-    this.pendingPages = undefined
+    this.invalidatePages()
     for (const cb of this.terminalErrorCbs) {
       try {
         cb(error)

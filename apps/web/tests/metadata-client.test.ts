@@ -79,6 +79,34 @@ describe('MetadataClient lifecycle', () => {
     await expect(result).resolves.toEqual([{ path: 'opal.md', title: 'Opal' }])
   })
 
+  it('rechecks CSV sources and never serves a cached revision across a write or disposal', async () => {
+    const { client, worker } = setup()
+    const first = client.pages()
+    worker.emit({ type: 'response', id: 1, ok: true, result: { pages: [], reusable: false } })
+    await first
+    const second = client.pages()
+    worker.emit({
+      type: 'response',
+      id: 2,
+      ok: true,
+      result: { pages: [{ path: 'old.md' }], reusable: true },
+    })
+    expect(await second).toEqual([{ path: 'old.md' }])
+    const moved = client.rename('old.md', 'new.md')
+    const next = client.pages()
+    worker.emit({ type: 'response', id: 3, ok: true, result: null })
+    await moved
+    worker.emit({
+      type: 'response',
+      id: 4,
+      ok: true,
+      result: { pages: [{ path: 'new.md' }], reusable: true },
+    })
+    expect(await next).toEqual([{ path: 'new.md' }])
+    client.dispose()
+    await expect(client.pages()).rejects.toBeInstanceOf(MetadataDisposedError)
+  })
+
   it('shares in-flight Dataview pages without letting an old snapshot replace a new one', async () => {
     const { client, worker } = setup()
     const old = client.pages()
@@ -94,7 +122,7 @@ describe('MetadataClient lifecycle', () => {
       { type: 'pages', id: 2 },
     ])
 
-    worker.emit({ type: 'response', id: 1, ok: true, result: [] })
+    worker.emit({ type: 'response', id: 1, ok: true, result: { pages: [], reusable: true } })
     await old
     expect(client.pages()).toBe(fresh)
 
@@ -108,8 +136,9 @@ describe('MetadataClient lifecycle', () => {
     await rejection
     const retry = client.pages()
     expect(worker.posts[2]).toEqual({ type: 'pages', id: 3 })
-    worker.emit({ type: 'response', id: 3, ok: true, result: [] })
+    worker.emit({ type: 'response', id: 3, ok: true, result: { pages: [], reusable: true } })
     await expect(retry).resolves.toEqual([])
+    expect(await client.pages()).toBe(await retry)
     unsubscribe()
     client.dispose()
   })

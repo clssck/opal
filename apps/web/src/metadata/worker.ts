@@ -9,6 +9,7 @@ import { GRAPH_BUDGET, selectGraph } from './graph'
 import { parseMarkdown } from './parse'
 import {
   cancelledInitError,
+  type PageSnapshot,
   type WorkerRequest,
   type WorkerResponse,
   type WorkerResponseError,
@@ -243,7 +244,8 @@ async function handleTasks(req: RequestOf<'tasks'>): Promise<void> {
 async function handlePages(req: RequestOf<'pages'>): Promise<void> {
   const db = await dbReady
   const root = currentRoot
-  if (!db?.isOpen() || !root) return respond(req.id, [])
+  if (!db?.isOpen() || !root)
+    return respond(req.id, { pages: [], reusable: false } satisfies PageSnapshot)
 
   const token = indexToken
   const revision = indexRevision
@@ -259,8 +261,13 @@ async function handlePages(req: RequestOf<'pages'>): Promise<void> {
       if (paths.length) sources.push(paths)
     }
   }
+  // Even a missing CSV may appear without a Markdown index change.
   const csv = await csvSnapshots(db, root, sources, current)
-  respond(req.id, sameVault() ? [...notes, ...csv] : [])
+  for (const page of csv) notes.push(page)
+  respond(req.id, {
+    pages: sameVault() ? notes : [],
+    reusable: sources.length === 0 && current(),
+  } satisfies PageSnapshot)
 }
 
 async function handleComplete(req: RequestOf<'complete'>): Promise<void> {
