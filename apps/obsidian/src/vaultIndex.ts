@@ -15,9 +15,19 @@ const READ_AHEAD = 8
 // Bound work even on rescans that skip thousands of unchanged files.
 const LOOKAHEAD_LIMIT = READ_AHEAD * 8
 
+// Word completion and Dataview walk the same vault at startup, at slightly
+// different rates. Hand the other scan the disk read, not an editor buffer or
+// a parsed entry. Bound the backlog if one feature stalls on a slow file.
+type ReadWindow = Map<TFile, { path: string; text: Promise<string> }>
+const coldScans = new WeakMap<Vault, Set<ReadWindow>>()
+const MAX_SHARED_FILES = 4096
+const MAX_SHARED_BYTES_PER_FILE = 4096
+
 /** TFile follows moves. Keep one derived value per file, not per path. */
 export abstract class VaultIndex<T> {
   private readonly entries = new Map<TFile, T>()
+  private readonly incoming: ReadWindow = new Map()
+  private scans?: Set<ReadWindow>
   // A rename can reuse the cached value, but must never override a queued edit.
   private readonly pending = new Map<TFile, boolean | string>()
   private refs: EventRef[] = []
@@ -67,6 +77,9 @@ export abstract class VaultIndex<T> {
       this.vault.on('delete', this.changed),
       this.vault.on('rename', (entry, oldPath) => this.enqueue(entry, false, oldPath)),
     ]
+    this.scans = coldScans.get(this.vault)
+    if (!this.scans) coldScans.set(this.vault, (this.scans = new Set()))
+    this.scans.add(this.incoming)
     this.rescan = true
     this.dirty = true // Publish even an empty initial index.
     this.scheduleUpdate(0)
@@ -78,6 +91,7 @@ export abstract class VaultIndex<T> {
     clearTimeout(this.timer ?? undefined)
     this.timer = undefined
     this.generation++
+    this.finishColdScan()
     this.rescan = false
     this.dirty = false
     this.files = undefined
@@ -89,6 +103,28 @@ export abstract class VaultIndex<T> {
     this.entries.clear()
     this.extraDirty = false
     this.extras.clear()
+  }
+
+  private finishColdScan() {
+    this.scans?.delete(this.incoming)
+    this.scans = undefined
+    this.incoming.clear()
+  }
+
+  private readFile(file: TFile): Promise<string> {
+    const shared = this.incoming.get(file)
+    if (shared) {
+      this.incoming.delete(file)
+      if (shared.path === file.path) return shared.text
+    }
+    const text = this.vault.cachedRead(file)
+    if (this.scans && this.scans.size > 1 && (file.stat?.size ?? 0) <= MAX_SHARED_BYTES_PER_FILE) {
+      for (const other of this.scans) {
+        if (other !== this.incoming && other.size < MAX_SHARED_FILES)
+          other.set(file, { path: file.path, text })
+      }
+    }
+    return text
   }
 
   private cancelRetry(file: TFile) {
@@ -120,6 +156,7 @@ export abstract class VaultIndex<T> {
   // Queuing the text also supersedes any disk read already in flight.
   protected enqueueText(file: TFile, text: string) {
     if (!this.refs.length) return
+    this.incoming.delete(file)
     this.cancelRetry(file)
     this.prefetched.delete(file)
     this.pending.set(file, text)
@@ -134,6 +171,7 @@ export abstract class VaultIndex<T> {
   private enqueue(entry: TAbstractFile, reload: boolean, oldPath?: string) {
     if (isFile(entry)) {
       this.prefetched.delete(entry)
+      this.incoming.delete(entry)
       if (this.tracksExtra?.(entry.path) || (oldPath && this.tracksExtra?.(oldPath))) {
         this.extraDirty = true
       }
@@ -153,6 +191,7 @@ export abstract class VaultIndex<T> {
       }
     } else {
       // A folder event need not include events for its descendants.
+      this.incoming.clear()
       this.rescan = true
       this.extraDirty = true
     }
@@ -168,7 +207,7 @@ export abstract class VaultIndex<T> {
     this.speculativeReads++
     this.prefetched.set(file, {
       path: file.path,
-      text: this.vault.cachedRead(file).then(
+      text: this.readFile(file).then(
         (text) => {
           this.speculativeReads--
           return text
@@ -185,7 +224,7 @@ export abstract class VaultIndex<T> {
   private takeRead(file: TFile, path: string): Promise<string | undefined> {
     const ahead = this.prefetched.get(file)
     this.prefetched.delete(file)
-    return ahead?.path === path ? ahead.text : this.vault.cachedRead(file).catch(() => undefined)
+    return ahead?.path === path ? ahead.text : this.readFile(file).catch(() => undefined)
   }
 
   // Start the reads the loop below is about to need, up to the window size.
@@ -231,6 +270,16 @@ export abstract class VaultIndex<T> {
 
   private schedule(delay = 0) {
     if (this.timer !== undefined) return
+    // Nested zero-delay timers are clamped in Chromium. A scheduler turn
+    // still yields to input without paying that delay between scan slices.
+    if (!delay && typeof globalThis.scheduler?.yield === 'function') {
+      const generation = this.generation
+      this.timer = null
+      void globalThis.scheduler.yield().then(() => {
+        if (generation === this.generation) return this.drain(generation)
+      })
+      return
+    }
     this.timer = setTimeout(() => {
       this.timer = null
       void this.drain(this.generation)
@@ -332,7 +381,7 @@ export abstract class VaultIndex<T> {
     this.timer = undefined
     if (this.rescan || this.files || this.indexed || this.pending.size || this.extraDirty) {
       this.schedule()
-    }
+    } else if (this.scans) this.finishColdScan()
     if (!this.dirty || this.rescan || this.extraDirty || this.pending.size) return
     // Every preview reruns queries and the planner over the whole snapshot.
     // Grow previews geometrically to bound total pages visited across slices,

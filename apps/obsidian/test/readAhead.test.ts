@@ -3,6 +3,7 @@ import type { DvPage } from '@opal/core/dataview'
 import { afterEach, expect, test, vi } from 'bun:test'
 import type { Vault } from 'obsidian'
 import { DataviewIndex } from '../src/dataviewIndex'
+import { VaultWordIndex } from '../src/wordIndex'
 import { FakeVault } from './fakeVault'
 
 const indexes: DataviewIndex[] = []
@@ -39,6 +40,89 @@ function trackConcurrency(vault: FakeVault) {
 
 const texts = (pages: readonly DvPage[] | undefined) =>
   pages?.flatMap((page) => page.tasks.map((task) => task.text))
+
+test('word completion and Dataview share the cold disk pass, not unsaved editor text', async () => {
+  const { vault, index, snapshots, notes } = fixture(40)
+  notes[2].text = '- [ ] pangolin'
+  const first = vault.holdRead(notes[0].path)
+  const words = new VaultWordIndex(vault as unknown as Vault)
+  try {
+    words.start()
+    index.start()
+    await vi.runAllTimersAsync()
+    expect(vault.reads).toHaveLength(9)
+    index.edited(notes[2] as never, '- [ ] parrot')
+    first()
+    await vi.runAllTimersAsync()
+    expect(vault.reads).toHaveLength(40)
+    expect(await words.complete([], 'pa', 10)).toEqual(['pangolin'])
+    expect(texts(snapshots.at(-1))?.[2]).toBe('parrot')
+    vault.modify(notes[2], '- [ ] panther')
+    await vi.runAllTimersAsync()
+    expect(await words.complete([], 'pa', 10)).toEqual(['panther'])
+    expect(texts(snapshots.at(-1))?.[2]).toBe('panther')
+  } finally {
+    first()
+    words.stop()
+  }
+})
+
+test('queued shared reads never cross a modification, rename, or stop and restart', async () => {
+  const { vault, index, notes, snapshots } = fixture(12)
+  const words = new VaultWordIndex(vault as unknown as Vault)
+  const first = vault.holdRead(notes[0].path)
+  try {
+    index.start()
+    words.start()
+    await vi.runAllTimersAsync()
+    vault.modify(notes[3], '- [ ] bluejay')
+    vault.rename(notes[3], 'Zebra.md')
+    vault.delete(notes[4])
+    words.stop()
+    notes[5].text = '- [ ] blackbird'
+    words.start()
+    first()
+    await vi.runAllTimersAsync()
+    const pages = snapshots.at(-1)!
+    expect(pages).toHaveLength(11)
+    expect(pages.at(-1)).toMatchObject({ path: 'Zebra.md', tasks: [{ text: 'bluejay' }] })
+    expect((await words.complete([], 'bl', 10)).sort()).toEqual(['blackbird', 'bluejay'])
+  } finally {
+    first()
+    words.stop()
+  }
+})
+
+test('a cancelled scheduler continuation cannot drain a restarted scan', async () => {
+  const { index, vault, snapshots } = fixture(1)
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'scheduler')
+  const turns: (() => void)[] = []
+  Object.defineProperty(globalThis, 'scheduler', {
+    configurable: true,
+    value: {
+      yield() {
+        const turn = Promise.withResolvers<void>()
+        turns.push(turn.resolve)
+        return turn.promise
+      },
+    },
+  })
+  try {
+    index.start()
+    index.stop()
+    index.start()
+    turns.shift()!()
+    await vi.runAllTimersAsync()
+    expect(vault.reads).toEqual([])
+    turns.shift()!()
+    await vi.runAllTimersAsync()
+    expect(texts(snapshots.at(-1))).toEqual(['Task 0'])
+    expect(vault.reads).toHaveLength(1)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'scheduler', previous)
+    else Reflect.deleteProperty(globalThis, 'scheduler')
+  }
+})
 
 test('a cold scan overlaps a bounded number of reads and still publishes everything once, in order', async () => {
   const { vault, index, snapshots } = fixture(30)
