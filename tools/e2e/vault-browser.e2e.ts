@@ -76,11 +76,10 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
     await expect(hit).toHaveCount(0)
     const search = performance.now()
     await input.fill(needle)
-    await page.waitForFunction(
-      (word) => document.querySelector('.ov-search-item')?.textContent?.includes(word),
-      needle,
-    )
+    const sample = await page.waitForFunction((probe) => probe.sample(), timings)
     searchMs.push(performance.now() - search)
+    searchPhases.push(await sample.jsonValue())
+    await sample.dispose()
     await expect(hit).toContainText(name)
     await hit.click()
     await expect(page.locator('.editor-cm')).toContainText(needle)
@@ -91,6 +90,8 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
     dataviewMs.push(performance.now() - query)
     await expect(cells).toHaveText(expected)
   }
+  await timings.evaluate((probe) => probe.stop())
+  await timings.dispose()
   const afterBytes = await heap()
   // A correct top ten alone cannot prove that the middle of the vault was indexed.
   const paths = await page.evaluate(async (module) => {
@@ -108,6 +109,7 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
       indexReadyMs: index.indexReadyMs,
       discoveryToReadyMs: index.scanMs,
       searchMs,
+      searchPhases,
       dataviewMs,
       mainThreadHeapAfterGC: { beforeBytes, indexedBytes, afterBytes },
     }),
