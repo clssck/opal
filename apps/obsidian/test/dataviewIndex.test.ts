@@ -136,7 +136,8 @@ test('a live edit during a cold scan publishes at the next slice instead of wait
     index.start()
     await scanNotes(5)
     // Previews were published at 1, 2, 3, 5 and 8 notes, so 10 is below the next threshold.
-    expect(vault.reads).toHaveLength(10)
+    // Ten notes are indexed; eight more reads are already in flight ahead of the scan.
+    expect(vault.reads).toHaveLength(18)
     expect(snapshots.map((pages) => pages.length)).toEqual([1, 2, 3, 5, 8])
 
     index.edited(notes[0] as unknown as TFile, '---\nrating: 100\n---\n- [ ] Edited')

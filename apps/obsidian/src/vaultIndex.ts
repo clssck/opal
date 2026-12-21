@@ -8,6 +8,12 @@ function isFile(entry: TAbstractFile): entry is TFile {
 // it. Retry a few times with growing delays, then wait for the next vault event.
 const READ_RETRIES = 3
 const READ_RETRY_MS = 100
+// Reads queued ahead of the one being indexed. Processing order is unchanged;
+// only the disk latency overlaps. At most this many texts wait beside the one
+// being indexed.
+const READ_AHEAD = 8
+// Bound work even on rescans that skip thousands of unchanged files.
+const LOOKAHEAD_LIMIT = READ_AHEAD * 8
 
 /** TFile follows moves. Keep one derived value per file, not per path. */
 export abstract class VaultIndex<T> {
@@ -19,7 +25,17 @@ export abstract class VaultIndex<T> {
   private timer?: ReturnType<typeof setTimeout> | null
   private generation = 0
   private rescan = false
-  private files?: ArrayIterator<TFile>
+  private files?: TFile[]
+  private filePos = 0
+  // Scan cursor for read-ahead; never moves backwards within one scan.
+  private aheadPos = 0
+  private speculativeReads = 0
+  // Reads started early. A live event for the file discards its entry, so a
+  // consumed read is never older than the last event that touched the file.
+  private readonly prefetched = new Map<
+    TFile,
+    { path: string; text: Promise<string | undefined> }
+  >()
   private indexed?: MapIterator<TFile>
   private dirty = false
   // Entry count at which a partial scan may next publish; live changes reset it.
@@ -67,6 +83,7 @@ export abstract class VaultIndex<T> {
     this.files = undefined
     this.indexed = undefined
     this.pending.clear()
+    this.prefetched.clear()
     for (const { timer } of this.failedReads.values()) clearTimeout(timer)
     this.failedReads.clear()
     this.entries.clear()
@@ -90,6 +107,7 @@ export abstract class VaultIndex<T> {
       // but never replace a newer editor buffer or an already queued read.
       const pending = this.pending.get(file)
       if (generation !== this.generation || (pending !== undefined && pending !== false)) return
+      this.prefetched.delete(file)
       this.pending.set(file, true)
       this.scheduleUpdate(0)
     }, READ_RETRY_MS * attempts)
@@ -103,6 +121,7 @@ export abstract class VaultIndex<T> {
   protected enqueueText(file: TFile, text: string) {
     if (!this.refs.length) return
     this.cancelRetry(file)
+    this.prefetched.delete(file)
     this.pending.set(file, text)
     this.scheduleUpdate()
   }
@@ -114,6 +133,7 @@ export abstract class VaultIndex<T> {
 
   private enqueue(entry: TAbstractFile, reload: boolean, oldPath?: string) {
     if (isFile(entry)) {
+      this.prefetched.delete(entry)
       if (this.tracksExtra?.(entry.path) || (oldPath && this.tracksExtra?.(oldPath))) {
         this.extraDirty = true
       }
@@ -143,6 +163,66 @@ export abstract class VaultIndex<T> {
     return file.extension.toLowerCase() === 'md' || this.extras.has(file)
   }
 
+  private startRead(file: TFile) {
+    // Invalidating a pending result doesn't cancel Obsidian's disk read.
+    this.speculativeReads++
+    this.prefetched.set(file, {
+      path: file.path,
+      text: this.vault.cachedRead(file).then(
+        (text) => {
+          this.speculativeReads--
+          return text
+        },
+        () => {
+          this.speculativeReads--
+          return undefined
+        },
+      ),
+    })
+  }
+
+  // The read is reused only if no event and no move touched the file since it began.
+  private takeRead(file: TFile, path: string): Promise<string | undefined> {
+    const ahead = this.prefetched.get(file)
+    this.prefetched.delete(file)
+    return ahead?.path === path ? ahead.text : this.vault.cachedRead(file).catch(() => undefined)
+  }
+
+  // Start the reads the loop below is about to need, up to the window size.
+  // Live changes first; the cold scan only fills in when nothing is queued.
+  private readAhead() {
+    let room = READ_AHEAD - Math.max(this.prefetched.size, this.speculativeReads)
+    if (!room) return
+    let inspected = 0
+    for (const [file, change] of this.pending) {
+      if (room <= 0 || ++inspected > LOOKAHEAD_LIMIT) return
+      if (
+        change === true &&
+        !this.prefetched.has(file) &&
+        this.include(file) &&
+        this.vault.getFileByPath(file.path) === file
+      ) {
+        this.startRead(file)
+        room--
+      }
+    }
+    const files = this.files
+    if (!files || this.pending.size) return
+    if (this.aheadPos < this.filePos) this.aheadPos = this.filePos
+    while (room > 0 && this.aheadPos < files.length && inspected++ < LOOKAHEAD_LIMIT) {
+      const file = files[this.aheadPos++]
+      if (
+        !this.entries.has(file) &&
+        !this.prefetched.has(file) &&
+        this.include(file) &&
+        this.vault.getFileByPath(file.path) === file
+      ) {
+        this.startRead(file)
+        room--
+      }
+    }
+  }
+
   // Live changes and recovered reads must not wait for scan progress.
   private scheduleUpdate(delay = this.batchMs) {
     this.nextPreview = 0
@@ -160,7 +240,9 @@ export abstract class VaultIndex<T> {
   private async drain(generation: number) {
     if (this.rescan) {
       this.rescan = false
-      this.files = this.vault.getMarkdownFiles().values()
+      this.files = this.vault.getMarkdownFiles()
+      this.filePos = 0
+      this.aheadPos = 0
       this.indexed = this.entries.size ? this.entries.keys() : undefined
     }
 
@@ -178,12 +260,20 @@ export abstract class VaultIndex<T> {
       this.extraDirty = false
     }
 
+    // Reads for notes removed by a folder event have no file event to discard them.
+    for (const [file, ahead] of this.prefetched) {
+      if (!this.include(file) || this.vault.getFileByPath(ahead.path) !== file) {
+        this.prefetched.delete(file)
+      }
+    }
+
     // Prioritize live edits over the background scan. Even cached reads can
     // resolve as microtasks, so yield to the editor between short slices.
     const deadline = performance.now() + 4
     do {
       const change = this.pending.size ? this.pending.entries().next().value : undefined
-      let file = change?.[0] ?? this.files?.next().value
+      let file = change?.[0] ?? this.files?.[this.filePos]
+      if (!change && file) this.filePos++
       if (!file) {
         this.files = undefined
         // Check for removed descendants in the same short slices as the scan.
@@ -198,6 +288,7 @@ export abstract class VaultIndex<T> {
       const path = file.path
       const previous = this.entries.get(file)
       if (!this.include(file) || this.vault.getFileByPath(path) !== file) {
+        this.prefetched.delete(file)
         this.cancelRetry(file)
         if (previous !== undefined) {
           this.entries.delete(file)
@@ -213,7 +304,9 @@ export abstract class VaultIndex<T> {
         text = change[1]
       } else if (change?.[1] || previous === undefined) {
         // Keep the last good revision while the read is retried.
-        text = await this.vault.cachedRead(file).catch(() => undefined)
+        const read = this.takeRead(file, path)
+        this.readAhead()
+        text = await read
         unreadable = text === undefined
         if (generation !== this.generation) return
         if (file.path !== path && typeof this.pending.get(file) !== 'string')
