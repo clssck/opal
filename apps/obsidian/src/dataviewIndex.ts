@@ -112,6 +112,17 @@ function isMetadata(data: unknown, path: string): data is IndexedMetadata {
         typeof task.checked === 'boolean' &&
         typeof task.status === 'string' &&
         strings(task.tags) &&
+        (task.dependsOn === undefined || strings(task.dependsOn)) &&
+        (task.queryTags === undefined || strings(task.queryTags)) &&
+        (task.bullets === undefined ||
+          (Array.isArray(task.bullets) &&
+            task.bullets.every(
+              (bullet) =>
+                mapping(bullet) &&
+                typeof bullet.text === 'string' &&
+                Number.isInteger(bullet.line) &&
+                Number.isInteger(bullet.depth),
+            ))) &&
         (task.reminder === undefined || typeof task.reminder === 'string'),
     )
   )

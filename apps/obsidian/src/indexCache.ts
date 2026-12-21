@@ -1,4 +1,4 @@
-import type { App } from 'obsidian'
+import type { App, TAbstractFile, Vault } from 'obsidian'
 
 export interface CacheRecord {
   path: string
@@ -9,13 +9,38 @@ export interface CacheRecord {
 }
 
 export interface IndexCache {
+  /** A fast producer must give pending database commits a turn. */
+  readonly backpressure?: Promise<void>
   load(accept: (records: CacheRecord[]) => boolean): Promise<void>
   put(record: CacheRecord): void
+  /** A trailing slash removes the entire folder, never its siblings. */
   remove(path: string): void
   flush(): Promise<void>
 }
 
+// Watch for the lifetime of the plugin, even when one or both consumers are
+// disabled. A same-size edit need not advance the filesystem timestamp.
+export function watchIndexCache(vault: Vault, caches: readonly IndexCache[]) {
+  const invalidate = (entry: TAbstractFile, oldPath?: string) => {
+    const folder = !('extension' in entry)
+    for (const cache of caches) {
+      if (oldPath && oldPath !== entry.path) cache.remove(folder ? `${oldPath}/` : oldPath)
+      if (folder || /\.md$/i.test(entry.path)) cache.remove(folder ? `${entry.path}/` : entry.path)
+    }
+  }
+  const refs = [
+    vault.on('create', (file) => invalidate(file)),
+    vault.on('delete', (file) => invalidate(file)),
+    vault.on('modify', (file) => invalidate(file)),
+    vault.on('rename', invalidate),
+  ]
+  return () => {
+    for (const ref of refs) vault.offref(ref)
+  }
+}
+
 const ID_KEY = 'opal-index-id'
+const RESET_KEY = 'opal-index-reset'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 // Bump for incompatible changes to either parsed representation. The vault is authoritative.
 const VERSION = 1
@@ -116,6 +141,7 @@ class Table implements IndexCache {
   constructor(
     private readonly database: () => Promise<IDBDatabase | undefined>,
     private readonly name: Store,
+    private readonly lostWrites: () => void,
   ) {}
 
   async load(accept: (records: CacheRecord[]) => boolean) {
@@ -137,7 +163,14 @@ class Table implements IndexCache {
       const last = records[records.length - 1]?.path
       if (!accept(records) || records.length < BATCH || typeof last !== 'string') return
       after = last
+      const writing = this.backpressure
+      if (writing) await writing
     }
+  }
+
+  get backpressure() {
+    // Leave room for vault events and a whole batch of offline deletions.
+    return this.pending.size >= MAX_PENDING / 2 ? this.writing : undefined
   }
 
   put(record: CacheRecord) {
@@ -145,11 +178,17 @@ class Table implements IndexCache {
   }
 
   remove(path: string) {
+    if (path.endsWith('/')) {
+      for (const key of this.pending.keys()) if (key.startsWith(path)) this.pending.delete(key)
+    }
     this.queue(path, undefined)
   }
 
   private queue(path: string, record: CacheRecord | undefined) {
-    if (this.stopped) return
+    if (this.stopped) {
+      if (!record) this.lostWrites()
+      return
+    }
     this.pending.set(path, record)
     // A stalled backend must not retain an entire scan. Fall back to the vault
     // rather than return stale rows after dropping only some of the mutations.
@@ -159,7 +198,8 @@ class Table implements IndexCache {
     else this.timer ??= setTimeout(() => void this.flush(), WRITE_DELAY_MS)
   }
 
-  private disable() {
+  private disable(writeFailed = false) {
+    if (writeFailed || this.pending.size) this.lostWrites()
     this.stopped = true
     this.pending.clear()
   }
@@ -180,12 +220,15 @@ class Table implements IndexCache {
         let count = 0
         for (const [path, record] of this.pending) {
           if (record) store.put(record)
-          else store.delete(path)
+          else if (path.endsWith('/')) {
+            // '0' immediately follows '/' in IndexedDB string key order.
+            store.delete(IDBKeyRange.bound(path, path.slice(0, -1) + '0', false, true))
+          } else store.delete(path)
           this.pending.delete(path)
           if (++count === BATCH) break
         }
       })
-      if (!ok) this.disable()
+      if (!ok) this.disable(true)
     }
     this.writing = undefined
   }
@@ -208,20 +251,47 @@ export function createIndexCache(
     const id = typeof saved === 'string' && UUID.test(saved) ? saved : crypto.randomUUID()
     if (id !== saved) app.saveLocalStorage(ID_KEY, id)
     let closed = false
+    let lost = false
+    const lostWrites = () => {
+      if (lost) return
+      lost = true
+      try {
+        app.saveLocalStorage(RESET_KEY, id)
+      } catch {
+        // If both storage APIs are unavailable only the live scan can run.
+      }
+    }
+    const reset = app.loadLocalStorage(RESET_KEY) === id
     // Indexes start after layout readiness. Don't spend the open deadline
     // waiting for Obsidian to finish booting (or open unused stores).
     let db: Promise<IDBDatabase | undefined> | undefined
     const database = () => {
       if (db) return db
       try {
-        db = openDatabase(factory, `opal-index-${id}`, () => closed)
+        db = openDatabase(factory, `opal-index-${id}`, () => closed).then(async (connection) => {
+          if (!connection || !reset) return connection
+          // An aborted transaction may have dropped a deletion. Clear both
+          // derived stores before trusting any of their old stamps again.
+          for (const name of STORES) {
+            if (!(await transact(connection, name, 'readwrite', (store) => store.clear()))) {
+              connection.close()
+              return undefined
+            }
+          }
+          try {
+            if (!lost) app.saveLocalStorage(RESET_KEY, null)
+          } catch {
+            // Safe to repeat the rebuild next time.
+          }
+          return connection
+        })
       } catch {
         db = Promise.resolve(undefined)
       }
       return db
     }
-    const pages = new Table(database, 'pages')
-    const words = new Table(database, 'words')
+    const pages = new Table(database, 'pages', lostWrites)
+    const words = new Table(database, 'words', lostWrites)
     return {
       pages,
       words,

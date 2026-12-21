@@ -3,7 +3,7 @@ import { evaluate, parseDql, type DvPage } from '@opal/core/dataview'
 import { afterEach, beforeEach, expect, test, vi } from 'bun:test'
 import type { TFile, Vault } from 'obsidian'
 import { DataviewIndex } from '../src/dataviewIndex'
-import type { CacheRecord, IndexCache } from '../src/indexCache'
+import { watchIndexCache, type CacheRecord, type IndexCache } from '../src/indexCache'
 import { VaultWordIndex } from '../src/wordIndex'
 import { FakeVault } from './fakeVault'
 
@@ -12,6 +12,7 @@ import { FakeVault } from './fakeVault'
 class Store implements IndexCache {
   readonly rows = new Map<string, CacheRecord>()
   hold?: Promise<void>
+  backpressure?: Promise<void>
   async load(accept: (records: CacheRecord[]) => boolean) {
     const rows = structuredClone([...this.rows.values()]).sort((a, b) =>
       a.path.localeCompare(b.path),
@@ -23,7 +24,9 @@ class Store implements IndexCache {
     this.rows.set(row.path, structuredClone(row))
   }
   remove(path: string) {
-    this.rows.delete(path)
+    if (path.endsWith('/')) {
+      for (const key of this.rows.keys()) if (key.startsWith(path)) this.rows.delete(key)
+    } else this.rows.delete(path)
   }
   async flush() {}
 }
@@ -45,6 +48,7 @@ function fixture() {
   const add = (path: string, text: string) =>
     Object.assign(vault.create(path, text), { stat: { ctime: 1, mtime: 2, size: text.length } })
   function start() {
+    const unwatch = watchIndexCache(host, [pages, words])
     const snapshots: (readonly DvPage[])[] = []
     const index = new DataviewIndex(host, (rows) => snapshots.push(rows), pages)
     const model = new VaultWordIndex(host, words)
@@ -56,6 +60,7 @@ function fixture() {
       model,
       snapshots,
       stop() {
+        unwatch()
         index.stop()
         model.stop()
         vault.reads.length = 0
@@ -202,6 +207,119 @@ test.each([0, 1])(
     expect(vault.reads).toEqual([])
   },
 )
+
+test('a slow cache writer bounds scan progress without losing edits or the tail of the vault', async () => {
+  const { add, start, pages, words, vault } = fixture()
+  const first = add('First.md', '- [ ] old')
+  for (let i = 0; i < 40; i++) add(`More${i}.md`, `- [ ] item ${i}`)
+  const gate = Promise.withResolvers<void>()
+  pages.backpressure = words.backpressure = gate.promise
+  const cold = start()
+  await vi.runAllTimersAsync()
+  expect(vault.reads.length).toBeLessThan(41)
+  vault.modify(first, '- [ ] new')
+  pages.backpressure = words.backpressure = undefined
+  gate.resolve()
+  await vi.runAllTimersAsync()
+  expect(cold.snapshots.at(-1)?.[0].tasks[0].text).toBe('new')
+  cold.stop()
+  const warm = start()
+  await vi.runAllTimersAsync()
+  expect(warm.snapshots.at(-1)?.length).toBe(41)
+  expect(warm.snapshots.at(-1)?.[0].tasks[0].text).toBe('new')
+  expect(await warm.model.complete([], 'ne', 5)).toEqual(['new'])
+  expect(vault.reads).toEqual([])
+})
+
+test.each(['pages', 'words'])(
+  'same-stamp edits invalidate the stopped %s consumer',
+  async (feature) => {
+    const { add, start, vault } = fixture()
+    const file = add('one.md', '- [ ] mango')
+    const run = start()
+    await vi.runAllTimersAsync()
+    const paused = feature === 'pages' ? run.index : run.model
+    paused.stop()
+    vault.modify(file, '- [ ] melon')
+    await vi.runAllTimersAsync()
+    paused.start()
+    await vi.runAllTimersAsync()
+    expect(run.snapshots.at(-1)?.[0].tasks[0].text).toBe('melon')
+    expect(await run.model.complete([], 'mel', 5)).toEqual(['melon'])
+    expect(await run.model.complete([], 'man', 5)).toEqual([])
+  },
+)
+
+test.each([true, false])(
+  'folder replacement discards old descendants during restore: %s',
+  async (during) => {
+    const { add, start, pages, words, vault } = fixture()
+    add('child/x.md', '- [ ] mango')
+    add('child-2/x.md', '- [ ] other')
+    const cold = start()
+    await vi.runAllTimersAsync()
+    const gate = Promise.withResolvers<void>()
+    if (during) {
+      cold.stop()
+      pages.hold = words.hold = gate.promise
+    }
+    let run = during ? start() : cold
+    vault.deleteFolder('child')
+    if (!during) {
+      await vi.runAllTimersAsync()
+      run.stop()
+    }
+    Object.assign(vault.createFolder('child', 'x.md', '- [ ] melon'), {
+      stat: { ctime: 1, mtime: 2, size: 11 },
+    })
+    if (!during) run = start()
+    gate.resolve()
+    await vi.runAllTimersAsync()
+    const pagesAfter = run.snapshots.at(-1)!
+    expect(pagesAfter.find((page) => page.path === 'child/x.md')?.tasks[0].text).toBe('melon')
+    expect(await run.model.complete([], 'man', 5)).toEqual([])
+    expect(await run.model.complete([], 'mel', 5)).toEqual(['melon'])
+    expect(new Set(vault.reads)).toEqual(new Set(['child/x.md']))
+  },
+)
+
+test('an observed revision mismatch followed by EIO cannot revive old data after timestamp rollback', async () => {
+  const { add, start, vault } = fixture()
+  const file = add('one.md', '- [ ] mango')
+  file.stat.mtime = 20
+  const cold = start()
+  await vi.runAllTimersAsync()
+  cold.stop()
+  vault.modify(file, '- [ ] melon')
+  file.stat.mtime = 21
+  const read = vault.cachedRead.bind(vault)
+  vault.cachedRead = () => Promise.reject(new Error('EIO'))
+  const broken = start()
+  await vi.runAllTimersAsync()
+  expect(broken.snapshots.at(-1)).toEqual([])
+  broken.stop()
+  file.stat.mtime = 20
+  vault.cachedRead = read
+  const warm = start()
+  await vi.runAllTimersAsync()
+  expect(warm.snapshots.at(-1)?.[0].tasks[0].text).toBe('melon')
+  expect(await warm.model.complete([], 'mel', 5)).toEqual(['melon'])
+})
+
+test('invalid dependency arrays are rebuilt before publishing to task queries', async () => {
+  const { add, start, pages, vault } = fixture()
+  add('one.md', '- [ ] mango')
+  const cold = start()
+  await vi.runAllTimersAsync()
+  cold.stop()
+  const data = pages.rows.get('one.md')!.data as { tasks: { dependsOn?: unknown }[] }
+  data.tasks[0].dependsOn = 'bad'
+  const warm = start()
+  await vi.runAllTimersAsync()
+  expect(vault.reads).toEqual(['one.md'])
+  expect(warm.snapshots.at(-1)?.[0].tasks).toMatchObject([{ text: 'mango' }])
+  expect(warm.snapshots.at(-1)?.[0].tasks[0].dependsOn).toBeUndefined()
+})
 
 test('same-stamp events and stop/restart invalidate in-flight restores of both indexes', async () => {
   const { add, start, pages, words, vault } = fixture()

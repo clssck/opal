@@ -32,6 +32,7 @@ export abstract class VaultIndex<T> {
   // Consume hits in vault order, not database key order: spelling preferences
   // and stable sort ties depend on the order in which notes were indexed.
   private restored?: Map<TFile, CacheRecord>
+  private invalidFolders?: Set<string>
   private readonly incoming: ReadWindow = new Map()
   private scans?: Set<ReadWindow>
   // A rename can reuse the cached value, but must never override a queued edit.
@@ -106,11 +107,11 @@ export abstract class VaultIndex<T> {
       for (const record of records) {
         if (typeof record?.path !== 'string') continue
         const file = this.vault.getFileByPath(record.path)
-        if (!file || file.extension.toLowerCase() !== 'md') {
+        if (!file || file.extension.toLowerCase() !== 'md' || !this.matches(file, record)) {
           cache.remove(record.path)
           continue
         }
-        if (!this.pending.has(file) && this.matches(file, record)) restored.set(file, record)
+        if (!this.pending.has(file)) restored.set(file, record)
       }
       return true
     })
@@ -152,6 +153,7 @@ export abstract class VaultIndex<T> {
 
   private finishColdScan() {
     this.restored = undefined
+    this.invalidFolders = undefined
     this.scans?.delete(this.incoming)
     this.scans = undefined
     this.incoming.clear()
@@ -226,12 +228,6 @@ export abstract class VaultIndex<T> {
     if (isFile(entry)) {
       this.prefetched.delete(entry)
       this.restored?.delete(entry)
-      // Invalidate before the replacement read: it could fail or be
-      // interrupted even when the filesystem timestamp has not advanced.
-      if (this.cache) {
-        if (oldPath && oldPath !== entry.path) this.cache.remove(oldPath)
-        if (entry.extension.toLowerCase() === 'md') this.cache.remove(entry.path)
-      }
       this.incoming.delete(entry)
       if (this.tracksExtra?.(entry.path) || (oldPath && this.tracksExtra?.(oldPath))) {
         this.extraDirty = true
@@ -252,11 +248,25 @@ export abstract class VaultIndex<T> {
       }
     } else {
       // A folder event need not include events for its descendants.
+      // A load already in flight can still deliver rows from before deletion.
+      if (this.restored) {
+        this.invalidFolders ??= new Set()
+        this.invalidFolders.add(entry.path)
+        if (oldPath) this.invalidFolders.add(oldPath)
+      }
       this.incoming.clear()
       this.rescan = true
       this.extraDirty = true
     }
     this.scheduleUpdate()
+  }
+
+  private changedFolder(path: string) {
+    if (!this.invalidFolders) return false
+    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+      if (this.invalidFolders.has(path.slice(0, i))) return true
+    }
+    return false
   }
 
   private include(file: TFile): boolean {
@@ -404,7 +414,12 @@ export abstract class VaultIndex<T> {
       const cached = this.restored?.get(file)
       if (cached) {
         this.restored!.delete(file)
-        if (!change && previous === undefined && this.matches(file, cached)) {
+        if (
+          !change &&
+          previous === undefined &&
+          !this.changedFolder(path) &&
+          this.matches(file, cached)
+        ) {
           const value = this.restore(file, cached.data)
           if (value !== undefined) {
             this.entries.set(file, value)
@@ -458,6 +473,14 @@ export abstract class VaultIndex<T> {
       if (next !== undefined && next !== previous) {
         this.entries.set(file, next)
         this.dirty = true
+      }
+      // Already-cached Obsidian reads can resolve as a stream of microtasks
+      // faster than IndexedDB can commit. Bound the queue without dropping
+      // the tail of a large scan or disabling subsequent incremental writes.
+      const writing = this.cache?.backpressure
+      if (writing) {
+        await writing
+        if (generation !== this.generation) return
       }
     } while (performance.now() < deadline)
 

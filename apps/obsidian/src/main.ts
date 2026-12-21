@@ -36,7 +36,7 @@ import { Dataview } from './dataview'
 import { DataviewIndex } from './dataviewIndex'
 import { sourceFocus } from './editor'
 import { NativeFolders } from './folders'
-import { createIndexCache } from './indexCache'
+import { createIndexCache, watchIndexCache } from './indexCache'
 import { registerTables } from './tables'
 import { NativeTasks } from './tasks'
 import { NativeToc } from './toc'
@@ -81,7 +81,12 @@ export default class OpalPlugin extends Plugin {
     registerTables(this, () => this.running && this.moduleSettings.tables)
     this.refreshToolbar = registerToolbar(this, () => this.moduleSettings)
     const cache = createIndexCache(this.app)
-    if (cache) this.register(() => cache.close())
+    if (cache) {
+      this.register(() => cache.close())
+      this.app.workspace.onLayoutReady(() => {
+        if (this.running) this.register(watchIndexCache(this.app.vault, [cache.pages, cache.words]))
+      })
+    }
     this.writing = new Writing(this, saved?.writing, () => this.persistSettings(), cache?.words)
     const index = new DataviewIndex(this.app.vault, undefined, cache?.pages)
     this.tasks = new NativeTasks(this, index, this.moduleSettings.tasks, saved?.tasks, () =>
