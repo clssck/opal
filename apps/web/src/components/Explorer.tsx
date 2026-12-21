@@ -185,7 +185,34 @@ export const Explorer: Component = () => {
           : entry.name,
     })
   }
-  const commitRename = (entry: TAbstractFile, value: string): void => {
+  // The tree replaces the path-keyed row before renameEntry finishes updating
+  // folder notes and waypoints. Transfer keyboard focus as soon as it moves.
+  let pendingFocus: { origin: HTMLElement; from: string; to: string; vaultId?: string } | null =
+    null
+  createEffect(rows, (current) => {
+    if (!pendingFocus) return
+    const { origin, from, to, vaultId } = pendingFocus
+    if (
+      state.session?.vaultId !== vaultId ||
+      (document.activeElement !== origin && document.activeElement !== document.body)
+    ) {
+      pendingFocus = null
+      return
+    }
+    if (current.some((row) => row.entry.path === from)) return
+    const parent = parentPath(to)
+    const target = parent && folderNotePath(vaultTree(), parent) === to ? parent : to
+    const index = current.findIndex((row) => row.entry.path === target)
+    if (index < 0) return
+    pendingFocus = null
+    focusRow(index)
+  })
+
+  const commitRename = async (
+    entry: TAbstractFile,
+    value: string,
+    origin?: HTMLElement | null,
+  ): Promise<void> => {
     if (currentRename?.path !== entry.path) return
     updateRename(null)
     const raw = value.trim()
@@ -195,7 +222,16 @@ export const Explorer: Component = () => {
     else if (entry.kind === 'file' && isCanvasPath(entry.path)) nextName = ensureCanvasExt(raw)
     const parent = parentPath(entry.path)
     const to = parent ? `${parent}/${nextName}` : nextName
-    if (to !== entry.path) void renameEntry(entry.path, to)
+    if (to === entry.path) return
+    const request = origin
+      ? { origin, from: entry.path, to, vaultId: state.session?.vaultId }
+      : null
+    pendingFocus = request
+    try {
+      await renameEntry(entry.path, to)
+    } finally {
+      if (pendingFocus === request) pendingFocus = null
+    }
   }
   const onRenameKey = (
     event: KeyboardEvent,
@@ -205,9 +241,10 @@ export const Explorer: Component = () => {
     event.stopPropagation()
     if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
     event.preventDefault()
-    if (event.key === 'Enter') commitRename(entry, input.value)
+    const origin = input.closest<HTMLElement>('.ex-row')
+    if (event.key === 'Enter') void commitRename(entry, input.value, origin)
     else updateRename(null)
-    input.closest<HTMLElement>('.ex-row')?.focus({ preventScroll: true })
+    origin?.focus({ preventScroll: true })
   }
 
   // --- delete -------------------------------------------------------------
@@ -688,7 +725,7 @@ export const Explorer: Component = () => {
                             onDblClick={(e) => e.stopPropagation()}
                             onPointerDown={(e) => e.stopPropagation()}
                             onKeyDown={(e) => onRenameKey(e, entry(), e.currentTarget)}
-                            onBlur={(e) => commitRename(entry(), e.currentTarget.value)}
+                            onBlur={(e) => void commitRename(entry(), e.currentTarget.value)}
                           />
                         )
                       }}

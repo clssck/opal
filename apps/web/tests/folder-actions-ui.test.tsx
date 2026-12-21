@@ -2,7 +2,7 @@
 /** @jsxImportSource @solidjs/web */
 
 import { type JSX, render } from '@solidjs/web'
-import { type Component, createStore, flush } from 'solid-js'
+import { type Component, createSignal, createStore, flush } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../src/settings'
 import type { FlatNode } from '../src/tree'
@@ -44,6 +44,7 @@ const tree: TFolder = {
     },
   ],
 }
+const [vaultTree, setVaultTree] = createSignal(tree)
 const [state, setState] = createStore({
   status: 'ready',
   editorMutationFrozen: false,
@@ -88,7 +89,7 @@ beforeAll(async () => {
     showVaultSelector: vi.fn(),
     state,
     switchToDemoVault: vi.fn(),
-    vaultTree: () => tree,
+    vaultTree,
   }))
   // happy-dom has no layout; exercise the real tree and handlers with all rows visible.
   vi.doMock('../src/components/createExplorerVirtualizer', () => ({
@@ -107,6 +108,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  setVaultTree(tree)
   setState((draft) => {
     draft.settings.modules.folders = true
     draft.settings.modules.tasks = true
@@ -204,6 +206,45 @@ describe('Explorer folder actions', () => {
     )
     expect(document.activeElement).toBe(folder)
   })
+
+  it.each(['stay', 'move', 'collision'])(
+    'handles focus when a rename settles: %s',
+    async (intent) => {
+      const root = mount(() => <Explorer />)
+      const source = row(root, 'Projects')
+      const destination = 'Renamed'
+      const other = root.querySelector<HTMLButtonElement>('[aria-label="More file actions"]')!
+      const pending = Promise.withResolvers<void>()
+      actions.renameEntry.mockReturnValueOnce(pending.promise)
+      openFolderMenu(root, 'Projects')
+      menuItem(root, 'Rename')!.click()
+      flush()
+      const input = source.querySelector<HTMLInputElement>('input')!
+      input.value = destination
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      flush()
+      if (intent === 'move') other.focus()
+      const renamed: TFolder = {
+        kind: 'folder',
+        name: destination,
+        path: destination,
+        children: [],
+      }
+      setVaultTree({
+        ...tree,
+        children: intent === 'collision' ? [...tree.children, renamed] : [renamed],
+      })
+      flush()
+      const expected =
+        intent === 'move' ? other : intent === 'collision' ? source : row(root, destination)
+      expect(document.activeElement).toBe(expected)
+      other.focus()
+      pending.resolve()
+      await pending.promise
+      flush()
+      expect(document.activeElement).toBe(other)
+    },
+  )
 
   it('creates projects at the root and from nested folders without replacing ordinary creation', () => {
     const root = mount(() => <Explorer />)
