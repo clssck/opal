@@ -45,29 +45,29 @@ export function makeWriteStatements(db: Database): WriteStatements {
     deleteLinks: db.prepare('DELETE FROM links WHERE src = ?'),
     deleteTags: db.prepare('DELETE FROM tags WHERE path = ?'),
     deleteTasks: db.prepare('DELETE FROM tasks WHERE path = ?'),
-    // Row lists go in as one JSON array per note rather than one statement per
-    // row: every bound string is a UTF-8 copy into the wasm heap and every step
-    // a JS/wasm round trip, which dominated indexing of link-heavy notes.
-    // json_each yields the rows in array order.
+    // Link and tag lists go in as one JSON array per note rather than one
+    // statement per row: every bound string is a UTF-8 copy into the wasm heap
+    // and every step a JS/wasm round trip, which dominated indexing of
+    // link-heavy notes. json_each yields the rows in array order.
     insertLinks: db.prepare(`
       INSERT INTO links(src, target, name_key, display, embed, line)
       SELECT ?1, value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4
       FROM json_each(?2)
     `),
     insertTags: db.prepare('INSERT INTO tags(path, tag) SELECT ?1, value FROM json_each(?2)'),
+    // Tasks bind one row per step: unlike the narrow link and tag rows, the
+    // 26 `->>` extractions per row cost more than the extra wasm round trips,
+    // at every task count measured (1 to 100 per note).
     insertTasks: db.prepare(`
       INSERT INTO tasks(
         path, line, checked, status, text, raw, due, done, scheduled, start,
         created, recurring, priority, tags, marker, cancelled, reminder, task_id,
         depends_on, on_completion, heading, block_link, source, parent_line, is_sub_item, bullets
       )
-      SELECT
-        value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5,
-        value ->> 6, value ->> 7, value ->> 8, value ->> 9, value ->> 10, value ->> 11,
-        value ->> 12, value ->> 13, value ->> 14, value ->> 15, value ->> 16, value ->> 17,
-        value ->> 18, value ->> 19, value ->> 20, value ->> 21, value ->> 22, value ->> 23,
-        value ->> 24, value ->> 25
-      FROM json_each(?1)
+      VALUES (
+        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+        ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26
+      )
     `),
   }
 }
@@ -126,36 +126,37 @@ export function insertNoteRows(
     stmts.insertLinks.bind([path, JSON.stringify(rows)]).stepReset()
   }
   if (tags.length > 0) stmts.insertTags.bind([path, JSON.stringify(tags)]).stepReset()
-  if (tasks.length > 0) {
-    const rows = tasks.map((task) => [
-      task.path,
-      task.line,
-      task.checked ? 1 : 0,
-      task.status,
-      task.text,
-      task.raw,
-      task.due ?? null,
-      task.done ?? null,
-      task.scheduled ?? null,
-      task.start ?? null,
-      task.created ?? null,
-      task.recurring ?? null,
-      task.priority,
-      stringifyJson(task.tags, '[]'),
-      task.marker ?? null,
-      task.cancelled ?? null,
-      task.reminder ?? null,
-      task.id ?? null,
-      task.dependsOn ? JSON.stringify(task.dependsOn) : null,
-      task.onCompletion ?? null,
-      task.heading ?? null,
-      task.blockLink ?? null,
-      task.source ?? null,
-      task.parent ?? null,
-      task.isSubItem === undefined ? null : Number(task.isSubItem),
-      task.bullets ? JSON.stringify(task.bullets) : null,
-    ])
-    stmts.insertTasks.bind([JSON.stringify(rows)]).stepReset()
+  for (const task of tasks) {
+    stmts.insertTasks
+      .bind([
+        task.path,
+        task.line,
+        task.checked ? 1 : 0,
+        task.status,
+        task.text,
+        task.raw,
+        task.due ?? null,
+        task.done ?? null,
+        task.scheduled ?? null,
+        task.start ?? null,
+        task.created ?? null,
+        task.recurring ?? null,
+        task.priority,
+        stringifyJson(task.tags, '[]'),
+        task.marker ?? null,
+        task.cancelled ?? null,
+        task.reminder ?? null,
+        task.id ?? null,
+        task.dependsOn ? JSON.stringify(task.dependsOn) : null,
+        task.onCompletion ?? null,
+        task.heading ?? null,
+        task.blockLink ?? null,
+        task.source ?? null,
+        task.parent ?? null,
+        task.isSubItem === undefined ? null : Number(task.isSubItem),
+        task.bullets ? JSON.stringify(task.bullets) : null,
+      ])
+      .stepReset()
   }
 }
 

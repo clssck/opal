@@ -40,13 +40,28 @@ const priorityUrgency: Record<TaskItem['priority'], number> = {
   lowest: -1.8,
 }
 
-/** Work in whole civil days; daylight saving never affects range bounds or urgency. */
-function dayNumber(text: string | undefined): number {
-  if (!text || !isoDay.test(text)) return NaN
+// Sorting and grouping revalidate the same few day strings for every comparison.
+const dayNumbers = new Map<string, number>()
+const DAY_NUMBER_LIMIT = 4096
+
+function parseDay(text: string): number {
+  if (!isoDay.test(text)) return NaN
   const value = Date.parse(text)
   return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === text
     ? value / millisecondsPerDay
     : NaN
+}
+
+/** Work in whole civil days; daylight saving never affects range bounds or urgency. */
+function dayNumber(text: string | undefined): number {
+  if (text?.length !== 10) return NaN
+  let value = dayNumbers.get(text)
+  if (value === undefined) {
+    value = parseDay(text)
+    if (dayNumbers.size >= DAY_NUMBER_LIMIT) dayNumbers.clear()
+    dayNumbers.set(text, value)
+  }
+  return value
 }
 
 export function isDay(text: string | undefined): text is string {

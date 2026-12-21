@@ -28,6 +28,11 @@ export type CompareImpl<T extends Literal> = (first: T, second: T, ctx: Context)
 /** Provides implementations for binary operators on two types using a registry. */
 export class BinaryOpHandler {
   private map: Map<string, BinaryOpImpl<Literal, Literal>>
+  // Sorting and grouping dispatch the same few (op, type, type) triples many times.
+  private dispatch = new Map<
+    BinaryOp,
+    Map<LiteralTypeOrAll, Map<LiteralTypeOrAll, BinaryOpImpl<Literal, Literal> | null>>
+  >()
 
   public static create() {
     return new BinaryOpHandler()
@@ -45,6 +50,7 @@ export class BinaryOpHandler {
   ): BinaryOpHandler {
     // The registry dispatches only after matching the two operand type tags.
     this.map.set(BinaryOpHandler.repr(op, left, right), func as BinaryOpImpl<Literal, Literal>)
+    this.dispatch.clear()
     return this
   }
 
@@ -84,22 +90,35 @@ export class BinaryOpHandler {
     if (!leftType) return Result.failure(`Unrecognized value '${left}'`)
     else if (!rightType) return Result.failure(`Unrecognized value '${right}'`)
 
-    let handler = this.map.get(BinaryOpHandler.repr(op, leftType, rightType))
+    let byLeft = this.dispatch.get(op)
+    if (!byLeft) this.dispatch.set(op, (byLeft = new Map()))
+    let byRight = byLeft.get(leftType)
+    if (!byRight) byLeft.set(leftType, (byRight = new Map()))
+    let handler = byRight.get(rightType)
+    if (handler === undefined) {
+      handler = this.resolve(op, leftType, rightType)
+      byRight.set(rightType, handler)
+    }
     if (handler) return Result.success(handler(left, right, ctx))
 
-    // Right-'*' fallback:
-    let handler2 = this.map.get(BinaryOpHandler.repr(op, leftType, '*'))
-    if (handler2) return Result.success(handler2(left, right, ctx))
-
-    // Left-'*' fallback:
-    let handler3 = this.map.get(BinaryOpHandler.repr(op, '*', rightType))
-    if (handler3) return Result.success(handler3(left, right, ctx))
-
-    // Double '*' fallback.
-    let handler4 = this.map.get(BinaryOpHandler.repr(op, '*', '*'))
-    if (handler4) return Result.success(handler4(left, right, ctx))
-
     return Result.failure(`No implementation found for '${leftType} ${op} ${rightType}'`)
+  }
+
+  private resolve(
+    op: BinaryOp,
+    leftType: LiteralType,
+    rightType: LiteralType,
+  ): BinaryOpImpl<Literal, Literal> | null {
+    return (
+      this.map.get(BinaryOpHandler.repr(op, leftType, rightType)) ??
+      // Right-'*' fallback:
+      this.map.get(BinaryOpHandler.repr(op, leftType, '*')) ??
+      // Left-'*' fallback:
+      this.map.get(BinaryOpHandler.repr(op, '*', rightType)) ??
+      // Double '*' fallback.
+      this.map.get(BinaryOpHandler.repr(op, '*', '*')) ??
+      null
+    )
   }
 
   /** Create a string representation of the given triplet for unique lookup in the map. */

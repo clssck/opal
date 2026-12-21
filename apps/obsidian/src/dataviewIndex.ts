@@ -43,7 +43,10 @@ export class DataviewIndex extends VaultIndex<DvPage> {
   private readonly candidates = new Set<string>()
   private readonly listeners = new Set<PageListener>()
   private pages?: readonly DvPage[]
+  // Published page -> its latest unpublished revision. Superseded edits are
+  // folded into one link so intermediate pages can be collected.
   private readonly revisions = new Map<DvPage, DvPage>()
+  private readonly roots = new Map<DvPage, DvPage>()
   private readonly additions: DvPage[] = []
   private orderDirty = false
 
@@ -100,8 +103,12 @@ export class DataviewIndex extends VaultIndex<DvPage> {
     }
     if (previous && sameValue(previous, page)) return previous
     if (this.pages && !this.orderDirty) {
-      if (previous) this.revisions.set(previous, page)
-      else this.additions.push(page)
+      if (previous) {
+        const root = this.roots.get(previous) ?? previous
+        this.roots.delete(previous)
+        this.roots.set(page, root)
+        this.revisions.set(root, page)
+      } else this.additions.push(page)
     }
     return page
   }
@@ -157,8 +164,10 @@ export class DataviewIndex extends VaultIndex<DvPage> {
     const reuseOrder = previous && !this.orderDirty
     let pages: DvPage[]
     if (reuseOrder) {
-      pages = this.revisions.size ? previous.map((page) => this.latest(page)) : previous.slice()
-      for (const page of this.additions) pages.push(this.latest(page))
+      pages = this.revisions.size
+        ? previous.map((page) => this.revisions.get(page) ?? page)
+        : previous.slice()
+      for (const page of this.additions) pages.push(this.revisions.get(page) ?? page)
     } else {
       // Renames and removals fall back to vault order before sorting collator ties.
       pages = [...entries]
@@ -171,14 +180,9 @@ export class DataviewIndex extends VaultIndex<DvPage> {
     for (const listener of this.listeners) listener(this.pages)
   }
 
-  private latest(page: DvPage): DvPage {
-    // An edit can be superseded more than once before publication.
-    for (let next = this.revisions.get(page); next; next = this.revisions.get(page)) page = next
-    return page
-  }
-
   private clearChanges(): void {
     this.revisions.clear()
+    this.roots.clear()
     this.additions.length = 0
     this.orderDirty = false
   }

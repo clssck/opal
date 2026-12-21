@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { readPlannerSettings, type TaskMarker } from '../src/planner/model'
 import { queryTasks, urgency } from '../src/planner/query'
+import { compareDate, isDay } from '../src/planner/query-dates'
 import { parseTasks, type TaskItem } from '../src/tasks'
 
 const today = '2024-12-30'
@@ -424,5 +425,41 @@ describe('Tasks query diagnostics and inert JS', () => {
     ).toThrow('JavaScript query instructions are disabled')
     expect(search(`description includes ${JS}`, [task(JS)])).toEqual([JS])
     expect(Reflect.has(globalThis, '__opalTasksUnexpectedExecution')).toBe(false)
+  })
+})
+
+describe('Tasks query day validation', () => {
+  it('validates civil days consistently across repeated queries', () => {
+    const days: [string, boolean][] = [
+      ['2024-02-29', true],
+      ['2025-02-29', false],
+      ['1900-02-29', false],
+      ['2000-02-29', true],
+      ['0000-01-01', true],
+      ['9999-12-31', true],
+      ['2025-13-01', false],
+      ['2025-04-31', false],
+      ['2025-1-01', false],
+      ['2025-01-01T00:00', false],
+      ['', false],
+    ]
+    for (let round = 0; round < 2; round++)
+      for (const [text, valid] of days)
+        expect([round, text, isDay(text)]).toEqual([round, text, valid])
+    expect(isDay(undefined)).toBe(false)
+  })
+
+  it('sorts invalid due dates before valid days and missing dates, on every refresh', () => {
+    const rows = [
+      task('missing'),
+      task('invalid', { due: '2025-02-29' }),
+      task('late', { due: '2025-03-02' }),
+      task('early', { due: '2025-03-01' }),
+    ]
+    for (let refresh = 0; refresh < 2; refresh++)
+      expect(search('sort by due', rows)).toEqual(['invalid', 'early', 'late', 'missing'])
+    expect(compareDate('2025-02-29', '2025-03-01')).toBe(-1)
+    expect(compareDate('2025-03-01', '2025-02-29')).toBe(1)
+    expect(compareDate('2025-02-29', '2025-02-30')).toBe(0)
   })
 })

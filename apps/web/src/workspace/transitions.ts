@@ -166,6 +166,7 @@ export function openTab(
   const reused = options.reusePreview
     ? group.tabs.find((tab) => tab.preview && !tab.pinned)
     : undefined
+  let reusedPreview = false
   if (reused) {
     reused.path = options.path
     reused.pinned = options.pinned ?? false
@@ -173,6 +174,7 @@ export function openTab(
     reused.lastActiveAt = options.activatedAt
     reused.view = cloneView(options.view ?? DEFAULT_TAB_VIEW_STATE)
     group.activeTabId = reused.id
+    reusedPreview = true
   } else {
     if (findTab(next, options.id))
       throw new WorkspaceTransitionError(`Duplicate tab ID: ${options.id}`)
@@ -189,6 +191,8 @@ export function openTab(
   }
 
   ensureDocument(next, options)
+  // Replacing a preview tab's path can strand the old clean document.
+  if (reusedPreview) pruneUnreferencedCleanDocuments(next)
   return next
 }
 

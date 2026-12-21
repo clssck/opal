@@ -35,10 +35,26 @@ const VAR_NAME_CANONICALIZER: P.Parser<string> = P.alt(
   .many()
   .map((result) => result.join(''))
 
-/** Convert an arbitrary variable name into something JS/query friendly. */
-export function canonicalizeVarName(name: string): string {
-  return VAR_NAME_CANONICALIZER.tryParse(name)
+// Field and heading names repeat on every page of every snapshot. Parsing is pure,
+// so share results; the bound keeps hostile or unbounded names from accumulating.
+const CANONICAL_LIMIT = 4096
+
+function memoized(parser: P.Parser<string>): (name: string) => string {
+  const cache = new Map<string, string>()
+  return (name) => {
+    if (name.length > 512) return parser.tryParse(name)
+    let result = cache.get(name)
+    if (result === undefined) {
+      result = parser.tryParse(name)
+      if (cache.size >= CANONICAL_LIMIT) cache.clear()
+      cache.set(name, result)
+    }
+    return result
+  }
 }
+
+/** Convert an arbitrary variable name into something JS/query friendly. */
+export const canonicalizeVarName = memoized(VAR_NAME_CANONICALIZER)
 
 const HEADER_CANONICALIZER: P.Parser<string> = P.alt(
   P.regex(new RegExp(emojiRegex(), '')),
@@ -55,9 +71,7 @@ const HEADER_CANONICALIZER: P.Parser<string> = P.alt(
  * Normalizes the text in a header to be something that is actually linkable to. This mimics
  * how Obsidian does it's normalization, collapsing repeated spaces and stripping out control characters.
  */
-export function normalizeHeaderForLink(header: string): string {
-  return HEADER_CANONICALIZER.tryParse(header)
-}
+export const normalizeHeaderForLink = memoized(HEADER_CANONICALIZER)
 
 /** Render a duration in a minimal format to save space. */
 export function renderMinimalDuration(dur: Duration): string {

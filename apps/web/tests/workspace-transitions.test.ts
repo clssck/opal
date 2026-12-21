@@ -209,6 +209,54 @@ describe('workspace tab transitions', () => {
     ])
   })
 
+  it('releases clean documents stranded by preview reuse but keeps dirty and shared ones', () => {
+    const doc = (path: string, revision = 0): DocumentSession => ({
+      path,
+      content: path,
+      revision,
+      savedRevision: 0,
+      baseStat: null,
+      conflict: null,
+    })
+    let session = withTwoGroups()
+    session = openTab(session, 'main', {
+      id: 'preview',
+      path: 'one.md',
+      activatedAt: 1,
+      preview: true,
+      reusePreview: true,
+      document: doc('one.md'),
+    })
+    session = openTab(session, 'right', { id: 'shared', path: 'two.md', activatedAt: 2 })
+    for (const [i, path] of ['two.md', 'three.md'].entries()) {
+      session = openTab(session, 'main', {
+        id: `ignored-${i}`,
+        path,
+        activatedAt: 3 + i,
+        preview: true,
+        reusePreview: true,
+        document: doc(path),
+      })
+    }
+    expect(Object.keys(session.workspace.documents).sort()).toEqual(['three.md', 'two.md'])
+    expect(session.workspace.groups[0].tabs.map((tab) => tab.path)).toEqual(['three.md'])
+
+    session.workspace.documents['three.md'].revision = 1
+    session = openTab(session, 'main', {
+      id: 'ignored-4',
+      path: 'four.md',
+      activatedAt: 5,
+      preview: true,
+      reusePreview: true,
+      document: doc('four.md'),
+    })
+    expect(Object.keys(session.workspace.documents).sort()).toEqual([
+      'four.md',
+      'three.md',
+      'two.md',
+    ])
+  })
+
   it('renames and deletes path trees across every group, documents, and drafts', () => {
     let session = withTwoGroups()
     session = open(session, 'main', 'a', 'folder/a.md', 1)

@@ -16,11 +16,16 @@ export interface SvgExportOptions extends ExportOptions {
 
 const num = (n: number) => String(Math.round(n * 100) / 100);
 
+const ESCAPED: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+
+/** Most strings (and every base64 data URL) need no escaping, so one scan decides before anything is rebuilt. */
 function esc(s: string): string {
-	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+	return /[&<>"]/.test(s) ? s.replace(/[&<>"]/g, (c) => ESCAPED[c]!) : s;
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
+	// `Uint8Array.prototype.toBase64` is not in every engine yet; the chunked path below is the fallback.
+	if ("toBase64" in bytes && typeof bytes.toBase64 === "function") return bytes.toBase64() as string;
 	let bin = "";
 	for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 	return btoa(bin);

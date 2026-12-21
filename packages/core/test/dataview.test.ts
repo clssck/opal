@@ -1,6 +1,7 @@
 import { DataviewError, type DvLink, type DvPage, evaluate, parseDql } from '@opal/core/dataview'
 import type { TaskItem } from '@opal/core/tasks'
-import { describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { Settings } from 'luxon'
 
 function task(path: string, line: number, text: string, checked: boolean, due?: string): TaskItem {
   return {
@@ -170,6 +171,54 @@ describe('Dataview parser and evaluator', () => {
     ['TASK\nWHERE text = "open', 'line 2, column 14'],
   ])('locates invalid syntax in the query: %s', (query, position) => {
     expect(() => parseDql(query)).toThrow(position)
+  })
+
+  describe('repeated snapshots', () => {
+    const zone = Settings.defaultZone
+    afterEach(() => {
+      Settings.defaultZone = zone
+    })
+    const note = (fields: DvPage['fields']): DvPage[] => [{ ...pages[0], tasks: [], fields }]
+    const clock = parseDql('TABLE WITHOUT ID dateformat(published, "yyyy-MM-dd HH:mm ZZ")')
+
+    it('parses frontmatter dates in the zone that is current for each snapshot', () => {
+      const fields = { published: '2025-03-01T10:00' }
+      const rows = ['UTC', 'Asia/Tokyo', 'America/New_York', 'UTC'].map((name) => {
+        Settings.defaultZone = name
+        const result = evaluate(clock, note(fields))
+        if (result.kind !== 'table') throw new Error('expected table result')
+        return result.rows[0][0]
+      })
+      expect(rows).toEqual([
+        '2025-03-01 10:00 +00:00',
+        '2025-03-01 10:00 +09:00',
+        '2025-03-01 10:00 -05:00',
+        '2025-03-01 10:00 +00:00',
+      ])
+    })
+
+    it('resolves a repeated frontmatter link against each snapshot', () => {
+      const query = parseDql('LIST WITHOUT ID ref WHERE file.name = "A"')
+      const link = (extra: DvPage[]) => evaluate(query, [...note({ ref: '[[Target]]' }), ...extra])
+      const missing = link([])
+      const found = link([
+        { ...pages[2], path: 'Deep/Target.md', name: 'Target', link: 'Deep/Target' },
+      ])
+      expect(missing).toMatchObject({ items: [{ kind: 'link', path: 'Target' }] })
+      expect(found).toMatchObject({ items: [{ kind: 'link', path: 'Deep/Target.md' }] })
+      expect(link([])).toEqual(missing)
+    })
+
+    it('keeps field names that differ only by case or spacing distinct', () => {
+      const result = evaluate(
+        parseDql('TABLE WITHOUT ID star-rating, star, STAR'),
+        note({ 'Star Rating': 5, STAR: 1 }),
+      )
+      expect(result).toMatchObject({ rows: [[5, 1, 1]] })
+      expect(evaluate(parseDql('LIST WITHOUT ID star'), note({ Star: 'a' }))).toMatchObject({
+        items: ['a'],
+      })
+    })
   })
 
   it('allows a file-only table, but rejects a malformed filter', () => {

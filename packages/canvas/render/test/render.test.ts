@@ -23,7 +23,7 @@ import {
 import { elementsAt, elementsInBox, hitElement, topElementAt } from "../src/hit";
 import { pointInPolygon, segmentPolygonHits } from "../src/math";
 import { SpatialIndex } from "../src/spatial";
-import { exportSvg } from "../src/svg";
+import { bytesToBase64, exportSvg } from "../src/svg";
 import { layoutText, wrapText } from "../src/text";
 import { scaleBucket } from "../src/raster";
 import { seedFor } from "../src/seed";
@@ -359,6 +359,16 @@ describe("svg export", () => {
 		expect(a).toContain("A &amp; B");
 		expect(a).toContain("<path");
 		expect(a).not.toContain("NaN");
+	});
+
+	test("escapes every markup character in text and keeps base64 exact at chunk boundaries", () => {
+		const scene = createScene();
+		scene.elements.push(shape("s1", { label: { text: `&<>"` } }));
+		expect(exportSvg(scene)).toContain(">&amp;&lt;&gt;&quot;</text>");
+		const bytes = Uint8Array.from({ length: 0x8000 * 2 + 2 }, (_, i) => (i * 31) % 256);
+		for (const n of [0, 1, 2, 3, 0x7fff, 0x8000, 0x8001, bytes.length]) {
+			expect(bytesToBase64(bytes.subarray(0, n))).toBe(Buffer.from(bytes.subarray(0, n)).toString("base64"));
+		}
 	});
 
 	test("elementIds limits the export and transparent background omits the rect", () => {

@@ -195,6 +195,22 @@ describe('index writes', () => {
     ])
   })
 
+  it('stores a note’s tasks in document order with numeric-looking text kept as text', () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `- [ ] ${i % 2 ? '00123' : 'item'} ${i}`)
+    index('Many.md', lines.join('\n'))
+    index('Other.md', '- [ ] 7')
+
+    const stored = rows(
+      `SELECT line, text, typeof(text) AS kind FROM tasks WHERE path = 'Many.md' ORDER BY rowid`,
+    )
+    expect(stored.map((row) => row.line)).toEqual(lines.map((_, i) => i))
+    expect(stored.map((row) => row.text)).toEqual(lines.map((line) => line.slice('- [ ] '.length)))
+    expect(new Set(stored.map((row) => row.kind))).toEqual(new Set(['text']))
+    expect(rows(`SELECT typeof(text) AS kind, text FROM tasks WHERE path = 'Other.md'`)).toEqual([
+      { kind: 'text', text: '7' },
+    ])
+  })
+
   it('preserves the first observed timestamp and stores byte size across edits', () => {
     index('É.md', 'prior', 100)
     index('É.md', '📚', 200)

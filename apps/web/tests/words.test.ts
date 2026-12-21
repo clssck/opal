@@ -42,6 +42,24 @@ describe('noteWordCompletions', () => {
     expect(labels.filter((l) => l.toLowerCase() === 'apple')).toHaveLength(1)
   })
 
+  it('keeps the first spelling of a repeated word, in document order', () => {
+    const labels = completeAtEnd('Zebra zebra ZEBRA Quokka quokka\nque')?.options.map(
+      (o) => o.label,
+    )
+    expect(labels).toEqual(['Zebra', 'Quokka'])
+  })
+
+  it('scans from the start after a call that stopped at the option cap', () => {
+    const many = Array.from({ length: 1200 }, (_, i) => `word${i.toString(36)}x`).join(' ')
+    expect(completeAtEnd(`${many}\nwor`)?.options).toHaveLength(1000)
+    // The capped scan broke out mid-document; the next call must not resume there.
+    expect(completeAtEnd('Alpha Bravo Charlie\nAl')?.options.map((o) => o.label)).toEqual([
+      'Alpha',
+      'Bravo',
+      'Charlie',
+    ])
+  })
+
   it('returns null inside an unclosed wikilink (that popup owns it)', () => {
     expect(completeAtEnd('Polymorphism\n[[Poly')).toBeNull()
   })

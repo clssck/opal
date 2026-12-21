@@ -74,12 +74,20 @@ export function noteWordCompletions(
   if (!context.explicit && token.text.length < 2) return null
   if (!isWritingContext(context)) return null
   const typed = token.text.toLowerCase()
+  // A repeated spelling always ends the same way (added, typed, stopword or
+  // already seen), so remember raw spellings and lowercase only new ones.
+  const seenRaw = new Set<string>()
   const seen = new Set<string>()
   const options: Completion[] = []
   const doc = context.state.doc
   const text = readDocText ? readDocText(doc) : doc.toString()
-  for (const m of text.matchAll(WORD)) {
+  // exec() reuses one match slot per hit; matchAll() clones the regex and builds an
+  // iterator result per word, which dominated long, repetitive notes.
+  WORD.lastIndex = 0
+  for (let m = WORD.exec(text); m; m = WORD.exec(text)) {
     const w = m[0]
+    if (seenRaw.has(w)) continue
+    seenRaw.add(w)
     const lw = w.toLowerCase()
     if (lw === typed || STOPWORDS.has(lw) || seen.has(lw)) continue
     seen.add(lw)

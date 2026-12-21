@@ -1,4 +1,4 @@
-import { DateTime } from 'luxon'
+import { DateTime, type Duration, Settings } from 'luxon'
 import { parseTaskMeta, statusFromChar, statusToChar } from '../tasks'
 import type { DvListItem, DvPage, DvTaskResult } from './types'
 import { type DataObject, Link, type Literal, Values } from './vendor/data-model/value'
@@ -30,22 +30,52 @@ export function inferOutlink(target: string, display?: string): Link {
 
 // Quoted YAML strings stay strings unless they encode a date, duration or
 // wikilink. Inline annotations also support raw numbers and comma lists.
+function parseYamlText(value: string): DateTime | Duration | Link | null {
+  if (/^\d{4}-\d{2}/.test(value)) {
+    const date = EXPRESSION.date.parse(value)
+    if (date.status) return date.value
+  }
+  if (/^-?\d/.test(value) && /[a-z]/i.test(value)) {
+    const duration = EXPRESSION.duration.parse(value)
+    if (duration.status) return duration.value
+  }
+  if (/^!?\[\[/.test(value)) {
+    const link = EXPRESSION.embedLink.parse(value)
+    if (link.status) return link.value
+  }
+  return null
+}
+
+// Each vault edit builds a new snapshot, but the same frontmatter dates and links
+// recur. Luxon values are immutable; dates depend on the default zone at parse time.
+const parsedText = new Map<string, DateTime | Duration | Link | null>()
+const PARSED_TEXT_LIMIT = 4096
+let parsedZone = Settings.defaultZone
+
+function cachedYamlText(value: string): DateTime | Duration | Link | null {
+  // A scalar may contain an entire multiline document. Don't retain large values.
+  if (value.length > 512) return parseYamlText(value)
+  if (parsedZone !== Settings.defaultZone) {
+    parsedText.clear()
+    parsedZone = Settings.defaultZone
+  }
+  let parsed = parsedText.get(value)
+  if (parsed === undefined) {
+    parsed = parseYamlText(value)
+    if (parsedText.size >= PARSED_TEXT_LIMIT) parsedText.clear()
+    parsedText.set(value, parsed)
+  }
+  return parsed
+}
+
 function fromYaml(value: unknown, resolve: Resolve): Literal {
   if (value == null || typeof value === 'boolean' || typeof value === 'number') return value ?? null
   if (typeof value === 'string') {
-    if (/^\d{4}-\d{2}/.test(value)) {
-      const date = EXPRESSION.date.parse(value)
-      if (date.status) return date.value
-    }
-    if (/^-?\d/.test(value) && /[a-z]/i.test(value)) {
-      const duration = EXPRESSION.duration.parse(value)
-      if (duration.status) return duration.value
-    }
-    if (/^!?\[\[/.test(value)) {
-      const link = EXPRESSION.embedLink.parse(value)
-      if (link.status) return resolve(link.value)
-    }
-    return value
+    if (!/^(?:-?\d|!?\[\[)/.test(value)) return value
+    const parsed = cachedYamlText(value)
+    // A resolved link may be returned as-is, so never hand out the shared parse result.
+    if (parsed instanceof Link) return resolve(parsed.withPath(parsed.path))
+    return parsed ?? value
   }
   if (value instanceof Date) return DateTime.fromJSDate(value)
   if (Array.isArray(value)) return value.map((item) => fromYaml(item, resolve))

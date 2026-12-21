@@ -128,7 +128,8 @@ const MARKDOWN_CHUNK_MAX = 420 * 1024
 const markdownChunkGroups = [
   {
     name: 'markdown-parser',
-    test: /node_modules[\\/](?:markdown-it(?:[\\/]|-)|linkify-it[\\/]|mdurl[\\/]|uc\.micro[\\/]|entities[\\/])/,
+    // Waypoints need the parser at startup, but renderer plugins pull in KaTeX.
+    test: /node_modules[\\/](?:markdown-it|linkify-it|mdurl|uc\.micro|entities)[\\/]/,
     maxSize: MARKDOWN_CHUNK_MAX,
   },
   {
@@ -158,7 +159,13 @@ const markdownChunkGroups = [
 // es2022 target parses on enterprise-lagged Edge so feature detection can run.
 export default defineConfig({
   base: './',
-  resolve: { alias: { '~': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: {
+    alias: [
+      { find: '~', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      // texmath's require() fallback otherwise bundles a second, CommonJS copy.
+      { find: /^katex$/, replacement: fileURLToPath(import.meta.resolve('katex')) },
+    ],
+  },
   plugins: [
     inlineWasm(),
     stripSqliteWasmAssets(),
