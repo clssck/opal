@@ -1,16 +1,21 @@
-import { Settings } from 'luxon'
 import { localCsvPaths } from '../metadata'
 import { DataviewError, type DvPage } from './types'
 import type { Source } from './vendor/data-index/source'
 import { type DataObject, Link } from './vendor/data-model/value'
 import type { LinkHandler } from './vendor/expression/context'
-import { csvFields, inferOutlink, pageFields, serializeFile, type FileData } from './values'
+import {
+  csvFields,
+  dateRevision,
+  inferOutlink,
+  pageFields,
+  serializeFile,
+  type FileData,
+} from './values'
 
 // A revision is immutable. Share its lookup tables, reverse links and lazily
 // typed values between queries without retaining a closed vault or editor.
 let snapshots = new WeakMap<readonly DvPage[], Snapshot>()
-let snapshotZone = Settings.defaultZone
-let snapshotLocale = Settings.defaultLocale
+let snapshotRevision = dateRevision()
 
 // Typing a page (dates, links, tasks) dominates a refresh, yet a published page
 // is immutable and an edit republishes every other page unchanged. Keep each
@@ -18,8 +23,7 @@ let snapshotLocale = Settings.defaultLocale
 // outside input it read: how each link resolved, its inlinks, and the Luxon
 // zone and locale that shaped its dates.
 interface Memo<T> {
-  zone: unknown
-  locale: string
+  revision: number
   // Flat [link path, resolved path, ...] pairs from the build.
   trace: string[]
   value: T
@@ -39,10 +43,10 @@ const csvMemos = new WeakMap<DvPage, Memo<DataObject[]>>()
 export function snapshotFor(pages: readonly DvPage[]): Snapshot {
   // A later query can be the first to read file dates. Don't combine them
   // with fields interpreted under a previous set of date defaults.
-  if (snapshotZone !== Settings.defaultZone || snapshotLocale !== Settings.defaultLocale) {
+  const revision = dateRevision()
+  if (snapshotRevision !== revision) {
     snapshots = new WeakMap()
-    snapshotZone = Settings.defaultZone
-    snapshotLocale = Settings.defaultLocale
+    snapshotRevision = revision
   }
   let snapshot = snapshots.get(pages)
   if (!snapshot) {
@@ -147,7 +151,7 @@ export class Snapshot {
   }
 
   private fresh(memo: Memo<unknown>, origin: string): boolean {
-    if (memo.zone !== Settings.defaultZone || memo.locale !== Settings.defaultLocale) return false
+    if (memo.revision !== snapshotRevision) return false
     for (let i = 0; i < memo.trace.length; i += 2)
       if (this.destination(memo.trace[i], origin) !== memo.trace[i + 1]) return false
     return true
@@ -155,14 +159,12 @@ export class Snapshot {
 
   private build<T>(page: DvPage, make: (resolve: (link: Link) => Link) => T): Memo<T> {
     const trace: string[] = []
-    const zone = Settings.defaultZone
-    const locale = Settings.defaultLocale
     const value = make((link) => {
       const resolved = this.link(link, page.path)
       trace.push(link.path, resolved.path)
       return resolved
     })
-    return { zone, locale, trace, value }
+    return { revision: snapshotRevision, trace, value }
   }
 
   private links(page: DvPage): Link[] {

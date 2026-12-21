@@ -51,16 +51,28 @@ function parseYamlText(value: string): DateTime | Duration | Link | null {
 const parsedText = new Map<string, DateTime | Duration | Link | null>()
 const PARSED_TEXT_LIMIT = 4096
 let parsedZone = Settings.defaultZone
+let parsedZoneName = parsedZone.name
 let parsedLocale = Settings.defaultLocale
+let revision = 0
+
+// Luxon's system zone keeps its identity when the OS changes time zones.
+// Read its effective name once per query, not for each field or page.
+export function dateRevision(): number {
+  const zone = Settings.defaultZone
+  const name = zone.name
+  if (zone !== parsedZone || name !== parsedZoneName || Settings.defaultLocale !== parsedLocale) {
+    parsedText.clear()
+    parsedZone = zone
+    parsedZoneName = name
+    parsedLocale = Settings.defaultLocale
+    revision++
+  }
+  return revision
+}
 
 function cachedYamlText(value: string): DateTime | Duration | Link | null {
   // A scalar may contain an entire multiline document. Don't retain large values.
   if (value.length > 512) return parseYamlText(value)
-  if (parsedZone !== Settings.defaultZone || parsedLocale !== Settings.defaultLocale) {
-    parsedText.clear()
-    parsedZone = Settings.defaultZone
-    parsedLocale = Settings.defaultLocale
-  }
   let parsed = parsedText.get(value)
   if (parsed === undefined) {
     parsed = parseYamlText(value)
