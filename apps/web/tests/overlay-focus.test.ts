@@ -52,7 +52,7 @@ function makeEnv(): FakeFocusDom {
 
 describe('overlay focus tracker', () => {
   let dom: FakeFocusDom
-  let tracker: OverlayFocusTracker
+  let tracker: OverlayFocusTracker<string>
 
   beforeEach(() => {
     dom = makeEnv()
@@ -81,6 +81,23 @@ describe('overlay focus tracker', () => {
     dom.flush()
     // The original editor origin is restored, not the intermediate body/input.
     expect(dom.restored).toEqual(['editor'])
+  })
+
+  it.each(['before', 'after'])('hands focus to a command destination %s palette close', (when) => {
+    dom.focus('topbar')
+    tracker.enter()
+    dom.focus('palette-input')
+    if (when === 'after') tracker.exit()
+    expect(tracker.prefer('editor')).toBe('topbar')
+    if (when === 'before') tracker.exit()
+    dom.flush()
+    expect(dom.restored).toEqual(['editor'])
+    expect(tracker.prefer('settings')).toBeNull()
+    dom.focus('sidebar')
+    tracker.enter()
+    tracker.exit()
+    dom.flush()
+    expect(dom.restored).toEqual(['editor', 'sidebar'])
   })
 
   it('does not restore while another overlay is still open (nesting)', () => {

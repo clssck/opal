@@ -5,10 +5,10 @@ import { buttonVariants } from './components/ui/buttonVariants'
 import { addCommand, commands, eventMatchesHotkey, parseHotkey } from './plugins/api'
 import { registerBuiltins } from './plugins/builtins'
 import { AppShell } from './prefetch'
+import { NARROW_MAX } from './responsive'
 import {
   activePath,
   activeTab,
-  closeCreator,
   closeOverlays,
   closeTab,
   cycleMode,
@@ -80,15 +80,45 @@ function onKeyDown(e: KeyboardEvent): void {
   // CodeMirror (when focused) handles its keys first — e.g. Mod+B = bold. If it or
   // the browser already handled the event, don't also run a global command (which
   // would otherwise toggle the sidebar on Mod+B). Editor shortcuts take priority.
-  if (e.defaultPrevented) return
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || (e.metaKey && e.ctrlKey)) return
+  // Native template and task dialogs aren't represented in workspace state.
+  // Leave their Escape/cancel behavior to the dialog even if no control has focus.
+  if (document.querySelector('dialog[open]')) return
+
+  const { ui } = state
+  const overlay = ui.palette || ui.switcher || ui.search || ui.graph || state.creator
+  const mod = e.metaKey || e.ctrlKey
   if (e.key === 'Escape') {
-    closeOverlays()
-    setSettingsOpen(false)
-    closeCreator()
+    if (e.repeat || mod || e.altKey || e.shiftKey) return
+    // Route the entire stack here, after focused controls have had their turn.
+    if (overlay) closeOverlays()
+    else if (ui.settings) setSettingsOpen(false)
+    else if (ui.planner) closeOverlays()
+    else if (
+      state.status !== 'gate' &&
+      (ui.left || ui.right) &&
+      window.matchMedia(`(max-width: ${NARROW_MAX}px)`).matches
+    ) {
+      if (ui.left) toggleLeft()
+      if (ui.right) toggleRight()
+    } else return
+    e.preventDefault()
     return
   }
-  const mod = e.metaKey || e.ctrlKey
-  if (mod && (e.key === 'PageUp' || e.key === 'PageDown')) {
+
+  if (overlay) return
+  // Settings and the planner don't block the workspace. Only their inputs
+  // suppress global shortcuts when they have focus.
+  const target = e.target instanceof Element ? e.target : document.activeElement
+  if (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches('input, textarea, select')) &&
+    target.closest('[role=dialog], .opal-workspace-planner')
+  )
+    return
+
+  const plainMod = mod && !e.shiftKey && !e.altKey
+  if (plainMod && (e.key === 'PageUp' || e.key === 'PageDown')) {
     e.preventDefault()
     void cycleWorkspaceTab(e.key === 'PageUp' ? 'previous' : 'next')
     return
@@ -98,17 +128,17 @@ function onKeyDown(e: KeyboardEvent): void {
     void cycleWorkspaceTab(e.shiftKey ? 'previous' : 'next')
     return
   }
-  if (mod && !e.shiftKey && e.key.toLowerCase() === 'w') {
+  if (plainMod && e.key.toLowerCase() === 'w') {
     const tab = activeTab()
-    if (!tab) return
+    if (!tab && !e.repeat) return
     e.preventDefault()
-    void closeTab(tab.id)
+    if (tab && !e.repeat) void closeTab(tab.id)
     return
   }
   for (const cmd of commands.list) {
     if (cmd.hotkey && eventMatchesHotkey(e, parseHotkey(cmd.hotkey)) && cmd.enabled?.() !== false) {
       e.preventDefault()
-      void cmd.run()
+      if (!e.repeat) void cmd.run()
       return
     }
   }

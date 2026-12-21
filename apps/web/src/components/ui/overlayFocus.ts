@@ -29,14 +29,16 @@ export interface OverlayFocusEnv<T> {
   cancelDefer: (handle: number) => void
 }
 
-export interface OverlayFocusTracker {
+export interface OverlayFocusTracker<T> {
   /** Call when an overlay mounts. */
   enter: () => void
   /** Call when an overlay unmounts. */
   exit: () => void
+  /** Hand focus to a command's destination, returning the original opener. */
+  prefer: (target: T) => T | null
 }
 
-export function createOverlayFocusTracker<T>(env: OverlayFocusEnv<T>): OverlayFocusTracker {
+export function createOverlayFocusTracker<T>(env: OverlayFocusEnv<T>): OverlayFocusTracker<T> {
   let origin: T | null = null
   let openCount = 0
   let pendingRestore: number | undefined
@@ -63,7 +65,14 @@ export function createOverlayFocusTracker<T>(env: OverlayFocusEnv<T>): OverlayFo
     })
   }
 
-  return { enter, exit }
+  const prefer = (target: T): T | null => {
+    if (!openCount && pendingRestore === undefined) return null
+    const opener = origin
+    origin = target
+    return opener
+  }
+
+  return { enter, exit, prefer }
 }
 
 const domEnv: OverlayFocusEnv<HTMLElement> = {

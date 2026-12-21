@@ -1,3 +1,8 @@
+import { isolateHistory } from '@codemirror/commands'
+import { canFormat } from '@opal/core/format'
+import { tocCommand } from '@opal/core/toc'
+import { overlayFocusTracker } from '../components/ui/overlayFocus'
+import { docText } from '../editor/docText'
 import {
   activePath,
   configureFolderTemplates,
@@ -31,6 +36,64 @@ import { activeEditor } from './editor'
 const folderActionsEnabled = (): boolean =>
   state.status === 'ready' && state.settings.modules.folders && !state.editorMutationFrozen
 const currentFolder = (): string => parentPath(activePath() ?? '')
+
+function tocTarget() {
+  if (state.status !== 'ready' || !state.settings.modules.toc || state.ui.planner) return null
+  const path = activePath()
+  if (!path || !/\.md$/i.test(path)) return null
+  const view = activeEditor()
+  return view && canFormat(view) ? { path, view } : null
+}
+
+function insertToc(): void {
+  const target = tocTarget()
+  if (!target) return
+  const { path, view } = target
+  const { doc, selection } = view.state
+  const content = docText(doc)
+  const line = doc.lineAt(selection.main.head)
+  const result = tocCommand(content, path.replace(/\.md$/i, ''), line.number - 1)
+  if (result.kind !== 'edit') {
+    notify(
+      result.kind === 'no-headings'
+        ? 'This note has no headings.'
+        : 'Cannot safely insert or update the table of contents here.',
+    )
+    return
+  }
+
+  const next = result.content
+  if (next !== content) {
+    // Limit the transaction to the generated span. For a pure insertion,
+    // prefer the intended line start even when surrounding text repeats.
+    let to = content.length
+    let end = next.length
+    while (to && end && content[to - 1] === next[end - 1]) {
+      to--
+      end--
+    }
+    let from = 0
+    const limit = Math.min(content.length, next.length)
+    while (from < limit && content[from] === next[from]) from++
+    if (next.length > content.length && to <= line.from && line.from <= from) {
+      from = to = line.from
+      end = from + next.length - content.length
+    } else {
+      from = Math.min(from, to, end)
+    }
+    const changes = view.state.changes({ from, to, insert: next.slice(from, end) })
+    view.dispatch({
+      changes,
+      selection: selection.map(changes, 1),
+      annotations: isolateHistory.of('full'),
+      scrollIntoView: true,
+      userEvent: 'input.toc',
+    })
+  }
+  // The palette may still own focus until its native modal unmounts.
+  overlayFocusTracker.prefer(view.contentDOM)
+  view.focus()
+}
 
 // Web-native equivalents of the Obsidian core plugins users expect: daily
 // notes, the graph view, and one-shot theme switches. They register through the
@@ -120,6 +183,13 @@ export function registerBuiltins(): void {
         icon: 'file-plus',
         enabled: folderActionsEnabled,
         run: () => requestTemplatedNote(currentFolder()),
+      })
+      ctx.addCommand({
+        id: 'opal:insert-toc',
+        name: 'Insert table of contents',
+        icon: 'list',
+        enabled: () => !!tocTarget(),
+        run: insertToc,
       })
       ctx.addCommand({
         id: 'opal:insert-template',

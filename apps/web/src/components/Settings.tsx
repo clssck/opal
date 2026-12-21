@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { type Component, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { X } from '~/icons/lucide'
 import { Button } from '~/components/ui/button'
+import { overlayFocusTracker } from '~/components/ui/overlayFocus'
 import { Slider } from '~/components/ui/slider'
 import { ICON_THEME_OPTIONS } from '../icons/ids'
 import {
@@ -17,9 +18,11 @@ import {
 import {
   configureFolderTemplates,
   forgetVaultOnThisDevice,
+  getTaskPlanner,
   openSnippetsFile,
   resetSettings,
   setFlavor,
+  setOverlay,
   setSetting,
   setSettingsOpen,
   setSettingsWindowBounds,
@@ -116,6 +119,7 @@ export const Settings: Component = () => {
   })
   const [bounds, setBounds] = createSignal(currentBounds)
   let win: HTMLDivElement | undefined
+  let closeButton!: HTMLButtonElement
   let stopGesture: (() => void) | undefined
   let privacyInProgress = false
   const [privacyBusy, setPrivacyBusy] = createSignal(false)
@@ -133,6 +137,12 @@ export const Settings: Component = () => {
   }
 
   onSettled(() => {
+    // A palette command may still have a deferred focus restore pending.
+    const opener = overlayFocusTracker.prefer(closeButton) ?? document.activeElement
+    // Crossing the narrow breakpoint remounts the editor, but not its tab.
+    const pane = opener?.matches('.cm-content') ? opener.closest('[role=tabpanel]') : null
+    const tab = pane?.getAttribute('aria-labelledby')
+    closeButton.focus({ preventScroll: true })
     const onViewportResize = () => {
       stopGesture?.()
       updateBounds(clampSettingsBounds(currentBounds))
@@ -141,6 +151,15 @@ export const Settings: Component = () => {
     return () => {
       stopGesture?.()
       window.removeEventListener('resize', onViewportResize)
+      // Settings is non-modal. Don't take focus back from a different pane.
+      if (document.activeElement !== document.body && !win?.contains(document.activeElement)) return
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus({ preventScroll: true })
+      } else if (pane && tab) {
+        const replacement = document.getElementById(pane.id)
+        if (replacement?.getAttribute('aria-labelledby') === tab)
+          replacement.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true })
+      }
     }
   })
 
@@ -245,6 +264,7 @@ export const Settings: Component = () => {
         <Button
           variant='ghost'
           size='icon-sm'
+          ref={closeButton}
           title='Close (Esc)'
           aria-label='Close settings'
           onPointerDown={(e) => e.stopPropagation()}
@@ -310,27 +330,50 @@ export const Settings: Component = () => {
           <SettingsSection title='Modules'>
             <For each={modules}>
               {(module) => (
-                <div>
-                  <label class='settings-row'>
-                    <span class='settings-label'>{module.name}</span>
-                    <input
-                      type='checkbox'
-                      class='size-4 accent-[var(--accent)]'
-                      checked={state.settings.modules[module.id]}
-                      onChange={(event) =>
-                        setSetting('modules', {
-                          ...state.settings.modules,
-                          [module.id]: event.currentTarget.checked,
-                        })
-                      }
-                    />
-                  </label>
-                  <p class='settings-help'>{module.description}</p>
-                </div>
+                <label class='settings-module'>
+                  <span class='settings-label' id={`module-${module.id}-name`}>
+                    {module.name}
+                  </span>
+                  <span class='settings-help' id={`module-${module.id}-help`}>
+                    {module.description}
+                  </span>
+                  <input
+                    type='checkbox'
+                    class='size-4 accent-[var(--accent)]'
+                    aria-labelledby={`module-${module.id}-name`}
+                    aria-describedby={`module-${module.id}-help`}
+                    checked={state.settings.modules[module.id]}
+                    onChange={(event) =>
+                      setSetting('modules', {
+                        ...state.settings.modules,
+                        [module.id]: event.currentTarget.checked,
+                      })
+                    }
+                  />
+                </label>
               )}
             </For>
           </SettingsSection>
 
+          <Show when={state.settings.modules.tasks}>
+            <SettingsSection title='Tasks & Calendar'>
+              <p class='settings-help'>
+                Configure custom checkbox states and save your task queries in the dashboard.
+              </p>
+              <div class='settings-actions'>
+                <Button
+                  variant='secondary'
+                  disabled={state.status !== 'ready' || !getTaskPlanner()}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setOverlay('planner', true)
+                  }}
+                >
+                  Open dashboard
+                </Button>
+              </div>
+            </SettingsSection>
+          </Show>
           <Show when={state.settings.modules.folders}>
             <SettingsSection title='Folder templates'>
               <p class='settings-help'>

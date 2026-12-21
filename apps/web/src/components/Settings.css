@@ -99,6 +99,27 @@
   align-items: flex-start;
 }
 
+/* Keep a module's name and explanation together even in a narrow window. */
+.settings-module {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+.settings-module input {
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  cursor: inherit;
+}
+
+.settings-module input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
 .settings-label {
   min-width: 0;
   font-size: 13px;

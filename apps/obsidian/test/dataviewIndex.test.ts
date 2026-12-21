@@ -46,6 +46,99 @@ test('publishes the initial snapshot once all Markdown has loaded, in natural pa
   ])
 })
 
+test('publishes ordered partial snapshots during a scan without mutating earlier slices', async () => {
+  const { vault, index, snapshots } = fixture()
+  vault.create('Note 10.md', '')
+  const tied = vault.create('note 02.md', '---\nrating: 1\n---')
+  vault.create('Note 2.MD', '')
+  vault.create('Alpha.md', '')
+  const last = vault.holdRead('Alpha.md')
+  let clock = 0
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+  try {
+    index.start()
+    await vi.runAllTimersAsync()
+    expect(snapshots.map((pages) => pages.map((page) => page.path))).toEqual([
+      ['Note 10.md'],
+      ['note 02.md', 'Note 10.md'],
+      ['note 02.md', 'Note 2.MD', 'Note 10.md'],
+    ])
+    index.edited(tied as unknown as TFile, '---\nrating: 2\n---')
+    last()
+    await vi.runAllTimersAsync()
+    expect(snapshots.map((pages) => pages.map((page) => page.path))).toEqual([
+      ['Note 10.md'],
+      ['note 02.md', 'Note 10.md'],
+      ['note 02.md', 'Note 2.MD', 'Note 10.md'],
+      ['Alpha.md', 'note 02.md', 'Note 2.MD', 'Note 10.md'],
+    ])
+    expect(snapshots[2][0].fields.rating).toBe(1)
+    expect(snapshots[3][1].fields.rating).toBe(2)
+  } finally {
+    last()
+    now.mockRestore()
+  }
+})
+
+test('coalesces repeated edits in collator ties without changing the prior snapshot', async () => {
+  const { vault, index, snapshots } = fixture()
+  const first = vault.create('note 02.md', '---\nrating: 1\n---')
+  const second = vault.create('Note 2.MD', '---\nrating: 2\n---')
+  vault.create('Note 10.md', '---\nrating: 10\n---')
+  index.start()
+  await vi.runAllTimersAsync()
+  const initial = snapshots.at(-1)!
+  const published = snapshots.length
+
+  const hold = vault.holdRead(second.path)
+  index.edited(first as unknown as TFile, '---\nrating: 3\n---')
+  vault.modify(second, '---\nrating: 4\n---')
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(published)
+
+  index.edited(first as unknown as TFile, '---\nrating: 5\n---')
+  hold()
+  await vi.runAllTimersAsync()
+  expect(snapshots).toHaveLength(published + 1)
+  const updated = snapshots.at(-1)!
+  expect(updated.map((page) => [page.path, page.fields.rating])).toEqual([
+    ['note 02.md', 5],
+    ['Note 2.MD', 4],
+    ['Note 10.md', 10],
+  ])
+  expect(updated[2]).toBe(initial[2])
+  expect(initial.map((page) => page.fields.rating)).toEqual([1, 2, 10])
+})
+
+test('keeps vault insertion order on tied renames, same-path replacement and restart', async () => {
+  const { vault, index, snapshots } = fixture()
+  const first = vault.create('zz-old.md', '')
+  vault.create('note 02.MD', '')
+  index.start()
+  await vi.runAllTimersAsync()
+  const initial = snapshots.at(-1)!
+
+  vault.rename(first, 'Note 2.md')
+  vault.create('note 002.md', '')
+  await vi.runAllTimersAsync()
+  const renamed = snapshots.at(-1)!
+  expect(renamed.map((page) => page.path)).toEqual(['Note 2.md', 'note 02.MD', 'note 002.md'])
+
+  vault.delete(first)
+  vault.create('Note 2.md', '---\nrating: 2\n---')
+  await vi.runAllTimersAsync()
+  const replaced = snapshots.at(-1)!
+  expect(replaced.map((page) => page.path)).toEqual(['note 02.MD', 'note 002.md', 'Note 2.md'])
+  expect(replaced[2].fields.rating).toBe(2)
+
+  index.stop()
+  index.start()
+  await vi.runAllTimersAsync()
+  expect(snapshots.at(-1)).toEqual(replaced)
+  expect(renamed.map((page) => page.path)).toEqual(['Note 2.md', 'note 02.MD', 'note 002.md'])
+  expect(initial.map((page) => page.path)).toEqual(['note 02.MD', 'zz-old.md'])
+})
+
 test('Dataview can join and leave the Tasks index without rescanning or dropping the live snapshot', async () => {
   vi.useFakeTimers()
   const vault = new FakeVault()

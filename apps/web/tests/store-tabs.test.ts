@@ -948,10 +948,11 @@ describe('persisted workspace continuity store', () => {
     }
   })
 
-  it('saves a Markdown TOC marker unchanged until its module is enabled', async () => {
+  it('saves a nested Markdown TOC marker unchanged until its module is enabled', async () => {
     const adapter = await emptyVault('toc-module')
-    const path = 'Overview.md'
-    expect(await createNote('', 'Overview')).toBe(true)
+    const path = 'Reports/Planning/Overview.md'
+    adapter.files.set(path, { content: '', stat: statFor('', 1) })
+    await openFile(path, { preview: false })
     const modules = { ...state.settings.modules }
     try {
       const content = '# Overview\n\n%% toc %%\n'
@@ -964,7 +965,9 @@ describe('persisted workspace continuity store', () => {
       setSetting('modules', { ...modules, toc: true })
       expect(setDocContent(path, `${content}\n## Detail\n`)).toBe(true)
       expect(await flushPendingSaveAsync()).toBe(true)
-      expect(adapter.files.get(path)?.content).toContain('[[Overview#Detail|Detail]]')
+      expect(adapter.files.get(path)?.content).toContain(
+        '[[Reports/Planning/Overview#Detail|Detail]]',
+      )
     } finally {
       setSetting('modules', modules)
     }

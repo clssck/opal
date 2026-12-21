@@ -117,29 +117,8 @@ export const AppShell: Component = () => {
     const onNarrowChange = (e: MediaQueryListEvent) => syncNarrow(e.matches)
     mq.addEventListener('change', onNarrowChange)
 
-    // Escape closes an open drawer — but only once nothing higher (overlays,
-    // settings, creator, all handled by App's own Escape) is showing. Capture
-    // phase runs before App's bubble handler, so on a shared keypress we defer to
-    // it instead of double-closing.
-    const onEscapeCapture = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !drawerOpen()) return
-      if (
-        state.ui.palette ||
-        state.ui.switcher ||
-        state.ui.search ||
-        state.ui.graph ||
-        state.ui.planner ||
-        state.ui.settings ||
-        state.creator
-      )
-        return
-      closeDrawers()
-    }
-    window.addEventListener('keydown', onEscapeCapture, true)
-
     return () => {
       mq.removeEventListener('change', onNarrowChange)
-      window.removeEventListener('keydown', onEscapeCapture, true)
       clearTimeout(leftCommit)
       clearTimeout(rightCommit)
     }

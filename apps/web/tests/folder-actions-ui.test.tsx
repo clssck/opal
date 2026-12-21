@@ -53,6 +53,9 @@ const [state, setState] = createStore({
 })
 const actions = {
   configureFolderTemplates: vi.fn(async () => undefined),
+  getTaskPlanner: vi.fn(() => ({}) as object | null),
+  setOverlay: vi.fn(),
+  setSettingsOpen: vi.fn(),
   createFolderNote: vi.fn(async (_folder: string, _project?: boolean) => undefined),
   openCreator: vi.fn(),
   openFile: vi.fn(async (_path: string) => undefined),
@@ -79,9 +82,7 @@ beforeAll(async () => {
     renameEntry: vi.fn(),
     resetSettings: vi.fn(),
     setFlavor: vi.fn(),
-    setOverlay: vi.fn(),
     setSetting: vi.fn(),
-    setSettingsOpen: vi.fn(),
     setSettingsWindowBounds: vi.fn(),
     showVaultSelector: vi.fn(),
     state,
@@ -107,6 +108,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   setState((draft) => {
     draft.settings.modules.folders = true
+    draft.settings.modules.tasks = true
     draft.editorMutationFrozen = false
   })
 })
@@ -220,6 +222,47 @@ describe('Explorer folder actions', () => {
     menuItem(root, 'New note')!.click()
     expect(actions.openCreator).toHaveBeenCalledExactlyOnceWith('note', 'Projects/Empty')
   })
+})
+
+it('opens the dashboard from Settings only when the planner is available', () => {
+  const root = mount(() => <Settings />)
+  const dashboard = () =>
+    Array.from(root.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Open dashboard',
+    )
+  dashboard()!.click()
+  expect(actions.setSettingsOpen).toHaveBeenCalledWith(false)
+  expect(actions.setOverlay).toHaveBeenCalledExactlyOnceWith('planner', true)
+  setState((draft) => {
+    draft.settings.modules.tasks = false
+  })
+  flush()
+  expect(dashboard()).toBeUndefined()
+  actions.getTaskPlanner.mockReturnValueOnce(null)
+  setState((draft) => {
+    draft.settings.modules.tasks = true
+  })
+  flush()
+  expect(dashboard()?.disabled).toBe(true)
+})
+
+it('focuses Settings and returns focus only when the user has not moved elsewhere', () => {
+  const editor = document.createElement('textarea')
+  const other = document.createElement('button')
+  document.body.append(editor, other)
+  cleanup.push(
+    () => editor.remove(),
+    () => other.remove(),
+  )
+  editor.focus()
+  const root = mount(() => <Settings />)
+  expect(document.activeElement).toBe(root.querySelector('[aria-label="Close settings"]'))
+  cleanup.pop()!()
+  expect(document.activeElement).toBe(editor)
+  mount(() => <Settings />)
+  other.focus()
+  cleanup.pop()!()
+  expect(document.activeElement).toBe(other)
 })
 
 it('opens vault template configuration from Settings only while the module is enabled', () => {

@@ -3,36 +3,62 @@
 // (mirrors the Waypoint folder-note mechanism in ./waypoint.ts, but heading-based
 // and usable in any note rather than only folder notes).
 
-import { splitFrontmatter } from './frontmatter'
+import { matchTaskLine } from './task-lines'
 
 export const TOC_BEGIN = '%% Begin TOC %%'
 export const TOC_END = '%% End TOC %%'
-const TOC_FLAG_RE = /%%\s*toc\s*%%/i
-const TOC_BEGIN_RE = /%%\s*Begin\s+TOC\s*%%/i
-const TOC_END_RE = /%%\s*End\s+TOC\s*%%/i
-const FENCE_RE = /^\s*(```|~~~)/
+const MARKER_RE = /^( {0,3})%%[ \t]*(?:(begin|end)[ \t]+)?toc[ \t]*%%[ \t]*$/i
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/
 const ATX_RE = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/
+const TOC_BODY_RE = /^[ \t]*(?:$|-[ \t]+|_\(no headings\)_[ \t]*$)/
 
 export interface TocHeading {
   level: number
   text: string
 }
 
-// ATX headings only, skipping YAML frontmatter (via splitFrontmatter) and fenced
-// code. The TOC block's own lines start with '-'/'%%', never '#', so a generated
-// block is naturally ignored on regeneration.
+// Keep absolute editor offsets, including CRLF and the final empty line. A
+// visitor can return true to stop early (e.g. when navigating to a heading).
+function visitLines(
+  content: string,
+  visit: (text: string, line: number, start: number, protectedLine: boolean) => boolean | void,
+): void {
+  let yaml = false
+  let fence = ''
+  let start = 0
+  for (let line = 0; ; line++) {
+    const lf = content.indexOf('\n', start)
+    const end = lf === -1 ? content.length : lf
+    const text = content.slice(start, end > start && content[end - 1] === '\r' ? end - 1 : end)
+    let protectedLine = true
+    if (line === 0 && /^\uFEFF?---[ \t]*$/.test(text)) {
+      yaml = true
+    } else if (yaml) {
+      if (/^(---|\.\.\.)[ \t]*$/.test(text)) yaml = false
+    } else {
+      const marker = FENCE_RE.exec(text)
+      if (fence) {
+        if (marker?.[1].startsWith(fence) && /^[ \t]*$/.test(text.slice(marker[0].length))) {
+          fence = ''
+        }
+      } else if (marker && (marker[1][0] === '~' || !text.includes('`', marker[0].length))) {
+        fence = marker[1]
+      } else {
+        protectedLine = false
+      }
+    }
+    if (visit(text, line, start, protectedLine) || lf === -1) return
+    start = lf + 1
+  }
+}
+
 export function parseHeadings(content: string): TocHeading[] {
   const out: TocHeading[] = []
-  let inFence = false
-  for (const line of splitFrontmatter(content).body.split('\n')) {
-    if (FENCE_RE.test(line)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-    const m = ATX_RE.exec(line)
+  visitLines(content, (text, _line, _start, protectedLine) => {
+    if (protectedLine) return
+    const m = ATX_RE.exec(text)
     if (m) out.push({ level: m[1].length, text: m[2].trim() })
-  }
+  })
   return out
 }
 
@@ -54,26 +80,77 @@ export function generateTocList(headings: TocHeading[], noteName: string): strin
     .join('\n')
 }
 
-export function hasToc(content: string): boolean {
-  return TOC_FLAG_RE.test(content) || TOC_BEGIN_RE.test(content)
+// Accept exactly one flag or one complete pair with a TOC-shaped body.
+// A stray Begin/End pair must not swallow prose, headings or examples.
+function locateToc(content: string, cursor?: number) {
+  let start = -1
+  let end = -1
+  let insertion = -1
+  let foundCursor = cursor === undefined
+  let malformed = false
+  visitLines(content, (text, line, offset, protectedLine) => {
+    if (line === cursor) {
+      foundCursor = true
+      if (!protectedLine) insertion = offset
+    }
+    const open = start !== -1 && end === -1
+    const marker = !protectedLine ? MARKER_RE.exec(text) : null
+    if (!marker) {
+      if (open && (protectedLine || !TOC_BODY_RE.test(text) || matchTaskLine(text))) {
+        malformed = true
+        return true
+      }
+      return
+    }
+    const kind = marker[2]?.toLowerCase()
+    if (kind === 'end' ? !open : start !== -1) {
+      malformed = true
+      return true
+    }
+    if (kind !== 'end') start = offset + marker[1].length
+    if (kind !== 'begin') end = offset + text.trimEnd().length
+  })
+  return {
+    start,
+    end,
+    insertion,
+    unsafe: malformed || !foundCursor || (start !== -1 && end === -1),
+  }
 }
 
-// Replace the existing Begin/End block, or the bare `%% toc %%` flag, with a
-// freshly built block. Returns null if the note has no TOC marker at all.
+export function hasToc(content: string): boolean {
+  if (!content.includes('%%')) return false
+  const { unsafe, start } = locateToc(content)
+  return !unsafe && start !== -1
+}
+
+function writeBlock(content: string, list: string, start: number, end: number): string {
+  const eol = content.includes('\r\n') ? '\r\n' : '\n'
+  const block = [TOC_BEGIN, list.replace(/\r?\n/g, eol), TOC_END].join(eol)
+  return content.slice(0, start) + block + (start === end ? eol : '') + content.slice(end)
+}
+
 export function updateTocInContent(content: string, list: string): string | null {
-  const block = `${TOC_BEGIN}\n${list}\n${TOC_END}`
-  const bm = TOC_BEGIN_RE.exec(content)
-  if (bm) {
-    const after = content.slice(bm.index + bm[0].length)
-    const em = TOC_END_RE.exec(after)
-    if (em) {
-      const endAt = bm.index + bm[0].length + em.index + em[0].length
-      return content.slice(0, bm.index) + block + content.slice(endAt)
-    }
-  }
-  const fm = TOC_FLAG_RE.exec(content)
-  if (fm) return content.slice(0, fm.index) + block + content.slice(fm.index + fm[0].length)
-  return null
+  const { unsafe, start, end } = locateToc(content)
+  return unsafe || start === -1 ? null : writeBlock(content, list, start, end)
+}
+
+export function tocCommand(
+  content: string,
+  noteName: string,
+  line: number,
+): { kind: 'edit'; content: string } | { kind: 'no-headings' | 'unsafe' } {
+  if (!Number.isInteger(line) || line < 0) return { kind: 'unsafe' }
+  const { unsafe, start, end, insertion } = locateToc(content, line)
+  if (unsafe || (start === -1 && insertion === -1)) return { kind: 'unsafe' }
+  const headings = parseHeadings(content)
+  if (!headings.length) return { kind: 'no-headings' }
+  const list = generateTocList(headings, noteName)
+  const next =
+    start === -1
+      ? writeBlock(content, list, insertion, insertion)
+      : writeBlock(content, list, start, end)
+  return { kind: 'edit', content: next }
 }
 
 // Find the 0-based line of the first heading whose text matches `anchor`
@@ -82,22 +159,14 @@ export function updateTocInContent(content: string, list: string): string | null
 export function findHeadingLine(content: string, anchor: string): number | null {
   const want = anchor.trim().toLowerCase()
   if (!want) return null
-  const lines = content.split('\n')
-  let inFence = false
-  let inFrontmatter = lines[0] === '---'
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (inFrontmatter) {
-      if (i > 0 && (line === '---' || line === '...')) inFrontmatter = false
-      continue
+  let result: number | null = null
+  visitLines(content, (text, line, _start, protectedLine) => {
+    if (protectedLine) return
+    const m = ATX_RE.exec(text)
+    if (m && m[2].trim().toLowerCase() === want) {
+      result = line
+      return true
     }
-    if (FENCE_RE.test(line)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-    const m = ATX_RE.exec(line)
-    if (m && m[2].trim().toLowerCase() === want) return i
-  }
-  return null
+  })
+  return result
 }

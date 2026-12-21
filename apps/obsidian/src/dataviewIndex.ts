@@ -43,6 +43,9 @@ export class DataviewIndex extends VaultIndex<DvPage> {
   private readonly candidates = new Set<string>()
   private readonly listeners = new Set<PageListener>()
   private pages?: readonly DvPage[]
+  private readonly revisions = new Map<DvPage, DvPage>()
+  private readonly additions: DvPage[] = []
+  private orderDirty = false
 
   constructor(vault: Vault, onUpdate?: PageListener) {
     super(vault, BATCH_MS)
@@ -69,6 +72,7 @@ export class DataviewIndex extends VaultIndex<DvPage> {
     this.sources.clear()
     this.candidates.clear()
     this.pages = undefined
+    this.clearChanges()
   }
 
   protected parse(file: TFile, text: string, previous?: DvPage): DvPage {
@@ -94,12 +98,18 @@ export class DataviewIndex extends VaultIndex<DvPage> {
       const { ctime, mtime, size } = file.stat
       Object.assign(page, { ctime, mtime, size })
     }
-    return previous && sameValue(previous, page) ? previous : page
+    if (previous && sameValue(previous, page)) return previous
+    if (this.pages && !this.orderDirty) {
+      if (previous) this.revisions.set(previous, page)
+      else this.additions.push(page)
+    }
+    return page
   }
 
   protected move(page: DvPage, file: TFile): DvPage {
     const { path } = file
     if (page.path === path) return page
+    this.orderDirty = true
     const sources = this.sources.get(page.path)
     if (sources) {
       this.sources.delete(page.path)
@@ -114,6 +124,7 @@ export class DataviewIndex extends VaultIndex<DvPage> {
   }
 
   protected remove(page: DvPage): void {
+    this.orderDirty = true
     if (this.sources.delete(page.path)) this.refreshExtras()
   }
 
@@ -142,7 +153,33 @@ export class DataviewIndex extends VaultIndex<DvPage> {
   }
 
   protected publish(entries: IterableIterator<DvPage>): void {
-    this.pages = [...entries].sort((a, b) => pathOrder.compare(a.path, b.path))
+    const previous = this.pages
+    const reuseOrder = previous && !this.orderDirty
+    let pages: DvPage[]
+    if (reuseOrder) {
+      pages = this.revisions.size ? previous.map((page) => this.latest(page)) : previous.slice()
+      for (const page of this.additions) pages.push(this.latest(page))
+    } else {
+      // Renames and removals fall back to vault order before sorting collator ties.
+      pages = [...entries]
+    }
+    // A stable sort puts new pages after existing pages with the same sort key.
+    if (!reuseOrder || this.additions.length)
+      pages.sort((a, b) => pathOrder.compare(a.path, b.path))
+    this.pages = pages
+    this.clearChanges()
     for (const listener of this.listeners) listener(this.pages)
+  }
+
+  private latest(page: DvPage): DvPage {
+    // An edit can be superseded more than once before publication.
+    for (let next = this.revisions.get(page); next; next = this.revisions.get(page)) page = next
+    return page
+  }
+
+  private clearChanges(): void {
+    this.revisions.clear()
+    this.additions.length = 0
+    this.orderDirty = false
   }
 }

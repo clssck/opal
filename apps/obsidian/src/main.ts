@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view'
 import { emptyCanvas } from '@opal/canvas-ui/file'
 import {
   CANVAS_EXTENSION,
@@ -7,11 +8,12 @@ import {
   type ModuleSettings,
   readModules,
 } from '@opal/core/modules'
-import { generateTocList, parseHeadings, TOC_BEGIN, TOC_END } from '@opal/core/toc'
 import { renderDiagram } from '@opal/diagrams'
 import { render } from '@solidjs/web'
 import {
   type App,
+  editorEditorField,
+  editorInfoField,
   FuzzySuggestModal,
   MarkdownRenderChild,
   Notice,
@@ -27,6 +29,7 @@ import { sourceFocus } from './editor'
 import { NativeFolders } from './folders'
 import { registerTables } from './tables'
 import { NativeTasks } from './tasks'
+import { NativeToc } from './toc'
 import { registerToolbar } from './toolbar'
 import { createUniqueFile } from './vault'
 import { Writing } from './writing'
@@ -37,6 +40,7 @@ export default class OpalPlugin extends Plugin {
   private dataview!: Dataview
   private tasks!: NativeTasks
   private folders!: NativeFolders
+  private toc!: NativeToc
   private refreshToolbar!: () => void
   private settingsWrites = Promise.resolve()
   private running = false
@@ -93,23 +97,22 @@ export default class OpalPlugin extends Plugin {
       },
     })
 
-    this.addCommand({
-      id: 'insert-toc',
-      name: 'Insert table of contents',
-      editorCheckCallback: (checking, editor, view) => {
-        if (!this.moduleSettings.toc || !view.file) return false
-        if (checking) return true
-        const headings = parseHeadings(editor.getValue())
-        if (!headings.length) {
-          new Notice('This note has no headings.')
-          return true
-        }
-        const list = generateTocList(headings, view.file.basename)
-        const line = editor.getCursor().line
-        editor.replaceRange(`${TOC_BEGIN}\n${list}\n${TOC_END}\n`, { line, ch: 0 })
-        return true
-      },
+    this.toc = new NativeToc(this, this.moduleSettings.toc, (message) => {
+      new Notice(message)
     })
+    this.registerEditorExtension(
+      EditorView.updateListener.of(({ docChanged, state, transactions, view }) => {
+        if (
+          !this.moduleSettings.toc ||
+          !docChanged ||
+          state.field(editorEditorField, false) !== view ||
+          view.dom.parentElement?.closest('.cm-editor')
+        )
+          return
+        const info = state.field(editorInfoField, false)
+        if (info?.file && info.editor) this.toc.edited(info.file, info.editor, transactions)
+      }),
+    )
 
     this.addSettingTab(
       new OpalSettingsTab(
@@ -184,6 +187,8 @@ export default class OpalPlugin extends Plugin {
       this.tasks.setEnabled(value)
     } else if (id === 'folders') {
       this.folders.setEnabled(value)
+    } else if (id === 'toc') {
+      this.toc.setEnabled(value)
     } else if (id === 'diagrams') {
       for (const update of this.diagrams) update(value)
     } else if (id === 'toolbar' || (id === 'tables' && this.moduleSettings.toolbar)) {
