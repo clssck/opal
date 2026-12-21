@@ -15,6 +15,7 @@ import {
   type Editor,
   editorLivePreviewField,
   ItemView,
+  type MarkdownPostProcessorContext,
   MarkdownRenderChild,
   MarkdownView,
   Notice,
@@ -164,50 +165,63 @@ export class NativeTasks {
     this.registerNoteCheckboxes()
 
     // Obsidian invokes code block processors in both Reading and Live Preview.
-    plugin.registerMarkdownCodeBlockProcessor(
-      'tasks',
-      (source, el, context) => {
-        const file = app.vault.getFileByPath(context.sourcePath)
-        const block = new MarkdownRenderChild(el)
-        let dispose: (() => void) | undefined
-        let shown: string | null | undefined
-        const refresh = () => {
-          const path =
-            this.active && !hasDedicatedTasks(app) ? (file?.path ?? context.sourcePath) : null
-          if (shown === path) return
-          shown = path
-          const focused = el.contains(el.ownerDocument.activeElement)
-          dispose?.()
-          dispose = undefined
-          el.empty()
-          if (path !== null) dispose = this.planner.query(el, source, path)
-          else {
-            const pre = el.createEl('pre')
-            pre.createEl('code', { text: source })
-            if (focused) {
-              pre.tabIndex = -1
-              pre.focus({ preventScroll: true })
-            }
+    // `tasks` yields to the Tasks plugin when it is installed; `opal-tasks` is
+    // the explicit fence that always belongs to Opal.
+    const mount = (
+      source: string,
+      el: HTMLElement,
+      context: MarkdownPostProcessorContext,
+      standard: boolean,
+    ) => {
+      const file = app.vault.getFileByPath(context.sourcePath)
+      const block = new MarkdownRenderChild(el)
+      let dispose: (() => void) | undefined
+      let shown: string | null | undefined
+      const refresh = () => {
+        const path =
+          this.active && !(standard && hasDedicatedTasks(app))
+            ? (file?.path ?? context.sourcePath)
+            : null
+        if (shown === path) return
+        shown = path
+        const focused = el.contains(el.ownerDocument.activeElement)
+        dispose?.()
+        dispose = undefined
+        el.empty()
+        if (path !== null) dispose = this.planner.query(el, source, path)
+        else {
+          const pre = el.createEl('pre')
+          pre.createEl('code', { text: source })
+          if (focused) {
+            pre.tabIndex = -1
+            pre.focus({ preventScroll: true })
           }
         }
-        const isolate = (event: MouseEvent) => {
-          if (
-            dispose &&
-            (event.target as Element | null)?.closest('button, input, select, a, summary')
-          )
-            event.stopPropagation()
-        }
-        block.registerDomEvent(el, 'mousedown', isolate)
-        block.registerDomEvent(el, 'click', isolate)
-        context.addChild(block)
-        this.fences.set(block, refresh)
-        block.register(() => {
-          this.fences.delete(block)
-          dispose?.()
-        })
-        refresh()
-      },
+      }
+      const isolate = (event: MouseEvent) => {
+        if (
+          dispose &&
+          (event.target as Element | null)?.closest('button, input, select, a, summary')
+        )
+          event.stopPropagation()
+      }
+      block.registerDomEvent(el, 'mousedown', isolate)
+      block.registerDomEvent(el, 'click', isolate)
+      context.addChild(block)
+      this.fences.set(block, refresh)
+      block.register(() => {
+        this.fences.delete(block)
+        dispose?.()
+      })
+      refresh()
+    }
+    plugin.registerMarkdownCodeBlockProcessor(
+      'tasks',
+      (source, el, context) => mount(source, el, context, true),
       1000,
+    )
+    plugin.registerMarkdownCodeBlockProcessor('opal-tasks', (source, el, context) =>
+      mount(source, el, context, false),
     )
     plugin.registerEvent(app.vault.on('rename', this.refreshFences))
     plugin.registerEvent(app.workspace.on('layout-change', this.refreshFences))

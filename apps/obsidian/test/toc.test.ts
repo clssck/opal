@@ -1,9 +1,109 @@
 /// <reference types="bun" />
 import { EditorState, Transaction } from '@codemirror/state'
 import { TOC_BEGIN, TOC_END } from '@opal/core/toc'
-import { expect, test } from 'bun:test'
+import { afterAll, expect, mock, spyOn, test } from 'bun:test'
 import type { Command, Editor, EditorPosition, MarkdownFileInfo, Plugin, TFile } from 'obsidian'
-import { NativeToc } from '../src/toc'
+import * as obsidian from './obsidian'
+
+// A static import would load the fence code before the shared test host replaces `obsidian`.
+void mock.module('obsidian', () => obsidian)
+const { NativeToc } = await import('../src/toc')
+
+// Just enough DOM for the toc fence: tree, classes, focus, and delegated events.
+class Dom {
+  activeElement: Node | null = null
+}
+type Listener = (event: unknown) => void
+class Node {
+  children: Node[] = []
+  attrs = new Map<string, string>()
+  css = new Map<string, string>()
+  listeners = new Map<string, Listener[]>()
+  text = ''
+  cls = ''
+  tabIndex = 0
+  constructor(
+    readonly tag: string,
+    readonly ownerDocument: Dom,
+    private readonly parent?: Node,
+  ) {}
+
+  createEl(
+    tag: string,
+    options: { cls?: string; text?: string; attr?: Record<string, string> } = {},
+  ) {
+    const child = new Node(tag, this.ownerDocument, this)
+    child.cls = options.cls ?? ''
+    child.text = options.text ?? ''
+    for (const [name, value] of Object.entries(options.attr ?? {})) child.attrs.set(name, value)
+    this.children.push(child)
+    return child
+  }
+
+  empty() {
+    this.children = []
+    this.text = ''
+  }
+
+  setCssProps(props: Record<string, string>) {
+    for (const [name, value] of Object.entries(props)) this.css.set(name, value)
+  }
+
+  focus() {
+    this.ownerDocument.activeElement = this
+  }
+
+  contains(other: Node | null): boolean {
+    return other === this || this.children.some((child) => child.contains(other))
+  }
+
+  closest(selector: string): Node | null {
+    const [tag, cls] = selector.split('.')
+    if (this.tag === tag && this.cls.split(' ').includes(cls)) return this
+    return this.parent?.closest(selector) ?? null
+  }
+
+  querySelectorAll(selector: string): Node[] {
+    const [tag, cls] = selector.split('.')
+    return this.children.flatMap((child) => [
+      ...(child.tag === tag && child.cls.split(' ').includes(cls) ? [child] : []),
+      ...child.querySelectorAll(selector),
+    ])
+  }
+
+  get dataset() {
+    return { index: this.attrs.get('data-index') }
+  }
+
+  get textContent() {
+    return this.text
+  }
+}
+class Pointer {
+  prevented = false
+  stopped = false
+  readonly button = 0
+  constructor(readonly target: Node) {}
+  preventDefault() {
+    this.prevented = true
+  }
+
+  stopPropagation() {
+    this.stopped = true
+  }
+}
+
+// Component.registerDomEvent is a no-op in the shared host; record the listener instead.
+const register = spyOn(obsidian.Component.prototype, 'registerDomEvent').mockImplementation(((
+  el: Node,
+  type: string,
+  listener: Listener,
+) => {
+  el.listeners.set(type, [...(el.listeners.get(type) ?? []), listener])
+}) as never)
+afterAll(() => {
+  register.mockRestore()
+})
 
 class Folder {
   constructor(
@@ -96,6 +196,14 @@ function fixture(enabled = true) {
   let cleanup: () => void
   let active: Draft | undefined
   let held: Promise<void> | undefined
+  const dom = new Dom()
+  const caches = new Map<string, { headings: unknown[] }>()
+  const processors = new Map<string, (source: string, el: Node, context: unknown) => void>()
+  const children: Array<InstanceType<typeof obsidian.MarkdownRenderChild>> = []
+  const leaves: unknown[] = []
+  const navigation: unknown[] = []
+  let changed: ((file: Note) => void) | undefined
+  let openFailure: Error | undefined
   const info = (draft: Draft) => ({
     file: draft.file,
     editor: draft.editor,
@@ -104,6 +212,12 @@ function fixture(enabled = true) {
   const host = new NativeToc(
     {
       app: {
+        metadataCache: {
+          on: (_event: string, fn: (file: Note) => void) => {
+            changed = fn
+          },
+          getCache: (path: string) => caches.get(path) ?? null,
+        },
         vault: {
           getFileByPath: (path: string) => files.get(path) ?? null,
           on: (event: Event, fn: (entry: Note | Folder) => void) => listeners.set(event, fn),
@@ -120,11 +234,28 @@ function fixture(enabled = true) {
           get activeEditor() {
             return active && info(active)
           },
-          getLeavesOfType: () => [...drafts].map((draft) => ({ view: info(draft) })),
+          getLeavesOfType: () => [
+            ...[...drafts].map((draft) => ({ view: info(draft) })),
+            ...leaves,
+          ],
+          setActiveLeaf: (leaf: unknown, state: unknown) =>
+            navigation.push(['active', leaf, state]),
+          getLeaf: (target: unknown) => ({
+            openFile: async (file: Note, state: unknown) => {
+              if (openFailure) throw openFailure
+              navigation.push(['open', target, file.path, state])
+            },
+          }),
         },
       },
       addCommand: (command: Command) => {
         check = command.editorCheckCallback!
+      },
+      registerMarkdownCodeBlockProcessor: (
+        language: string,
+        fn: (source: string, el: Node, context: unknown) => void,
+      ) => {
+        processors.set(language, fn)
       },
       registerEvent: () => {},
       register: (fn: () => void) => {
@@ -206,7 +337,54 @@ function fixture(enabled = true) {
     unload() {
       cleanup()
     },
+    navigation,
+    dom,
+    // Headings as [level, text, line] in the metadata cache, then its change event.
+    headings(path: string, headings: Array<[number, string, number]>, notify = true) {
+      caches.set(path, {
+        headings: headings.map(([level, heading, line]) => ({
+          level,
+          heading,
+          position: { start: { line, col: 0, offset: 0 }, end: { line, col: 0, offset: 0 } },
+        })),
+      })
+      const file = files.get(path)
+      if (file && notify) changed?.(file)
+    },
+    fence(path: string, source = '') {
+      const el = new Node('div', dom)
+      const before = children.length
+      processors.get('toc')!(source, el, {
+        sourcePath: path,
+        addChild: (child: InstanceType<typeof obsidian.MarkdownRenderChild>) => {
+          children.push(child)
+        },
+      })
+      return { el, block: children[before] }
+    },
+    // A Reading or Live Preview pane showing the note, with `el` inside it.
+    pane(file: Note, el: Node) {
+      const view = Object.assign(new obsidian.MarkdownView(), {
+        file,
+        containerEl: { contains: (node: Node) => el.contains(node) },
+        getMode: () => 'preview',
+      })
+      leaves.push({
+        view,
+        setEphemeralState: (state: unknown) => navigation.push(['state', state]),
+      })
+      return leaves.at(-1)
+    },
+    failOpen(error?: Error) {
+      openFailure = error
+    },
   }
+}
+
+function click(el: Node, target: Node) {
+  const event = new Pointer(target)
+  for (const listener of el.listeners.get('click') ?? []) listener(event)
+  return event
 }
 
 const marked = (heading: string) => `# ${heading}\n\n%% toc %%\n`
@@ -425,4 +603,168 @@ test('disabling and unloading invalidate both pending edits and in-flight reads'
   await release()
   expect(draft.getValue()).toBe(marked('Last'))
   expect(f.command(draft, true)).toBe(false)
+})
+
+const LINK = 'a.opal-toc-link'
+const depth = (link: Node) => link.css.get('--opal-toc-depth')
+
+test('toc fence lists headings by depth and refreshes only for its own note', () => {
+  const f = fixture()
+  f.note('Plan.md', '')
+  f.note('Other.md', '')
+  const { el } = f.fence('Plan.md')
+  expect(el.children[0].cls).toBe('opal-toc opal-toc-empty')
+  expect(el.children[0].text).toBe('No headings in this note')
+
+  f.headings('Plan.md', [
+    [2, 'Intro', 0],
+    [3, 'Detail', 3],
+    [2, 'End', 6],
+  ])
+  const [nav] = el.children
+  expect(nav.tag).toBe('nav')
+  expect(nav.attrs.get('aria-label')).toBe('Table of contents')
+  const links = () => el.querySelectorAll(LINK)
+  expect(links().map((l) => [l.text, depth(l), l.attrs.get('href')])).toEqual([
+    ['Intro', '0', '#'],
+    ['Detail', '1', '#'],
+    ['End', '0', '#'],
+  ])
+
+  f.headings('Other.md', [[1, 'Elsewhere', 0]])
+  f.headings('Plan.md', [
+    [2, 'Intro', 0],
+    [3, 'Detail', 3],
+    [2, 'End', 6],
+  ])
+  expect(el.children[0]).toBe(nav)
+  f.headings('Plan.md', [[1, 'Only', 0]])
+  expect(links().map((l) => [l.text, depth(l)])).toEqual([['Only', '0']])
+})
+
+test('toc fence follows the module toggle and stops with its block and the plugin', () => {
+  const f = fixture(false)
+  f.note('Plan.md', '')
+  f.headings('Plan.md', [[1, 'Intro', 0]])
+  const first = f.fence('Plan.md', 'toc source')
+  const second = f.fence('Plan.md', 'toc source')
+  const shown = (el: Node) => el.children.map((c) => [c.tag, c.children[0]?.text ?? c.text])
+  expect(shown(first.el)).toEqual([['pre', 'toc source']])
+
+  f.host.setEnabled(true)
+  expect(shown(first.el)).toEqual([['nav', 'Intro']])
+  f.host.setEnabled(false)
+  expect(shown(first.el)).toEqual([['pre', 'toc source']])
+  f.host.setEnabled(true)
+
+  // A pane that discards one block detaches only that block.
+  first.block.unload()
+  f.headings('Plan.md', [[1, 'Renamed', 0]])
+  expect(first.el.querySelectorAll(LINK)[0].text).toBe('Intro')
+  expect(second.el.querySelectorAll(LINK)[0].text).toBe('Renamed')
+
+  f.unload()
+  expect(shown(second.el)).toEqual([['pre', 'toc source']])
+  f.headings('Plan.md', [[1, 'Late', 0]])
+  expect(shown(second.el)).toEqual([['pre', 'toc source']])
+})
+
+test('toc links open their own heading, even when titles repeat', () => {
+  const f = fixture()
+  const file = f.note('Plan.md', '')
+  f.headings('Plan.md', [
+    [1, 'Same', 2],
+    [1, 'Same', 8],
+  ])
+  const { el } = f.fence('Plan.md')
+  const [, second] = el.querySelectorAll(LINK)
+  const leaf = f.pane(file, el)
+  const event = click(el, second)
+  expect(event.prevented && event.stopped).toBe(true)
+  expect(f.navigation).toEqual([
+    ['active', leaf, { focus: true }],
+    ['state', { line: 8 }],
+  ])
+})
+
+test('toc links open the note when the fence is not in its own pane, or in a new tab on request', () => {
+  const f = fixture()
+  const file = f.note('Plan.md', '')
+  f.headings('Plan.md', [[1, 'First', 4]])
+  const { el } = f.fence('Plan.md')
+  const [link] = el.querySelectorAll(LINK)
+  // The note is open elsewhere, but this embed does not belong to that pane.
+  f.pane(file, new Node('div', f.dom))
+  click(el, link)
+  const mod = spyOn(obsidian.Keymap, 'isModEvent').mockReturnValue('tab' as never)
+  click(el, link)
+  mod.mockRestore()
+  const state = { active: true, eState: { line: 4 } }
+  expect(f.navigation).toEqual([
+    ['open', false, 'Plan.md', state],
+    ['open', 'tab', 'Plan.md', state],
+  ])
+})
+
+test('toc links refuse stale headings, a disabled module, and a missing note', async () => {
+  const f = fixture()
+  const file = f.note('Plan.md', '')
+  f.headings('Plan.md', [
+    [1, 'Old', 0],
+    [1, 'Second', 5],
+  ])
+  const { el } = f.fence('Plan.md')
+  f.pane(file, el)
+  const [old] = el.querySelectorAll(LINK)
+
+  // The note changed and its cache has not announced it yet.
+  f.headings('Plan.md', [[1, 'New', 0]], false)
+  click(el, old)
+  expect(f.navigation).toEqual([])
+  expect(el.querySelectorAll(LINK).map((l) => l.text)).toEqual(['New'])
+
+  const [current] = el.querySelectorAll(LINK)
+  f.host.setEnabled(false)
+  expect(el.querySelectorAll(LINK)).toEqual([])
+  click(el, current)
+  expect(f.navigation).toEqual([])
+  f.host.setEnabled(true)
+
+  f.headings('Gone.md', [[1, 'Away', 0]], false)
+  const gone = f.fence('Gone.md')
+  click(gone.el, gone.el.querySelectorAll(LINK)[0])
+  expect(f.notices).toEqual(['This note no longer exists.'])
+
+  const open = f.fence('Plan.md')
+  const lone = fixture()
+  lone.note('Plan.md', '')
+  lone.headings('Plan.md', [[1, 'Away', 0]])
+  const detached = lone.fence('Plan.md')
+  lone.failOpen(new Error('offline'))
+  click(detached.el, detached.el.querySelectorAll(LINK)[0])
+  await Promise.resolve()
+  expect(lone.notices).toEqual(['Could not open Plan.md.'])
+  expect(open.el.querySelectorAll(LINK)).toHaveLength(1)
+})
+
+test('toc fence keeps keyboard focus on the same link position after the outline changes', () => {
+  const f = fixture()
+  f.note('Plan.md', '')
+  f.headings('Plan.md', [
+    [1, 'A', 0],
+    [1, 'B', 2],
+    [1, 'C', 4],
+  ])
+  const { el } = f.fence('Plan.md')
+  el.querySelectorAll(LINK)[1].focus()
+  f.headings('Plan.md', [
+    [1, 'A', 0],
+    [1, 'B2', 2],
+    [1, 'C', 4],
+    [1, 'D', 6],
+  ])
+  expect(f.dom.activeElement).toBe(el.querySelectorAll(LINK)[1])
+  f.headings('Plan.md', [])
+  expect(f.dom.activeElement).toBe(el.children[0])
+  expect(el.children[0].tabIndex).toBe(-1)
 })

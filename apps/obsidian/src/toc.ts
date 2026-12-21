@@ -6,7 +6,16 @@ import {
   tocCommand,
   updateTocInContent,
 } from '@opal/core/toc'
-import type { Editor, Plugin, TAbstractFile, TFile } from 'obsidian'
+import {
+  type Editor,
+  Keymap,
+  type MarkdownPostProcessorContext,
+  MarkdownRenderChild,
+  MarkdownView,
+  type Plugin,
+  type TAbstractFile,
+  type TFile,
+} from 'obsidian'
 import { replaceNoteText, sourceEditor } from './noteEdit'
 
 interface Draft {
@@ -33,10 +42,21 @@ function noteName(file: TFile) {
   return file.path.slice(0, -3)
 }
 
+const TOC_LINK = 'a.opal-toc-link'
+
+// A rendered ```toc fence. Its state is the note's headings, or null while the
+// module is off and the fence shows its source.
+interface Fence {
+  readonly path: string
+  readonly block: MarkdownRenderChild
+  refresh(): void
+}
+
 export class NativeToc {
   private drafts = new WeakMap<TAbstractFile, Draft>()
   private readonly renamed = new WeakMap<TAbstractFile, number>()
   private renameRevision = 0
+  private readonly fences = new Set<Fence>()
 
   constructor(
     private readonly plugin: Plugin,
@@ -70,12 +90,133 @@ export class NativeToc {
         this.drafts.delete(entry)
       }),
     )
-    plugin.register(() => this.setEnabled(false))
+    // Obsidian has no `toc` fence of its own. Mirror the Web renderer: a clickable
+    // outline of the note's headings that falls back to source when the module is off.
+    plugin.registerMarkdownCodeBlockProcessor('toc', (source, el, context) =>
+      this.mount(source, el, context),
+    )
+    plugin.registerEvent(
+      plugin.app.metadataCache.on('changed', (file) => {
+        for (const fence of this.fences) if (fence.path === file.path) fence.refresh()
+      }),
+    )
+    plugin.register(() => {
+      this.setEnabled(false)
+      for (const { block } of this.fences) block.unload()
+    })
   }
 
   setEnabled(enabled: boolean) {
+    if (this.enabled === enabled) return
     this.enabled = enabled
     if (!enabled) this.drafts = new WeakMap()
+    for (const fence of this.fences) fence.refresh()
+  }
+
+  private mount(source: string, el: HTMLElement, context: MarkdownPostProcessorContext) {
+    const path = context.sourcePath
+    const block = new MarkdownRenderChild(el)
+    let shown: string | null | undefined
+    const refresh = () => {
+      const headings = this.enabled
+        ? (this.plugin.app.metadataCache.getCache(path)?.headings ?? [])
+        : null
+      const key = headings && JSON.stringify(headings.map((h) => [h.level, h.heading]))
+      if (key === shown) return
+      shown = key
+      const focused = el.contains(el.ownerDocument.activeElement)
+      const index = [...el.querySelectorAll(TOC_LINK)].indexOf(
+        el.ownerDocument.activeElement as Element,
+      )
+      el.empty()
+      let landing: HTMLElement
+      if (!headings) {
+        landing = el.createEl('pre')
+        landing.createEl('code', { text: source })
+      } else if (headings.length === 0) {
+        landing = el.createEl('nav', {
+          cls: 'opal-toc opal-toc-empty',
+          text: 'No headings in this note',
+          attr: { 'aria-label': 'Table of contents' },
+        })
+      } else {
+        landing = el.createEl('nav', {
+          cls: 'opal-toc',
+          attr: { 'aria-label': 'Table of contents' },
+        })
+        const top = Math.min(...headings.map((h) => h.level))
+        headings.forEach((h, i) => {
+          const link = landing.createEl('a', {
+            cls: 'opal-toc-link',
+            text: h.heading,
+            attr: { href: '#', 'data-index': String(i) },
+          })
+          link.setCssProps({ '--opal-toc-depth': String(h.level - top) })
+        })
+      }
+      if (!focused) return
+      // The focused link was replaced. Keep the keyboard where it was.
+      const links = el.querySelectorAll<HTMLElement>(TOC_LINK)
+      const next = links[Math.min(Math.max(index, 0), links.length - 1)] ?? landing
+      if (next === landing) landing.tabIndex = -1
+      next.focus({ preventScroll: true })
+    }
+    const linkOf = (event: MouseEvent) => {
+      const link = (event.target as Element | null)?.closest<HTMLElement>(TOC_LINK)
+      return link && el.contains(link) ? link : null
+    }
+    // Keep Live Preview from moving the cursor before the link opens.
+    block.registerDomEvent(el, 'mousedown', (event) => {
+      if (linkOf(event)) event.stopPropagation()
+    })
+    block.registerDomEvent(el, 'click', (event) => {
+      const link = linkOf(event)
+      if (!link) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (this.enabled) void this.reveal(path, link, el, event)
+    })
+    const fence: Fence = { path, block, refresh }
+    context.addChild(block)
+    this.fences.add(fence)
+    block.register(() => this.fences.delete(fence))
+    refresh()
+  }
+
+  // Resolve by position in the current heading list, so a duplicate title opens
+  // its own heading and a link rendered before an edit never opens another one.
+  private async reveal(path: string, link: HTMLElement, from: HTMLElement, event: MouseEvent) {
+    const { vault, workspace, metadataCache } = this.plugin.app
+    const heading = metadataCache.getCache(path)?.headings?.[Number(link.dataset.index)]
+    const file = vault.getFileByPath(path)
+    if (!file || file.extension.toLowerCase() !== 'md') {
+      this.notice('This note no longer exists.')
+      return
+    }
+    if (!heading || heading.heading !== link.textContent) {
+      for (const fence of this.fences) if (fence.path === path) fence.refresh()
+      return
+    }
+    const { line } = heading.position.start
+    const target = Keymap.isModEvent(event)
+    try {
+      if (!target) {
+        const leaf = workspace
+          .getLeavesOfType('markdown')
+          .find(
+            ({ view }) =>
+              view instanceof MarkdownView && view.file === file && view.containerEl.contains(from),
+          )
+        if (leaf) {
+          workspace.setActiveLeaf(leaf, { focus: true })
+          leaf.setEphemeralState({ line })
+          return
+        }
+      }
+      await workspace.getLeaf(target).openFile(file, { active: true, eState: { line } })
+    } catch {
+      if (this.enabled) this.notice(`Could not open ${path}.`)
+    }
   }
 
   private command(file: TFile, editor: Editor) {

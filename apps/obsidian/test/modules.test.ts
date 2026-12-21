@@ -1,5 +1,6 @@
 /// <reference types="bun" />
 import { modules, type ModuleId } from '@opal/core/modules'
+import { TaskPlanner } from '@opal/core/planner'
 import * as web from '@solidjs/web'
 import { afterAll, beforeEach, expect, mock, spyOn, test, vi } from 'bun:test'
 import * as host from './obsidian'
@@ -303,6 +304,95 @@ test('diagram blocks fall back to source and re-render only while they are mount
   plugin.onunload()
   expect(solid.live).toBe(0)
   expect(first.el.classes.has('opal-diagram')).toBe(false)
+})
+
+// The permissive host element lacks the queries a fence uses to restore focus.
+class FenceEl extends host.El {
+  contains() {
+    return false
+  }
+
+  querySelectorAll() {
+    return []
+  }
+}
+
+function mountFence(
+  plugin: Plugin,
+  language: string,
+  source: string,
+  sourcePath = 'Notes/Today.md',
+) {
+  const el = new FenceEl()
+  const children: host.MarkdownRenderChild[] = []
+  plugin.codeBlocks.get(language)!(source, el, {
+    sourcePath,
+    addChild: (child: host.MarkdownRenderChild) => children.push(child),
+  })
+  return { el, block: children[0] }
+}
+const showsSource = (el: host.El, source: string) =>
+  el.children.at(0)?.children.at(0)?.text === source
+
+test('opal-tasks stays native beside the Tasks plugin while tasks yields, and both follow the module', async () => {
+  const { f, plugin, toggle } = await load()
+  const queries = { live: 0 }
+  const query = spyOn(TaskPlanner.prototype, 'query').mockImplementation(() => {
+    queries.live++
+    return () => {
+      queries.live--
+    }
+  })
+  const source = 'not done\ndue today'
+  const native = mountFence(plugin, 'tasks', source)
+  const explicit = mountFence(plugin, 'opal-tasks', source)
+  expect(showsSource(native.el, source)).toBe(false)
+  expect(showsSource(explicit.el, source)).toBe(false)
+  expect(queries.live).toBe(2)
+
+  toggle('tasks', false)
+  expect(queries.live).toBe(0)
+  expect(showsSource(native.el, source)).toBe(true)
+  expect(showsSource(explicit.el, source)).toBe(true)
+  toggle('tasks', true)
+  expect(showsSource(explicit.el, source)).toBe(false)
+
+  // Blocks opened while the original Tasks plugin is installed.
+  ;(f.app as Record<string, unknown>).plugins = {
+    enabledPlugins: new Set(['obsidian-tasks-plugin']),
+  }
+  const yielded = mountFence(plugin, 'tasks', source)
+  const alongside = mountFence(plugin, 'opal-tasks', source)
+  expect(showsSource(yielded.el, source)).toBe(true)
+  expect(showsSource(alongside.el, source)).toBe(false)
+  expect(queries.live).toBe(3)
+  toggle('tasks', false)
+  expect(showsSource(alongside.el, source)).toBe(true)
+  toggle('tasks', true)
+  expect(showsSource(alongside.el, source)).toBe(false)
+  expect(showsSource(yielded.el, source)).toBe(true)
+
+  // Unloading a block disposes its query and stops it following the module.
+  // The first `tasks` fence also yielded when the toggle refreshed it.
+  alongside.block.unload()
+  expect(queries.live).toBe(1)
+  toggle('tasks', false)
+  expect(showsSource(alongside.el, source)).toBe(false)
+  query.mockRestore()
+})
+
+test('toc fences are registered and fall back to source with the module', async () => {
+  const { plugin, toggle } = await load()
+  expect(plugin.codeBlocks.has('toc')).toBe(true)
+  const { el, block } = mountFence(plugin, 'toc', 'toc')
+  expect(showsSource(el, 'toc')).toBe(false)
+  toggle('toc', false)
+  expect(showsSource(el, 'toc')).toBe(true)
+  toggle('toc', true)
+  expect(showsSource(el, 'toc')).toBe(false)
+  block.unload()
+  toggle('toc', false)
+  expect(showsSource(el, 'toc')).toBe(false)
 })
 
 test('plugin unload closes the picker and keeps a disabled-by-unload plugin inert', async () => {
