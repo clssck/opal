@@ -12,8 +12,8 @@ export interface IndexedTask {
   byLine: ReadonlyMap<number, IndexedTask>
 }
 
-export interface PageData {
-  data: DataObject
+export interface FileData {
+  file: DataObject
   tasks: Map<number, IndexedTask>
 }
 
@@ -295,13 +295,17 @@ function listData(
   return { lists, tasks }
 }
 
-export function serializePage(
+export function pageFields(page: DvPage, resolve: Resolve): DataObject {
+  return fields(page.fields, page.inline, resolve, page.frontmatter)
+}
+
+export function serializeFile(
   page: DvPage,
+  data: DataObject,
   outlinks: Link[],
   inlinks: Link[],
   resolve: Resolve,
-): PageData {
-  const data = fields(page.fields, page.inline, resolve, page.frontmatter)
+): FileData {
   const etags = page.tags.map(tagged)
   const tags = new Set<string>()
   for (const tag of etags) {
@@ -340,5 +344,5 @@ export function serializePage(
     lists,
     tasks: Array.from(tasks.values(), (t) => t.data),
   }
-  return { data: { ...data, file }, tasks }
+  return { file, tasks }
 }

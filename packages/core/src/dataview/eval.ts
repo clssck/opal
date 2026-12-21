@@ -240,13 +240,14 @@ export function evaluate(ast: DvAst, pages: readonly DvPage[], origin = ''): DvR
       }
       continue
     }
-    const { data, tasks } = snapshot.get(page)
+    const row = snapshot.get(page)
     if (header.type === 'task') {
+      const { data, tasks } = row
       for (const record of tasks.values()) {
         const task: TaskRow = { ...data, ...record.data, [sourceTask]: record }
         rows.push({ id: `${page.path}#${record.task.line}`, data: task })
       }
-    } else rows.push({ id: Link.file(page.path), data })
+    } else rows.push({ id: Link.file(page.path), data: row.data })
   }
   if (header.type === 'task') {
     const result = executeCore(rows, context, operations)

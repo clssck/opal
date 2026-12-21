@@ -22,6 +22,21 @@ describe('page values reused across snapshots', () => {
     Settings.defaultZone = zone
   })
 
+  it('keeps deferred file fields and tasks consistent after a field-only query', () => {
+    const source = parseDataviewPage('S.md', '---\nfile: custom\nrank: 1\n---\n- [ ] See [[T]]')
+    const target = parseDataviewPage('T.md', '[[S]]')
+    const pages = [source]
+    const query =
+      'TABLE WITHOUT ID file.fields.file, file.tasks.completed, length(file.inlinks) WHERE rank'
+    expect(table('TABLE WITHOUT ID rank', pages)).toEqual([[1]])
+    expect(table(query, [source, target])).toEqual([['custom', [false], 1]])
+    expect(table(query, pages)).toEqual([['custom', [false], 0]])
+    expect(evaluate(parseDql('TASK WHERE file.name = "S"'), pages)).toMatchObject({
+      kind: 'task',
+      tasks: [{ task: { path: 'S.md', checked: false } }],
+    })
+  })
+
   it('re-resolves links when a target appears, moves closer or disappears', () => {
     const source = parseDataviewPage('A/S.md', '---\nref: "[[Note]]"\n---\n[[Note]]')
     const far = parseDataviewPage('X/Note.md', '')

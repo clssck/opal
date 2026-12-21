@@ -4,7 +4,7 @@ import { DataviewError, type DvPage } from './types'
 import type { Source } from './vendor/data-index/source'
 import { type DataObject, Link } from './vendor/data-model/value'
 import type { LinkHandler } from './vendor/expression/context'
-import { csvFields, inferOutlink, serializePage, type PageData } from './values'
+import { csvFields, inferOutlink, pageFields, serializeFile, type FileData } from './values'
 
 // A revision is immutable. Share its lookup tables, reverse links and lazily
 // typed values between queries without retaining a closed vault or editor.
@@ -23,12 +23,15 @@ interface Memo<T> {
   value: T
 }
 
-interface RecordMemo extends Memo<PageData> {
+interface FileMemo extends Memo<FileData> {
   outlinks: Link[]
   inlinks: string[]
 }
 
-const recordMemos = new WeakMap<DvPage, RecordMemo>()
+const fieldMemos = new WeakMap<DvPage, Memo<DataObject>>()
+// Each page has its own fields object. A change in typed fields also invalidates
+// file.fields, aliases and day. Never put a snapshot-bound getter in these memos.
+const fileMemos = new WeakMap<DataObject, FileMemo>()
 const csvMemos = new WeakMap<DvPage, Memo<DataObject[]>>()
 
 export function snapshotFor(pages: readonly DvPage[]): Snapshot {
@@ -56,7 +59,7 @@ export class Snapshot {
   private readonly paths = new Map<string, DvPage>()
   private readonly folded = new Map<string, DvPage>()
   private readonly names = new Map<string, DvPage[]>()
-  private readonly records = new Map<DvPage, PageData>()
+  private readonly records = new Map<DvPage, { data: DataObject; tasks: FileData['tasks'] }>()
   private readonly csvData = new Map<DvPage, DataObject[]>()
   private readonly outgoing = new Map<DvPage, Link[]>()
   private incoming?: Map<string, Set<DvPage>>
@@ -199,35 +202,59 @@ export class Snapshot {
     return rows
   }
 
-  get(page: DvPage): PageData {
-    let data = this.records.get(page)
-    if (!data) {
-      const outlinks = this.links(page)
-      const sources = this.backlinks(page.path)
-      let memo = recordMemos.get(page)
-      if (
-        !memo ||
-        memo.outlinks.length !== outlinks.length ||
-        !this.sameSources(memo.inlinks, sources) ||
-        !memo.outlinks.every((link, i) => link.path === outlinks[i].path) ||
-        !this.fresh(memo, page.path)
-      ) {
-        const inlinks = Array.from(sources ?? [], (source) => source.path)
-        const built = this.build(page, (resolve) =>
-          serializePage(
-            page,
-            outlinks,
-            inlinks.map((path) => Link.file(path)),
-            resolve,
-          ),
-        )
-        memo = { ...built, outlinks, inlinks }
-        recordMemos.set(page, memo)
-      }
-      data = memo.value
-      this.records.set(page, data)
+  get(page: DvPage) {
+    const cached = this.records.get(page)
+    if (cached) return cached
+    let memo = fieldMemos.get(page)
+    if (!memo || !this.fresh(memo, page.path)) {
+      memo = this.build(page, (resolve) => pageFields(page, resolve))
+      fieldMemos.set(page, memo)
     }
-    return data
+    // WHERE and SORT often discard most rows before a projection reads file.
+    // Keep file enumerable for grouping, flattening and task row spreads.
+    const fields = memo.value
+    let file: FileData | undefined
+    const load = () => (file ??= this.fileData(page, fields))
+    const record = {
+      data: {
+        ...fields,
+        get file() {
+          return load().file
+        },
+      },
+      get tasks() {
+        return load().tasks
+      },
+    }
+    this.records.set(page, record)
+    return record
+  }
+
+  private fileData(page: DvPage, fields: DataObject): FileData {
+    const outlinks = this.links(page)
+    const sources = this.backlinks(page.path)
+    let memo = fileMemos.get(fields)
+    if (
+      !memo ||
+      memo.outlinks.length !== outlinks.length ||
+      !this.sameSources(memo.inlinks, sources) ||
+      !memo.outlinks.every((link, i) => link.path === outlinks[i].path) ||
+      !this.fresh(memo, page.path)
+    ) {
+      const inlinks = Array.from(sources ?? [], (source) => source.path)
+      const built = this.build(page, (resolve) =>
+        serializeFile(
+          page,
+          fields,
+          outlinks,
+          inlinks.map((path) => Link.file(path)),
+          resolve,
+        ),
+      )
+      memo = { ...built, outlinks, inlinks }
+      fileMemos.set(fields, memo)
+    }
+    return memo.value
   }
 
   handlers(origin: string): LinkHandler {
