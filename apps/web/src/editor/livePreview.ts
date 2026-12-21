@@ -1601,6 +1601,9 @@ class DataviewWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const div = document.createElement('div')
     div.className = 'cm-lp-dataview'
+    // Block widgets inherit the editor's contenteditable. Chromium can move
+    // the caret into the query fence when a result button first takes focus.
+    div.contentEditable = 'false'
     div.textContent = 'Running Dataview query…'
     // WebKit can put the caret at the edge of a contenteditable=false
     // widget even when CodeMirror ignores the event. Keep the fence closed.
