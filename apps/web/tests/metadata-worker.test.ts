@@ -329,14 +329,13 @@ function numberedNotes(count: number, special?: Record<number, string>): Record<
 function atReadYield() {
   let clock = 0
   vi.spyOn(performance, 'now').mockImplementation(() => (clock += 20))
-  const yielded = Promise.withResolvers<void>()
+  const yielded = Promise.withResolvers<() => void>()
   const post = MessagePort.prototype.postMessage
   vi.spyOn(MessagePort.prototype, 'postMessage').mockImplementationOnce(function (
     this: MessagePort,
     message: unknown,
   ) {
-    post.call(this, message)
-    yielded.resolve()
+    yielded.resolve(() => post.call(this, message))
   })
   return yielded.promise
 }
@@ -351,11 +350,12 @@ it('answers search during a bulk read and retries across a live edit without mix
     finished = true
     return rows
   })
-  await yielded
+  const resume = await yielded
   expect(await client.search('indigo')).toMatchObject([{ path: 'n-0256.md' }])
   expect(finished).toBe(false)
   const tasks = client.tasks()
   await client.update('n-0000.md', after)
+  resume()
   const pages = await pending
   expect(pages).toHaveLength(519)
   const expected = [
@@ -367,12 +367,51 @@ it('answers search during a bulk read and retries across a live edit without mix
   expect(await tasks).toMatchObject(expected)
 })
 
+it('keeps CSV additions private to each request sharing a Markdown scan', async () => {
+  const doc = '```dataview\nTABLE FROM csv("items.csv")\n```'
+  const fs = new MemoryFileSystem({
+    ...numberedNotes(513, { 0: doc }),
+    'items.csv': 'id,label\n1,Alpha',
+  })
+  await client.init(fs.root, vaultId)
+  const [page] = await client.pages()
+  const yielded = atReadYield()
+  const first = client.pages()
+  const resume = await yielded
+  await client.update(page.path, doc, { mtimeMs: page.mtime!, size: page.size! })
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  const second = client.pages()
+  try {
+    await vi.runAllTimersAsync()
+  } finally {
+    vi.useRealTimers()
+    resume()
+  }
+  for (const rows of await Promise.all([first, second])) {
+    expect(rows.filter((row) => row.path === 'items.csv')).toHaveLength(1)
+  }
+})
+
+it('updates cached basename resolution in insert order and rebuilds on deletion', async () => {
+  const fs = new MemoryFileSystem({ 'A.md': '[[Target]]', long: { 'Target.md': '' } })
+  await client.init(fs.root, vaultId)
+  expect(await client.backlinks('long/Target.md')).toHaveLength(1)
+  await client.update('b/Target.md', '')
+  await client.update('a/Target.md', '')
+  expect(await client.backlinks('long/Target.md')).toEqual([])
+  expect(await client.backlinks('b/Target.md')).toHaveLength(1)
+  expect(await client.backlinks('a/Target.md')).toEqual([])
+  await client.remove('b/Target.md')
+  expect(await client.backlinks('a/Target.md')).toHaveLength(1)
+})
+
 it('abandons a suspended task scan on vault switch', async () => {
   await client.init(new MemoryFileSystem(numberedNotes(300, { 0: before })).root, vaultId)
   const yielded = atReadYield()
   const pending = client.tasks()
-  await yielded
+  const resume = await yielded
   await client.init(new MemoryFileSystem({ 'Other.md': after }).root, `${vaultId}-other`)
+  resume()
   expect(await pending).toEqual([])
   expect(await client.tasks()).toMatchObject([{ path: 'Other.md' }])
 })

@@ -37,16 +37,17 @@ export function targetNameKey(target: string): string {
 }
 
 export function buildResolveIndex(paths: string[]): ResolveIndex {
-  const byPath = new Map<string, string>()
-  const byName = new Map<string, string[]>()
-  for (const path of paths) {
-    byPath.set(keyOf(path), path)
-    const base = keyOf(nameOf(path))
-    const list = byName.get(base)
-    if (list) list.push(path)
-    else byName.set(base, [path])
-  }
-  return { byPath, byName }
+  const index: ResolveIndex = { byPath: new Map(), byName: new Map() }
+  for (const path of paths) addResolvePath(index, path)
+  return index
+}
+
+export function addResolvePath(index: ResolveIndex, path: string): void {
+  index.byPath.set(keyOf(path), path)
+  const base = keyOf(nameOf(path))
+  const list = index.byName.get(base)
+  if (list) list.push(path)
+  else index.byName.set(base, [path])
 }
 
 export function resolveLink(target: string, index: ResolveIndex, fromPath = ''): string | null {

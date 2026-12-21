@@ -14,7 +14,7 @@ import {
   type WorkerResponse,
   type WorkerResponseError,
 } from './protocol'
-import { buildResolveIndex, keyOf, type ResolveIndex, resolveLink } from './resolve'
+import { addResolvePath, buildResolveIndex, keyOf, type ResolveIndex, resolveLink } from './resolve'
 import { csvSnapshots } from './sqlite/csv'
 import {
   closeOpenedDb,
@@ -286,8 +286,6 @@ async function pageSnapshot(ready: typeof dbReady): Promise<PageSnapshot> {
   const { notes, revision } = rows
   const sameVault = () => indexToken === token && db.isOpen()
   const current = () => sameVault() && indexRevision === revision
-  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-  notes.sort((a, b) => collator.compare(a.path, b.path))
   const sources: string[][] = []
   for (const row of db.selectObjects(
     'SELECT path, csv_sources FROM notes WHERE csv_sources IS NOT NULL',
@@ -299,9 +297,10 @@ async function pageSnapshot(ready: typeof dbReady): Promise<PageSnapshot> {
   }
   // Even a missing CSV may appear without a Markdown index change.
   const csv = await csvSnapshots(db, root, sources, current)
-  for (const page of csv) notes.push(page)
+  // Concurrent snapshots share Markdown rows, not their live CSV reads.
+  if (!sameVault()) return { pages: [], reusable: false }
   return {
-    pages: sameVault() ? notes : [],
+    pages: csv.length ? notes.concat(csv) : notes,
     reusable: sources.length === 0 && current(),
   }
 }
@@ -625,11 +624,14 @@ function flushParsedNotes(
   const notes = pending.filter((note) => !isLiveMutation(mutations, note.path))
   pending.length = 0
   if (notes.length === 0) return
-  applyParsedNotes(
-    db,
-    notes,
-    notes.some((note) => newPaths.has(note.path)),
-  )
+  applyParsedNotes(db, notes)
+  // Inserts receive increasing SQLite IDs. Append in commit order to retain
+  // the same tie-breaking as a fresh SELECT ... ORDER BY id.
+  if (cachedResolveIndex?.db === db) {
+    for (const note of notes) {
+      if (newPaths.has(note.path)) addResolvePath(cachedResolveIndex.index, note.path)
+    }
+  }
   emitChanged()
 }
 
@@ -740,11 +742,12 @@ function updateNote(
     meta,
     tasks: meta.tasks,
   }
-  applyParsedNotes(db, [note], previous === undefined)
+  applyParsedNotes(db, [note])
+  if (!previous && cachedResolveIndex?.db === db) addResolvePath(cachedResolveIndex.index, path)
   return true
 }
 
-function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = false): void {
+function applyParsedNotes(db: Database, notes: ParsedNote[]): void {
   if (notes.length === 0) return
 
   const previous = storedContents(
@@ -763,7 +766,6 @@ function applyParsedNotes(db: Database, notes: ParsedNote[], noteSetChanged = fa
     for (const content of previous) wordModel.remove(content)
     for (const note of notes) wordModel.add(note.content)
   }
-  if (noteSetChanged) invalidateResolveIndex()
 }
 
 function deleteNotePaths(db: Database, paths: string[]): void {
@@ -1028,7 +1030,6 @@ function invalidateResolveIndex(): void {
 function backlinks(db: Database, target: string): Backlink[] {
   if (!db.isOpen()) return []
 
-  const index = resolveIndexForDb(db)
   // Every link that resolves to this note shares its basename, so fetch just the
   // links whose name_key matches — not every link in the vault — then confirm each
   // with resolveLink (exact vs relative vs shortest-basename precedence).
@@ -1040,6 +1041,8 @@ function backlinks(db: Database, target: string): Backlink[] {
        ORDER BY n.id, l.rowid`,
     [nameKey] as BindingSpec,
   ) as Row[]
+  if (!rows.length) return []
+  const index = resolveIndexForDb(db)
   const out = new Map<string, Backlink>()
   for (const row of rows) {
     const from = stringValue(row.src)
@@ -1175,9 +1178,16 @@ function readRows(db: Database, includePages: boolean): Promise<VaultRows | unde
     },
   )
   if (!includePages) return result
-  pageRead = { token: indexToken, revision: indexRevision, result }
-  return result.finally(() => {
-    if (pageRead?.result === result) pageRead = undefined
+  const sorted = result.then((rows) => {
+    if (rows) {
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+      rows.notes.sort((a, b) => collator.compare(a.path, b.path))
+    }
+    return rows
+  })
+  pageRead = { token: indexToken, revision: indexRevision, result: sorted }
+  return sorted.finally(() => {
+    if (pageRead?.result === sorted) pageRead = undefined
   })
 }
 
