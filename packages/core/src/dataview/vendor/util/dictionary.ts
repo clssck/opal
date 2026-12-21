@@ -8,11 +8,11 @@ export function dictionary<T>(
 
 // Rows that hold enumerable accessors, with the keys that may be accessors. Reading
 // every key's descriptor costs several times a plain copy, so only the named keys pay it.
-const accessorRows = new WeakMap<object, readonly string[]>()
+const accessorRows = new WeakMap<object, { original: object; keys: readonly string[] }>()
 
 /** Declare that `row` holds enumerable accessors under `keys`, which lazyDictionary() must not run when copying. */
 export function markAccessorRow(row: object, keys: readonly string[]): void {
-  accessorRows.set(row, keys)
+  accessorRows.set(row, { original: row, keys })
 }
 
 /**
@@ -29,9 +29,12 @@ export function lazyDictionary<T>(source: Readonly<Record<string, T>>): Record<s
   const target = Object.create(null) as Record<PropertyKey, T>
   accessorRows.set(target, accessors)
   for (const key of Object.keys(source)) {
-    const read = accessors.includes(key)
-      ? Object.getOwnPropertyDescriptor(source, key)!.get
-      : undefined
+    // A copy must never invoke an intermediate copy's setter or memoizing
+    // getter: that could resurrect a deleted key or overwrite a later edit.
+    const read =
+      accessors.keys.includes(key) && Object.getOwnPropertyDescriptor(source, key)!.get
+        ? Object.getOwnPropertyDescriptor(accessors.original, key)?.get
+        : undefined
     if (!read) {
       target[key] = source[key]
       continue
@@ -46,7 +49,7 @@ export function lazyDictionary<T>(source: Readonly<Record<string, T>>): Record<s
       return value
     }
     Object.defineProperty(target, key, {
-      get: () => settle(read.call(source)),
+      get: () => settle(read.call(accessors.original)),
       set: settle,
       enumerable: true,
       configurable: true,

@@ -50,6 +50,18 @@ describe('lazyDictionary', () => {
     })
   })
 
+  it('never restores an overridden or deleted field on an earlier copy', () => {
+    const first = lazyDictionary(accessorRow({ count: 0 }))
+    const second = lazyDictionary(first)
+    const third = lazyDictionary(second)
+    first.file = 'override'
+    delete second.file
+    expect(third.file).toEqual({ name: 'loaded' })
+    expect(first.file).toBe('override')
+    expect(Object.hasOwn(second, 'file')).toBe(false)
+    expect(lazyDictionary(first).file).toBe('override')
+  })
+
   it('lets an override replace an accessor without running it', () => {
     const loads = { count: 0 }
     const copy = lazyDictionary(accessorRow(loads))
