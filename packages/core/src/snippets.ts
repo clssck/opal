@@ -16,6 +16,27 @@ tyvm: thank you very much
 afaik: as far as I know
 `
 
+/** A vault-relative .yaml/.yml path, or blank (snippets disabled). */
+export function validSnippetPath(path: string): boolean {
+  return (
+    !path ||
+    (/\.ya?ml$/i.test(path) &&
+      !/[\\:\p{Cc}]/u.test(path) &&
+      path.split('/').every((part) => part && part.trim() === part && !part.startsWith('.')))
+  )
+}
+
+/** Why a snippets file would not be accepted for editing (one line, no final period), or null. */
+export function snippetsProblem(text: string): string | null {
+  try {
+    parseSnippetsStrict(text)
+    return null
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return (message.split('\n', 1)[0] ?? '').replace(/\.$/, '') || 'Invalid YAML'
+  }
+}
+
 // Existing vault files tolerate duplicate keys (last wins) and skip bad entries.
 export function parseSnippets(text: string): Snippet[] {
   let doc: unknown

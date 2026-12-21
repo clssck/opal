@@ -14,7 +14,7 @@ import {
   vaultWordCompletions,
 } from '@opal/core/completion'
 import { DEFAULT_WRITING, WORD_COMPLETION_SOURCES, type WritingSettings } from '@opal/core/modules'
-import { parseSnippets, type Snippet } from '@opal/core/snippets'
+import { parseSnippets, type Snippet, snippetsProblem, validSnippetPath } from '@opal/core/snippets'
 import {
   ButtonComponent,
   editorInfoField,
@@ -23,7 +23,7 @@ import {
   Setting,
   TextComponent,
 } from 'obsidian'
-import { editSnippets, validSnippetPath } from './snippetFile'
+import { editSnippets } from './snippetFile'
 import { VaultWordIndex } from './wordIndex'
 
 function prose(context: CompletionContext) {
@@ -39,6 +39,7 @@ export class Writing {
   private ready = false
   private revision = 0
   private snippets: Snippet[] = []
+  private problem: string | null = null
   settings: WritingSettings
 
   constructor(
@@ -75,7 +76,7 @@ export class Writing {
     })
     const changed = (file: { path: string }, oldPath?: string) => {
       const path = this.settings.snippetsPath
-      if (path && (file.path === path || oldPath === path)) void this.reload()
+      if (path && (file.path === path || oldPath === path)) void this.reload(true)
     }
     plugin.registerEvent(vault.on('create', changed))
     plugin.registerEvent(vault.on('modify', changed))
@@ -117,7 +118,9 @@ export class Writing {
     ])
   }
 
-  private async reload() {
+  // `report` raises a notice for a file edited outside the dialog that Opal
+  // can only partly use; startup stays quiet.
+  private async reload(report = false) {
     const revision = ++this.revision
     const path = this.settings.snippetsPath
     this.snippets = []
@@ -127,7 +130,14 @@ export class Writing {
     if (!file) return
     try {
       const text = await vault.cachedRead(file)
-      if (revision === this.revision) this.snippets = parseSnippets(text)
+      if (revision !== this.revision) return
+      this.snippets = parseSnippets(text)
+      // Autosave while typing repeats the same complaint; say it once per change.
+      const problem = snippetsProblem(text)
+      if (report && problem && problem !== this.problem) {
+        new Notice(`${path}: ${problem}. Invalid entries are not used.`)
+      }
+      this.problem = problem
     } catch {
       if (revision === this.revision) new Notice(`Could not read ${path}.`)
     }

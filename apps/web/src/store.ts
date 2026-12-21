@@ -20,7 +20,13 @@ import {
   serializePreferences,
 } from '@opal/core/preferences'
 import { folderHome, projectHome } from '@opal/core/project'
-import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, type Snippet } from '@opal/core/snippets'
+import {
+  DEFAULT_SNIPPETS_TEMPLATE,
+  parseSnippets,
+  type Snippet,
+  snippetsProblem,
+  validSnippetPath,
+} from '@opal/core/snippets'
 import {
   cycleTaskLine,
   editTask,
@@ -2499,7 +2505,7 @@ async function performSave(path: string): Promise<boolean> {
     if (!canvas) {
       updateMetadata(path, content, stat)
       recordWaypointContent(path, content)
-      if (path === state.settings.snippetsPath.trim()) void loadSnippets()
+      if (path === state.settings.snippetsPath.trim()) void loadSnippets(true)
     }
     await commitSavedRevision(path, revision, content, stat)
     if (
@@ -3656,8 +3662,11 @@ function applyFolderModuleChange(wasEnabled: boolean): void {
 // ---- Snippets ----------------------------------------------------------
 
 let snippetRevision = 0
+let snippetProblem: string | null = null
 
-export async function loadSnippets(): Promise<void> {
+// `report` raises a notice after the snippets file is saved with entries Opal
+// cannot use. The file itself is never rewritten; only valid entries expand.
+export async function loadSnippets(report = false): Promise<void> {
   const revision = ++snippetRevision
   if (state.snippets.length) {
     setState((s) => {
@@ -3665,7 +3674,7 @@ export async function loadSnippets(): Promise<void> {
     })
   }
   const path = state.settings.snippetsPath.trim()
-  if (!adapter || !path || isCanvasPath(path)) return
+  if (!adapter || !path || !validSnippetPath(path)) return
   const token = adapter
   // A missing file disables snippets until the next reload. An earlier read must
   // never repopulate the menu after a newer edit or deletion at the same path.
@@ -3681,6 +3690,12 @@ export async function loadSnippets(): Promise<void> {
   setState((s) => {
     s.snippets = snippets
   })
+  // Autosave repeats the same complaint while the file is being typed; say it once.
+  const problem = snippetsProblem(file.content)
+  if (report && problem && problem !== snippetProblem) {
+    notify(`${path}: ${problem}. Invalid entries are not used.`)
+  }
+  snippetProblem = problem
 }
 
 async function ensureParentDirs(path: string): Promise<void> {
@@ -3703,8 +3718,8 @@ export async function openSnippetsFile(): Promise<void> {
     notify('Set a snippets file path first')
     return
   }
-  if (isCanvasPath(path)) {
-    notify('A canvas cannot be used as a snippets file.')
+  if (!validSnippetPath(path)) {
+    notify('Snippets file must be a vault-relative .yaml or .yml path, e.g. Writing/snippets.yaml.')
     return
   }
   try {

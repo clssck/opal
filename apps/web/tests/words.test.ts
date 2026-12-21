@@ -122,6 +122,76 @@ describe('writing completion contexts', () => {
   })
 })
 
+// Mirrors the native editor's prose() gate: frontmatter, math, hashtags and links.
+describe('non-prose completion contexts', () => {
+  const snippets = [{ trigger: 'rep', expansion: 'report' }]
+  const at = (markedDoc: string) => {
+    const pos = markedDoc.indexOf('|')
+    const doc = markedDoc.replace('|', '')
+    const state = EditorState.create({ doc, selection: { anchor: pos }, extensions: [markdown()] })
+    return new CompletionContext(state, pos, true)
+  }
+
+  it.each([
+    ['frontmatter', '---\ntags: rep|\n---\nbody'],
+    ['frontmatter on its first line', '---|\ntitle: x\n---'],
+    ['frontmatter closed with trailing blanks', '---\ntitle: rep|\n---  \nbody'],
+    ['inline math', 'see $x + rep|$ here'],
+    ['inline math after a closed pair', '$a$ and $b rep|$'],
+    ['block math', '$$\nrep|\n$$'],
+    ['block math opened on the cursor line', '$$ x + rep|\n$$'],
+    ['block math inside a blockquote', '> $$\n> rep|\n> $$'],
+    ['same-line block math', '$$ rep| $$'],
+    ['a hashtag', 'note #rep|'],
+    ['a hashtag at the line start', '#rep|'],
+    ['a parenthesised hashtag', 'see (#rep|)'],
+    ['the middle of a hashtag', 'note #rep| tail'],
+    ['a nested hashtag', 'note #area/rep|'],
+    ['a link destination', '[docs](https://example.com/rep|)'],
+    ['an autolink', '<https://example.com/rep|>'],
+  ])('suppresses all writing sources inside %s', async (_label, markedDoc) => {
+    const context = at(markedDoc)
+    const client = { complete: vi.fn(async () => ['report']) }
+    expect(isWritingContext(context)).toBe(false)
+    expect(noteWordCompletions(context)).toBeNull()
+    expect(snippetCompletions(context, () => snippets)).toBeNull()
+    expect(await vaultWordCompletions(context, client)).toBeNull()
+    expect(client.complete).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['text after frontmatter', '---\ntags: x\n---\nrep|'],
+    ['text after an unclosed leading rule', '---\nrep|'],
+    ['text after closed inline math', '$x$ rep|'],
+    ['text after a currency dollar', 'costs $5 rep|'],
+    ['text after an escaped dollar pair', 'cost \\$a\\$ rep|'],
+    ['text after closed block math', '$$\nx\n$$\nrep|'],
+    ['text after an unclosed block opener', 'intro\n$$\nrep|'],
+    ['text after block math in a fence', '```\n$$\n```\nrep|'],
+    ['an empty inline pair', '$ $ rep|'],
+    ['a heading', '# rep|'],
+    ['a pound sign inside a word', 'a#rep|'],
+    ['text after a numeric hash', 'issue #12 rep|'],
+    ['text after a link', '[docs](https://example.com) rep|'],
+    ['the link label', '[rep|](https://example.com)'],
+  ])('offers completions in %s', (_label, markedDoc) => {
+    const context = at(markedDoc)
+    expect(isWritingContext(context)).toBe(true)
+    expect(snippetCompletions(context, () => snippets)?.options[0]?.detail).toContain('report')
+  })
+
+  it('checks a large note without scanning the syntax tree for math or frontmatter', () => {
+    const body = 'plain words without dollars\n'.repeat(60_000)
+    const doc = `---\ntitle: x\n---\n${body}$$\nx\n$$\nrep`
+    const state = EditorState.create({ doc, extensions: [markdown()] })
+    const context = new CompletionContext(state, doc.length, true)
+    const started = performance.now()
+    expect(isWritingContext(context)).toBe(true)
+    expect(isWritingContext(new CompletionContext(state, doc.indexOf('x\n$$'), true))).toBe(false)
+    expect(performance.now() - started).toBeLessThan(250)
+  })
+})
+
 function vaultModel(...notes: string[]) {
   const model = new NgramModel()
   for (const note of notes) model.add(note)

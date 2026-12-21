@@ -8,6 +8,7 @@ import {
 } from '@codemirror/autocomplete'
 import { syntaxTree } from '@codemirror/language'
 import { phraseContext, STOPWORDS } from './ngram'
+import { isNonProse } from './prose'
 import type { Snippet } from './snippets'
 
 // Index words: a letter followed by 2+ word chars (>= 3 chars, skips pure numbers).
@@ -44,15 +45,24 @@ function isWritingPosition(state: WritingState, pos: number): boolean {
 
   // Resolve to the left so typing at the end of code content is still in code.
   // An inline span has a closing delimiter, so its end is already outside it.
+  // A link destination or autolink ends where its last character is typed.
   let node = syntaxTree(state).resolveInner(pos, -1)
   for (;;) {
     const { name, parent } = node
-    if (name === 'FencedCode' || name === 'CodeBlock' || (name === 'InlineCode' && pos < node.to)) {
+    if (
+      name === 'FencedCode' ||
+      name === 'CodeBlock' ||
+      name === 'URL' ||
+      name === 'Autolink' ||
+      (name === 'InlineCode' && pos < node.to)
+    ) {
       return false
     }
-    if (!parent) return true
+    if (!parent) break
     node = parent
   }
+  // Frontmatter, math and hashtags are not nodes in the Markdown tree.
+  return !isNonProse(state, pos)
 }
 
 export function isWritingContext(context: CompletionContext): boolean {

@@ -1,14 +1,5 @@
-import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippetsStrict } from '@opal/core/snippets'
+import { DEFAULT_SNIPPETS_TEMPLATE, snippetsProblem } from '@opal/core/snippets'
 import { ButtonComponent, Setting, type Vault } from 'obsidian'
-
-export function validSnippetPath(path: string) {
-  return (
-    !path ||
-    (/\.ya?ml$/i.test(path) &&
-      !/[\\:\p{Cc}]/u.test(path) &&
-      path.split('/').every((part) => part && part.trim() === part && !part.startsWith('.')))
-  )
-}
 
 /** Edit in the settings window: Obsidian doesn't have a built-in YAML file view. */
 export async function editSnippets(
@@ -35,11 +26,10 @@ export async function editSnippets(
     .setCta()
   save.onClick(async () => {
     const text = input.value
-    try {
-      parseSnippetsStrict(text)
-    } catch {
+    const problem = snippetsProblem(text)
+    if (problem) {
       error.setText(
-        'Use a YAML map of letters, numbers or underscores to plain text, e.g. btw: by the way.',
+        `${problem}. Use a YAML map of letters, numbers or underscores to plain text, e.g. btw: by the way.`,
       )
       input.setAttribute('aria-invalid', 'true')
       input.focus()

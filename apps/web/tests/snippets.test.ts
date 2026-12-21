@@ -10,7 +10,13 @@ import {
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { snippetCompletions, snippetOptions, vaultWordCompletions } from '@opal/core/completion'
-import { DEFAULT_SNIPPETS_TEMPLATE, parseSnippets, parseSnippetsStrict } from '@opal/core/snippets'
+import {
+  DEFAULT_SNIPPETS_TEMPLATE,
+  parseSnippets,
+  parseSnippetsStrict,
+  snippetsProblem,
+  validSnippetPath,
+} from '@opal/core/snippets'
 import { describe, expect, it, vi } from 'vitest'
 
 describe('parseSnippets', () => {
@@ -107,6 +113,56 @@ describe('parseSnippetsStrict', () => {
     'dup: first\n" dup ": second',
   ])('rejects invalid input %j instead of silently dropping entries', (input) => {
     expect(() => parseSnippetsStrict(input)).toThrow()
+  })
+})
+
+describe('validSnippetPath', () => {
+  it.each(['', 'snippets.yaml', 'Writing/snippets.YML', 'a b/my snippets.yaml', 'x.y.yaml'])(
+    'accepts %j',
+    (path) => expect(validSnippetPath(path)).toBe(true),
+  )
+
+  it.each([
+    'snippets',
+    'snippets.txt',
+    'snippets.yaml.bak',
+    '.yaml/x.yaml',
+    '.hidden.yaml',
+    'dir/.hidden/x.yaml',
+    '/abs.yaml',
+    'a//b.yaml',
+    'dir/',
+    '../x.yaml',
+    'a/../x.yaml',
+    'C:\\x.yaml',
+    'c:x.yaml',
+    'a\\b.yaml',
+    'a/ b.yaml',
+    'a /b.yaml',
+    ' x.yaml',
+    'x.yaml ',
+    'x\n.yaml',
+    'x.opalcanvas',
+  ])('rejects %j', (path) => expect(validSnippetPath(path)).toBe(false))
+})
+
+describe('snippetsProblem', () => {
+  it('is null for files the editor accepts', () => {
+    expect(snippetsProblem('')).toBeNull()
+    expect(snippetsProblem(DEFAULT_SNIPPETS_TEMPLATE)).toBeNull()
+  })
+
+  it.each([
+    ['a: "unterminated', 'end of the stream'],
+    ['dup: 1\ndup: 2', 'duplicated mapping key'],
+    ['"a b": c', 'Invalid trigger "a b"'],
+    ['k:', 'non-empty scalar'],
+    ['- x', 'mapping'],
+  ])('names the first problem in %j', (text, expected) => {
+    const problem = snippetsProblem(text)
+    expect(problem).toContain(expected)
+    expect(problem).not.toContain('\n')
+    expect(problem).not.toMatch(/\.$/)
   })
 })
 

@@ -1,4 +1,5 @@
 import { modules, WORD_COMPLETION_SOURCES } from '@opal/core/modules'
+import { validSnippetPath } from '@opal/core/snippets'
 import { PREFERENCES_HELP } from '@opal/core/preferences'
 import { confirmPreferences } from '@opal/core/preferences-ui'
 import type { JSX } from '@solidjs/web'
@@ -128,6 +129,13 @@ export const Settings: Component = () => {
   let privacyInProgress = false
   const [privacyBusy, setPrivacyBusy] = createSignal(false)
   const [privacyError, setPrivacyError] = createSignal<string | null>(null)
+  // What the Snippets file field holds while it is not a usable path. A usable path
+  // is applied at once; an unusable one stays here and the saved path is kept.
+  const [snippetsDraft, setSnippetsDraft] = createSignal<string | null>(null)
+  const snippetsPathProblem = () => {
+    const draft = snippetsDraft()
+    return draft !== null && !validSnippetPath(draft.trim())
+  }
   let preferencesInProgress = false
   const [preferencesBusy, setPreferencesBusy] = createSignal(false)
   const [preferencesResult, setPreferencesResult] = createSignal<{
@@ -158,6 +166,7 @@ export const Settings: Component = () => {
 
   const resetAllSettings = (): void => {
     stopGesture?.()
+    setSnippetsDraft(null)
     resetSettings()
     updateBounds(defaultSettingsBounds())
   }
@@ -577,13 +586,30 @@ export const Settings: Component = () => {
                 <input
                   class='settings-text'
                   aria-label='Snippets file'
+                  aria-invalid={snippetsPathProblem() ? 'true' : undefined}
+                  aria-describedby={snippetsPathProblem() ? 'snippets-file-error' : undefined}
                   type='text'
                   spellcheck={false}
                   autocomplete='off'
                   placeholder='snippets.yaml'
-                  value={state.settings.snippetsPath}
-                  onInput={(e) => setSetting('snippetsPath', e.currentTarget.value)}
+                  value={snippetsDraft() ?? state.settings.snippetsPath}
+                  onInput={(e) => {
+                    const value = e.currentTarget.value
+                    const path = value.trim()
+                    if (validSnippetPath(path)) {
+                      setSnippetsDraft(null)
+                      if (path !== state.settings.snippetsPath) setSetting('snippetsPath', path)
+                    } else {
+                      setSnippetsDraft(value)
+                    }
+                  }}
                 />
+                <Show when={snippetsPathProblem()}>
+                  <span class='settings-error' id='snippets-file-error' role='alert'>
+                    Choose a vault-relative .yaml or .yml file, e.g. Writing/snippets.yaml. The
+                    previous path is still in use.
+                  </span>
+                </Show>
                 <span class='settings-help'>
                   YAML lines of <code>trigger: expansion</code>, e.g. <code>btw: by the way</code>.
                   Created on first open.
@@ -591,6 +617,7 @@ export const Settings: Component = () => {
                 <Button
                   variant='secondary'
                   class='self-start'
+                  disabled={snippetsPathProblem()}
                   onClick={() => void openSnippetsFile()}
                 >
                   Open snippets file

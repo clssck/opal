@@ -5,6 +5,7 @@ import {
   WORD_COMPLETION_SOURCES,
   type WritingSettings,
 } from '@opal/core/modules'
+import { validSnippetPath } from '@opal/core/snippets'
 import { toolbarZoom } from '@opal/core/toolbar'
 import * as v from 'valibot'
 import { DEFAULT_ICON_THEME, ICON_THEME_IDS, type IconThemeId } from './icons/ids'
@@ -126,7 +127,14 @@ const OpalSettingsSchema = v.object({
     DEFAULT_SETTINGS.iconTheme,
   ),
   snippetsPath: v.optional(
-    v.fallback(v.string(), DEFAULT_SETTINGS.snippetsPath),
+    // An unusable stored path disables snippets instead of reading or creating a stray file.
+    v.fallback(
+      v.pipe(
+        v.string(),
+        v.transform((path) => (validSnippetPath(path.trim()) ? path.trim() : '')),
+      ),
+      DEFAULT_SETTINGS.snippetsPath,
+    ),
     DEFAULT_SETTINGS.snippetsPath,
   ),
   wordCompletion: v.optional(
