@@ -8,6 +8,7 @@ import {
   For,
   onCleanup,
   onSettled,
+  type ParentComponent,
   Show,
 } from 'solid-js'
 import { parseTabDrag, serializeTabDrag, TAB_DRAG_MIME, tabDropIndex } from '../paneGeometry'
@@ -49,7 +50,9 @@ export function focusPaneActiveTab(groupId: string): void {
 
 // Keep native summary activation and Tab order. Like the other menus, allow
 // arrow navigation without selecting a file and dismiss on Escape or exit.
-function bindOpenFilesMenu(details: HTMLDetailsElement): void {
+const OpenFilesMenu: ParentComponent = (props) => {
+  let details!: HTMLDetailsElement
+  let menu!: HTMLDivElement
   const closeOutside = (event: Event) => {
     if (!details.contains(event.target as Node)) details.open = false
   }
@@ -59,7 +62,6 @@ function bindOpenFilesMenu(details: HTMLDetailsElement): void {
   }
   const toggle = () => {
     if (!details.open) return unlisten()
-    // The ref can still belong to a template document before mounting.
     const doc = details.ownerDocument
     doc.addEventListener('pointerdown', closeOutside, true)
     doc.addEventListener('focusin', closeOutside)
@@ -84,7 +86,6 @@ function bindOpenFilesMenu(details: HTMLDetailsElement): void {
     if (!down && key !== 'ArrowUp' && !(details.open && (key === 'Home' || key === 'End'))) return
     event.preventDefault()
     details.open = true
-    const menu = details.querySelector('[role=menu]')!
     const current = event.target as HTMLElement
     const next = down ? current.nextElementSibling : current.previousElementSibling
     const edge = down || key === 'Home' ? menu.firstElementChild : menu.lastElementChild
@@ -92,13 +93,18 @@ function bindOpenFilesMenu(details: HTMLDetailsElement): void {
       current.parentElement === menu && (down || key === 'ArrowUp') ? (next ?? edge) : edge
     if (target instanceof HTMLElement) target.focus()
   }
-  details.addEventListener('toggle', toggle)
-  details.addEventListener('keydown', onKey)
-  onCleanup(() => {
-    unlisten()
-    details.removeEventListener('toggle', toggle)
-    details.removeEventListener('keydown', onKey)
-  })
+  onCleanup(unlisten)
+
+  return (
+    <details class='tab-overflow' ref={details} onToggle={toggle} onKeyDown={onKey}>
+      <summary aria-label='List all open files' title='List all open files'>
+        <ChevronDown size={14} />
+      </summary>
+      <div class='tab-overflow-menu' role='menu' aria-label='Open files' ref={menu}>
+        {props.children}
+      </div>
+    </details>
+  )
 }
 
 export const TabStrip: Component<{ group?: string }> = (props) => {
@@ -367,30 +373,25 @@ export const TabStrip: Component<{ group?: string }> = (props) => {
         </For>
       </div>
       <Show when={tabs().length > 0}>
-        <details class='tab-overflow' ref={bindOpenFilesMenu}>
-          <summary aria-label='List all open files' title='List all open files'>
-            <ChevronDown size={14} />
-          </summary>
-          <div class='tab-overflow-menu' role='menu' aria-label='Open files'>
-            <For each={tabs()} keyed={(tab) => tab.id}>
-              {(tab) => (
-                <button
-                  type='button'
-                  role='menuitemradio'
-                  aria-checked={tab().id === activeId() ? 'true' : 'false'}
-                  onClick={(event) => {
-                    const id = tab().id
-                    void activateWorkspaceTab(id, group())
-                    focusTab(id)
-                    event.currentTarget.closest('details')?.removeAttribute('open')
-                  }}
-                >
-                  {isCanvasPath(tab().path) ? nameOf(tab().path) : basenameOf(nameOf(tab().path))}
-                </button>
-              )}
-            </For>
-          </div>
-        </details>
+        <OpenFilesMenu>
+          <For each={tabs()} keyed={(tab) => tab.id}>
+            {(tab) => (
+              <button
+                type='button'
+                role='menuitemradio'
+                aria-checked={tab().id === activeId() ? 'true' : 'false'}
+                onClick={(event) => {
+                  const id = tab().id
+                  void activateWorkspaceTab(id, group())
+                  focusTab(id)
+                  event.currentTarget.closest('details')?.removeAttribute('open')
+                }}
+              >
+                {isCanvasPath(tab().path) ? nameOf(tab().path) : basenameOf(nameOf(tab().path))}
+              </button>
+            )}
+          </For>
+        </OpenFilesMenu>
       </Show>
     </div>
   )
