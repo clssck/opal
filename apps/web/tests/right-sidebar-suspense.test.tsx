@@ -93,20 +93,64 @@ describe('RightSidebar metadata refresh', () => {
     expect(root.querySelector('[data-testid="editor-probe"]')).not.toBeNull()
     expect(root.textContent).toContain('No backlinks')
 
+    // The version-2 request is still running: version 3 waits behind it instead
+    // of queueing a second worker request whose answer would supersede it.
     setMockState((draft) => {
       draft.indexVersion = 3
     })
     flush()
-    await vi.waitFor(() => expect(metadata.backlinks).toHaveBeenCalledTimes(3))
-    backlinkRequests[2].resolve([{ from: 'Fresh.md', title: 'Fresh link', contexts: [] }])
-    await vi.waitFor(() => expect(root.textContent).toContain('Fresh link'))
+    setMockState((draft) => {
+      draft.indexVersion = 4
+    })
+    flush()
+    expect(metadata.backlinks).toHaveBeenCalledTimes(2)
 
     backlinkRequests[1].resolve([{ from: 'Old.md', title: 'Stale link', contexts: [] }])
     await backlinkRequests[1].promise
+    await vi.waitFor(() => expect(metadata.backlinks).toHaveBeenCalledTimes(3))
     flush()
-    expect(root.textContent).toContain('Fresh link')
     expect(root.textContent).not.toContain('Stale link')
+    expect(root.textContent).toContain('No backlinks')
+
+    backlinkRequests[2].resolve([{ from: 'Fresh.md', title: 'Fresh link', contexts: [] }])
+    await vi.waitFor(() => expect(root.textContent).toContain('Fresh link'))
+    expect(metadata.backlinks).toHaveBeenCalledTimes(3)
     dispose()
     root.remove()
+  })
+
+  it('reuses the request already running for the selected key when switching tabs back and forth', async () => {
+    vi.clearAllMocks()
+    backlinkRequests.length = 0
+    setMockState((draft) => {
+      draft.indexVersion = 10
+    })
+    const pendingTasks = Promise.withResolvers<never[]>()
+    vi.mocked(metadata.tasks).mockImplementation(() => pendingTasks.promise)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <RightSidebar />, root)
+    try {
+      flush()
+      await vi.waitFor(() => expect(metadata.backlinks).toHaveBeenCalledTimes(1))
+      for (let i = 0; i < 3; i++) {
+        root.querySelector<HTMLButtonElement>('[aria-label="Focus"]')!.click()
+        flush()
+        root.querySelector<HTMLButtonElement>('[aria-label="Links"]')!.click()
+        flush()
+      }
+      // One backlinks request for the key, one Focus request, and one warmup.
+      expect(metadata.backlinks).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(metadata.tasks).mock.calls.length).toBeLessThanOrEqual(2)
+
+      backlinkRequests[0].resolve([{ from: 'Shared.md', title: 'Shared link', contexts: [] }])
+      await vi.waitFor(() => expect(root.textContent).toContain('Shared link'))
+      expect(metadata.backlinks).toHaveBeenCalledTimes(1)
+    } finally {
+      pendingTasks.resolve([])
+      vi.mocked(metadata.tasks).mockImplementation(async () => [])
+      dispose()
+      root.remove()
+    }
   })
 })

@@ -562,6 +562,55 @@ describe('Web Dataview rendering', () => {
     expect(failed.html).not.toContain('Private index internals')
   })
 
+  it('does not redraw the unavailable notice for index changes before the index is ready', async () => {
+    setMockState((draft) => {
+      draft.metadataHealth.status = 'starting'
+    })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ReadingView group='main' />, root)
+    const settle = async (): Promise<void> => {
+      flush()
+      const tick = Promise.withResolvers<void>()
+      setTimeout(tick.resolve, 0)
+      await tick.promise
+      flush()
+    }
+    try {
+      await settle()
+      const notice = root.querySelector('.dv-error')
+      expect(notice?.textContent).toContain('The vault index is unavailable.')
+      for (let i = 0; i < 5; i++) {
+        setMockState((draft) => {
+          draft.indexVersion++
+        })
+        await settle()
+      }
+      expect(root.querySelector('.dv-error')).toBe(notice)
+      expect(metadata.pages).not.toHaveBeenCalled()
+
+      metadata.pages.mockResolvedValue([page('Ready')])
+      setMockState((draft) => {
+        draft.metadataHealth.status = 'ready'
+      })
+      await settle()
+      await vi.waitFor(() => expect(root.textContent).toContain('Ready'))
+      expect(metadata.pages).toHaveBeenCalledTimes(1)
+
+      metadata.pages.mockResolvedValue([page('Fresh')])
+      setMockState((draft) => {
+        draft.indexVersion++
+      })
+      await vi.waitFor(() => expect(root.textContent).toContain('Fresh'))
+    } finally {
+      dispose()
+      root.remove()
+      setMockState((draft) => {
+        draft.metadataHealth.status = 'ready'
+      })
+    }
+  })
+
   it('refreshes two reading splits, navigates in the owning split, and ignores a late snapshot', async () => {
     const old = Promise.withResolvers<DvPage[]>()
     metadata.pages.mockReturnValue(old.promise)

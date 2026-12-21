@@ -170,6 +170,10 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         (DATAVIEW_FENCE_RE.test(content) || hasInlineDataviewCandidate(content))
       const editable = !state.editorMutationFrozen
       const tasks = hasDataview ? new DataviewTaskControls(!editable) : undefined
+      // Pages are only read once the index is ready, so index changes while it
+      // starts or has failed cannot alter this render; they would only redraw
+      // the same unavailable notice. Becoming ready re-renders via this read.
+      const indexReady = hasDataview && state.metadataHealth.status === 'ready'
       const source = {
         dataview: hasDataview,
         diagrams,
@@ -177,10 +181,9 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         path,
         tasks: statuses ? { planner: taskPlanner(), statuses } : (false as const),
         tree: settledTree(),
-        version: hasDataview ? state.indexVersion : 0,
+        version: indexReady ? state.indexVersion : 0,
       }
-      const metadata =
-        hasDataview && state.metadataHealth.status === 'ready' ? untrack(getMetadata) : null
+      const metadata = indexReady ? untrack(getMetadata) : null
       let pending: RenderedNote | undefined
       let disposed = false
 

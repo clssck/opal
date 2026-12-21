@@ -18,6 +18,7 @@ import {
   createMemo,
   createSignal,
   For,
+  onCleanup,
   type ParentComponent,
   Show,
   untrack,
@@ -203,6 +204,10 @@ function readableContext(line: string): string {
 
 // Only the visible panel fetches on index changes. Keep its last answer during
 // refreshes and ignore responses after the source changes or the sidebar closes.
+// One request is in flight at a time: index changes that land meanwhile collapse
+// into a single follow-up for the newest key, so a busy worker never queues
+// answers nobody will display, and reselecting a key already being fetched
+// reuses that request.
 function createSidebarQuery<Key, Row>(
   source: () => Key | null,
   query: (key: Key) => Promise<Row[]> | Row[] | undefined,
@@ -211,6 +216,11 @@ function createSidebarQuery<Key, Row>(
 ) {
   const [rows, setRows] = createSignal<Row[]>()
   let snapshot: { key: Key; value: Row[] } | undefined
+  let loading = false
+  let target: Key | null = null
+  onCleanup(() => {
+    target = null
+  })
 
   const apply = (key: Key, next: Row[]): void => {
     const value = snapshot && equalRows(snapshot.value, next) ? snapshot.value : next
@@ -218,12 +228,7 @@ function createSidebarQuery<Key, Row>(
     setRows(value)
   }
 
-  createEffect(source, (key) => {
-    if (key === null) return
-    if (snapshot && equalKey(snapshot.key, key)) {
-      setRows(snapshot.value)
-      return
-    }
+  const fetchKey = (key: Key): void => {
     const request = query(key)
     if (!request) {
       setRows([])
@@ -234,18 +239,28 @@ function createSidebarQuery<Key, Row>(
       return
     }
 
-    let current = true
-    void request.then(
-      (fresh) => {
-        if (current) apply(key, fresh)
-      },
-      () => {
-        if (current) setRows([])
-      },
-    )
-    return () => {
-      current = false
+    loading = true
+    const settle = (fresh?: Row[]): void => {
+      loading = false
+      if (target === null) return
+      if (equalKey(key, target)) {
+        if (fresh) apply(key, fresh)
+        else setRows([])
+      } else if (!snapshot || !equalKey(snapshot.key, target)) {
+        fetchKey(target)
+      }
     }
+    void request.then(settle, () => settle())
+  }
+
+  createEffect(source, (key) => {
+    target = key
+    if (key === null) return
+    if (snapshot && equalKey(snapshot.key, key)) {
+      setRows(snapshot.value)
+      return
+    }
+    if (!loading) fetchKey(key)
   })
   return { rows, apply }
 }

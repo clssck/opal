@@ -3903,9 +3903,19 @@ function publishPlannerTasks(instance: TaskPlanner, indexed: TaskItem[], newInde
     const { path, content, revision, savedRevision } = document
     if (revision === savedRevision || !isMarkdownPath(path)) continue
     dirty.add(path)
-    if (plannerDraftTasks.get(path)?.content === content) continue
-    plannerDraftTasks.set(path, { content, tasks: parseTasks(path, content) })
-    draftsChanged = true
+    const previous = plannerDraftTasks.get(path)
+    if (previous?.content === content) continue
+    const tasks = parseTasks(path, content)
+    plannerDraftTasks.set(path, { content, tasks })
+    // Typing in prose leaves a note's tasks as they were. The planner already
+    // shows exactly these rows, so republishing the whole vault would only
+    // reclassify, re-render and re-schedule reminders for no visible change.
+    if (!newIndex && !draftsChanged) {
+      draftsChanged =
+        !previous ||
+        previous.tasks.length !== tasks.length ||
+        (tasks.length > 0 && JSON.stringify(previous.tasks) !== JSON.stringify(tasks))
+    }
   }
   for (const path of plannerDraftTasks.keys()) {
     if (dirty.has(path)) continue

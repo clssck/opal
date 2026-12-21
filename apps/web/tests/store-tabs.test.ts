@@ -1140,6 +1140,56 @@ describe('persisted workspace continuity store', () => {
     expect(activeDocument()).toMatchObject({ content: 'live', conflict: { diskContent: 'ηθι' } })
   })
 
+  it('republishes the vault task index for a draft only when that note’s tasks change', async () => {
+    const client = await startHeldMetadata('planner-draft-tasks')
+    const indexed = parseTasks('Other.md', '- [ ] Elsewhere')
+    client.tasks.mockResolvedValue(indexed)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const set = vi.spyOn(window, 'setTimeout').mockImplementation(globalThis.setTimeout)
+    const clear = vi.spyOn(window, 'clearTimeout').mockImplementation(globalThis.clearTimeout)
+    try {
+      client.initAttempts[0].resolve({ count: 2 })
+      await vi.advanceTimersByTimeAsync(80)
+      const planner = getTaskPlanner()!
+      expect(planner.state.tasks).toEqual(indexed)
+      let published = -1
+      const unsubscribe = planner.subscribe(() => published++)
+      const edit = async (content: string): Promise<void> => {
+        setDocContent('note.md', content)
+        await vi.advanceTimersByTimeAsync(80)
+      }
+
+      await edit('prose')
+      expect(published).toBe(1)
+      const rows = planner.state.tasks
+      await edit('more prose')
+      await edit('even more prose')
+      expect(published).toBe(1)
+      expect(planner.state.tasks).toBe(rows)
+
+      await edit('- [ ] Typed')
+      expect(published).toBe(2)
+      expect(planner.state.tasks?.map((task) => task.text)).toEqual(['Elsewhere', 'Typed'])
+      await edit('- [ ] Typed')
+      expect(published).toBe(2)
+      await edit('intro\n- [ ] Typed')
+      expect(published).toBe(3)
+      expect(planner.state.tasks?.map((task) => `${task.text}@${task.line}`)).toEqual([
+        'Elsewhere@0',
+        'Typed@1',
+      ])
+      await edit('- [x] Typed')
+      expect(published).toBe(4)
+      expect(planner.state.tasks?.at(-1)?.status).toBe('done')
+      unsubscribe()
+    } finally {
+      set.mockRestore()
+      clear.mockRestore()
+      vi.useRealTimers()
+      await showVaultSelector()
+    }
+  })
+
   it('rescans a finished index after another owner may have changed closed files', async () => {
     const client = await startHeldMetadata('metadata-reacquire')
     client.initAttempts[0].resolve({ count: 1 })
