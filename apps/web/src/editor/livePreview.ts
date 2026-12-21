@@ -71,7 +71,12 @@ import {
 } from './blockMath'
 import { docText } from './docText'
 import { type CommentLine, revealedCommentLines } from './livePreviewComments'
-import { dataviewConfigurationChanged, tasksConfigurationChanged, vaultTreeChanged } from './setup'
+import {
+  dataviewConfigurationChanged,
+  diagramsConfigurationChanged,
+  tasksConfigurationChanged,
+  vaultTreeChanged,
+} from './setup'
 
 type SyntaxNodeRef = Parameters<Parameters<ReturnType<typeof syntaxTree>['iterate']>[0]['enter']>[0]
 
@@ -663,7 +668,7 @@ interface CodeFenceRange extends TextRange {
   openTo: number
   closeFrom?: number
   closeTo?: number
-  query?: { kind: 'dataview' | 'tasks'; source: string }
+  preview?: { kind: 'dataview' | 'tasks' | 'mermaid'; source: string }
   hideDelimiters: boolean
 }
 
@@ -1114,7 +1119,7 @@ function buildDecorations(
       return false
     }
     // FencedCode: background inner lines only; the ``` fence lines collapse via
-    // the codeFenceHide facet (revealed raw when the cursor is in the block).
+    // the codeFenceRender facet (revealed raw when the cursor is in the block).
     const opener = /^\s*(`{3,}|~{3,})/.exec(state.doc.line(startLn).text)
     const close = state.doc.line(endLn)
     const closeIsFence =
@@ -1730,6 +1735,70 @@ class TaskQueryWidget extends WidgetType {
   }
 }
 
+// The same block can move, or CodeMirror can reuse its DOM for an equivalent
+// widget. Only the currently mounted button may finish a lazy Pele render.
+const mountedDiagrams = new WeakSet<HTMLElement>()
+
+class MermaidWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly calloutType: string | null,
+  ) {
+    super()
+  }
+  eq(other: MermaidWidget): boolean {
+    return this.source === other.source && this.calloutType === other.calloutType
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const doc = view.dom.ownerDocument
+    const button = doc.createElement('button')
+    button.type = 'button'
+    button.className = 'cm-lp-mermaid'
+    if (this.calloutType) button.classList.add('cm-lp-callout', `cm-lp-callout-${this.calloutType}`)
+    button.title = 'Edit Mermaid diagram source'
+    button.onclick = () => {
+      const start = view.state.doc.lineAt(view.posAtDOM(button))
+      const anchor = view.state.doc.line(start.number + 1).from
+      view.dispatch({ selection: { anchor }, scrollIntoView: true })
+      view.focus()
+    }
+    const code = doc.createElement('code')
+    code.textContent = this.source
+    button.append(code)
+    mountedDiagrams.add(button)
+    void this.render(view, button, code)
+    return button
+  }
+  private async render(view: EditorView, button: HTMLElement, code: HTMLElement): Promise<void> {
+    // Lazy on purpose: a static import would load every Pele diagram type with the editor.
+    const engine = await import('@opal/diagrams').catch(() => null)
+    if (!engine || !mountedDiagrams.has(button)) return
+    const image = button.ownerDocument.createElement('img')
+    image.className = 'mermaid-diagram'
+    image.alt = `Mermaid diagram: ${this.source.trim()}`
+    try {
+      const { svg, width, height } = engine.renderDiagram(this.source)
+      image.width = Math.ceil(width)
+      image.height = Math.ceil(height)
+      // Like Reading View, isolate the SVG from the document, even for trusted Pele output.
+      image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`
+    } catch {
+      return // Unsupported or invalid syntax stays visible as literal source.
+    }
+    image.onerror = () => {
+      if (!mountedDiagrams.has(button)) return
+      button.replaceChildren(code)
+      view.requestMeasure()
+    }
+    button.replaceChildren(image)
+    view.requestMeasure()
+  }
+  destroy(dom: HTMLElement): void {
+    mountedDiagrams.delete(dom)
+    dom.onclick = null
+  }
+}
+
 function codeQueryRender(resolveOwner: LivePreviewOwnerResolver): Extension {
   return EditorView.decorations.compute(
     [
@@ -1751,8 +1820,9 @@ function codeQueryRender(resolveOwner: LivePreviewOwnerResolver): Extension {
       const fm = planner ? frontmatterRange(editor) : null
       const decorations: Range<Decoration>[] = []
       for (const range of collectCodeFenceRanges(editor)) {
-        if (!range.query || range.closeFrom === undefined) continue
-        const { kind, source } = range.query
+        if (!range.preview || range.preview.kind === 'mermaid' || range.closeFrom === undefined)
+          continue
+        const { kind, source } = range.preview
         const to = editor.doc.lineAt(range.closeFrom).to
         if (selectionIntersectsRange(editor, range.openFrom, to)) continue
         let widget: WidgetType
@@ -1846,13 +1916,15 @@ function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
       if (fm && open.from < fm.to) return false
       const info = node.node.getChild('CodeInfo')
       const language = info ? doc.sliceString(info.from, info.to).trim() : ''
-      let kind: 'dataview' | 'tasks' | undefined
+      let kind: 'dataview' | 'tasks' | 'mermaid' | undefined
       if (DATAVIEW_INFO_RE.test(language)) kind = 'dataview'
-      else if (TASKS_INFO_RE.test(language)) {
+      else if (/^(?:opal-)?mermaid(?:\s|$)/i.test(language)) kind = 'mermaid'
+      else if (TASKS_INFO_RE.test(language)) kind = 'tasks'
+      if (kind === 'mermaid' || kind === 'tasks') {
         // Lezer doesn't recognize Obsidian comments. A commented example must
         // never mount an interactive block, even if it is a valid Lezer fence.
         const uncommented = uncommentedLines(doc)
-        if (!uncommented || uncommented[startLine - 1] === open.text) kind = 'tasks'
+        if (uncommented && uncommented[startLine - 1] !== open.text) kind = undefined
       }
       const hideDelimiters = /^\s*(`{3,}|~{3,})/.test(open.text)
       if (!hideDelimiters && !kind) return false
@@ -1875,7 +1947,7 @@ function collectCodeFenceRanges(state: EditorState): CodeFenceRange[] {
             .getChildren('CodeText')
             .map(({ from, to }) => doc.sliceString(from, to))
             .join('')
-          range.query = { kind, source }
+          range.preview = { kind, source }
         }
       }
       ranges.push(range)
@@ -1908,14 +1980,34 @@ const taskRevision = StateField.define<number>({
   },
 })
 
-const codeFenceHide = EditorView.decorations.compute(
-  ['doc', 'selection', dataviewRevision, taskRevision],
+const diagramsEnabled = StateField.define<boolean>({
+  create: () => state.settings.modules?.diagrams === true,
+  update(enabled, tr) {
+    return tr.effects.some((effect) => effect.is(diagramsConfigurationChanged))
+      ? state.settings.modules?.diagrams === true
+      : enabled
+  },
+})
+
+const codeFenceRender = EditorView.decorations.compute(
+  ['doc', 'selection', dataviewRevision, taskRevision, diagramsEnabled],
   (editor) => {
     const decorations: Range<Decoration>[] = []
+    const diagrams = editor.field(diagramsEnabled)
     for (const range of collectCodeFenceRanges(editor)) {
+      if (diagrams && range.preview?.kind === 'mermaid' && range.closeFrom !== undefined) {
+        const to = editor.doc.lineAt(range.closeFrom).to
+        if (selectionIntersectsRange(editor, range.openFrom, to)) continue
+        const widget = new MermaidWidget(
+          range.preview.source,
+          enclosingCalloutType(editor.doc, range.openFrom),
+        )
+        decorations.push(Decoration.replace({ widget, block: true }).range(range.openFrom, to))
+        continue
+      }
       if (!range.hideDelimiters) continue
-      if (range.query?.kind === 'dataview' && appDataviewEnabled()) continue
-      if (range.query?.kind === 'tasks' && appTasksEnabled() && getTaskPlanner()) continue
+      if (range.preview?.kind === 'dataview' && appDataviewEnabled()) continue
+      if (range.preview?.kind === 'tasks' && appTasksEnabled() && getTaskPlanner()) continue
       if (editor.selection.ranges.some((r) => r.from <= range.to && r.to >= range.from)) continue
       decorations.push(
         Decoration.replace({ block: true, inclusiveEnd: false }).range(
@@ -1958,7 +2050,8 @@ export function livePreview(resolveOwner: LivePreviewOwnerResolver): Extension {
     trackFocus,
     frontmatterHide,
     commentHide,
-    codeFenceHide,
+    diagramsEnabled,
+    codeFenceRender,
     blockMathRender,
     codeQueryRender(resolveOwner),
     tableRender(resolveOwner),

@@ -161,6 +161,7 @@
   --callout-color: var(--ctp-overlay1);
 }
 .cm-line.cm-lp-callout,
+.cm-lp-mermaid.cm-lp-callout,
 .cm-lp-math-block.cm-lp-callout {
   background: color-mix(in srgb, var(--callout-color) 7%, transparent);
   border-left: 2px solid var(--callout-color);
@@ -226,6 +227,7 @@
 .cm-lp-task[data-task-marker]::after {
   content: attr(data-task-marker);
 }
+.cm-lp-mermaid:focus-visible,
 .cm-lp-task:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -257,6 +259,37 @@
 }
 .cm-lp-math-block .katex-display {
   margin: 0.6em 0;
+}
+
+.cm-lp-mermaid {
+  display: block;
+  width: 100%;
+  padding: 0.6em 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: text;
+}
+.cm-lp-mermaid code {
+  display: block;
+  padding: 0.6em 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+  font: 0.88em var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cm-lp-mermaid img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  border-radius: var(--radius-sm);
+  /* Pele's default ink needs a light canvas in both themes. */
+  background: #fff;
 }
 
 .cm-lp-image {

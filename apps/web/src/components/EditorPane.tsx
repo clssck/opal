@@ -18,6 +18,7 @@ import type { livePreview as createLivePreview } from '../editor/livePreview'
 import {
   baseExtensions,
   dataviewConfigurationChanged,
+  diagramsConfigurationChanged,
   markdownExtension,
   tasksConfigurationChanged,
   vaultTreeChanged,
@@ -502,6 +503,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
               config.live && livePreviewExtension ? livePreviewExtension : [],
             ),
             dataviewConfigurationChanged.of(null),
+            diagramsConfigurationChanged.of(null),
             tasksConfigurationChanged.of(null),
             fontCompartment.reconfigure(editorFont(config.live)),
             editableCompartment.reconfigure(EditorView.editable.of(config.editable)),
@@ -589,6 +591,12 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
   createEffect(
     () => (state.settings.modules.dataview ? state.metadataHealth.status : false),
     () => view?.dispatch({ effects: dataviewConfigurationChanged.of(null) }),
+    { defer: true },
+  )
+
+  createEffect(
+    () => state.settings.modules.diagrams,
+    () => view?.dispatch({ effects: diagramsConfigurationChanged.of(null) }),
     { defer: true },
   )
 
