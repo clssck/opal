@@ -88,6 +88,8 @@ function fromYaml(value: unknown, resolve: Resolve): Literal {
 export function fromInline(value: string, resolve: Resolve): Literal {
   const text = value.trim()
   if (!text || text === 'null') return null
+  // Only a complete DQL number can bypass the date, duration and list parsers.
+  if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(text)) return Number.parseFloat(text)
   const parsed = EXPRESSION.inlineField.parse(text)
   if (!parsed.status) return text
   const literal = parsed.value

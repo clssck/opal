@@ -22,6 +22,11 @@ describe('page values reused across snapshots', () => {
     Settings.defaultZone = zone
   })
 
+  it('preserves numeric inline types without consuming lists or quoted text', () => {
+    const page = parseDataviewPage('S.md', 'a:: -002.5\nb:: 01, 02\nc:: "007"\nd:: 1e3')
+    expect(table('TABLE WITHOUT ID a, b, c, d', [page])).toEqual([[-2.5, [1, 2], '007', '1e3']])
+  })
+
   it('keeps deferred file fields and tasks consistent after a field-only query', () => {
     const source = parseDataviewPage('S.md', '---\nfile: custom\nrank: 1\n---\n- [ ] See [[T]]')
     const target = parseDataviewPage('T.md', '[[S]]')
