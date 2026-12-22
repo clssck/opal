@@ -78,9 +78,9 @@ test('portable dashboard updates the task source and both query results', async 
     .toBe(dashboard.replace('- [ ] Collect samples', '- [x] Collect samples [completed]'))
 })
 
-test('Opal settings save and restore preferences from the vault', async ({ obsidian, vault }) => {
+async function openSettings(obsidian: Page) {
   await obsidian.keyboard.press('ControlOrMeta+,')
-  const settings = await Promise.any(
+  return Promise.any(
     obsidian
       .context()
       .pages()
@@ -89,6 +89,63 @@ test('Opal settings save and restore preferences from the vault', async ({ obsid
         return window
       }),
   )
+}
+
+// This isolated profile holds only the fixture vault. Check disk independently
+// of the notice and the live query, which should not change on a cache clear.
+async function savedIndexCounts(page: Page) {
+  return page.evaluate(async () => {
+    const name = (await indexedDB.databases()).find((db) =>
+      db.name?.startsWith('opal-index-'),
+    )?.name
+    if (!name) return
+    const read = <T>(request: IDBRequest<T>) => {
+      const { promise, resolve, reject } = Promise.withResolvers<T>()
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+      return promise
+    }
+    const db = await read(indexedDB.open(name))
+    try {
+      const stores = ['pages', 'words']
+      const tx = db.transaction(stores)
+      return await Promise.all(stores.map((name) => read(tx.objectStore(name).count())))
+    } finally {
+      db.close()
+    }
+  })
+}
+
+test('Opal settings clear the local index without changing notes or live results', async ({
+  obsidian,
+  vault,
+}, testInfo) => {
+  const path = join(vault, 'Field notes.md')
+  const before = await readFile(path, 'utf8')
+  const editor = await openFieldNotes(obsidian)
+  const cells = editor.locator('.opal-dataview-table').getByRole('cell')
+  await expect(cells).toHaveCount(6)
+  await expect.poll(async () => (await savedIndexCounts(obsidian))?.[0]).toBeGreaterThan(0)
+  const settings = await openSettings(obsidian)
+  const clear = settings.getByRole('button', { name: 'Clear local index' })
+  await clear.focus()
+  await settings.screenshot({ path: testInfo.outputPath('local-index.png') })
+  await clear.press('Enter')
+  await Promise.any(
+    obsidian
+      .context()
+      .pages()
+      .map((page) =>
+        page.getByText('Local index cleared.', { exact: false }).waitFor({ timeout: 5000 }),
+      ),
+  )
+  expect(await savedIndexCounts(obsidian)).toEqual([0, 0])
+  await expect(cells).toHaveCount(6)
+  expect(await readFile(path, 'utf8')).toBe(before)
+})
+
+test('Opal settings save and restore preferences from the vault', async ({ obsidian, vault }) => {
+  const settings = await openSettings(obsidian)
   await settings.getByRole('button', { name: 'Save to vault' }).click()
   const path = join(vault, 'opal-preferences.json')
   await expect(async () => {

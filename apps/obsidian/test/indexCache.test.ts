@@ -114,6 +114,42 @@ test('a cold scan resumes after one batch while flush waits for the rest', async
   cache.close()
 })
 
+test.each(['complete', 'abort'])(
+  'clearing both stores waits for transaction %s and stops queued saves',
+  async (outcome) => {
+    const app = device()
+    const { request } = opening()
+    const cleared: string[] = []
+    const tx = {
+      objectStore: (name: string) => ({ clear: () => cleared.push(name) }),
+      oncomplete: () => {},
+      onabort: () => {},
+    }
+    const transaction = vi.fn(() => tx)
+    Object.assign(request.result, { transaction })
+    const cache = createIndexCache(app)!
+    const row = { path: 'note.md', mtime: 1, ctime: 1, size: 2, data: 'a' }
+    cache.pages.put(row)
+    cache.words.put(row)
+    const result = cache.clear()
+    request.onsuccess?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cleared).toEqual(['pages', 'words'])
+    expect(transaction).toHaveBeenCalledWith(['pages', 'words'], 'readwrite')
+    if (outcome === 'complete') tx.oncomplete()
+    else tx.onabort()
+    expect(await result).toBe(outcome === 'complete')
+    expect(app.loadLocalStorage('opal-index-reset')).toBe(
+      outcome === 'complete' ? undefined : app.loadLocalStorage('opal-index-id'),
+    )
+    cache.pages.put(row)
+    cache.words.put(row)
+    cache.close()
+    await vi.runAllTimersAsync()
+    expect(transaction).toHaveBeenCalledTimes(1)
+  },
+)
+
 test('a slow host startup does not consume the cache open deadline', async () => {
   const { names, request, close } = opening()
   const cache = createIndexCache(device())!

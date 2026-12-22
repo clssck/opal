@@ -155,6 +155,7 @@ export default class OpalPlugin extends Plugin {
           save: () => this.runPortable(() => this.savePortablePreferences()),
           load: () => this.runPortable(() => this.loadPortablePreferences()),
         },
+        cache?.clear,
       ),
     )
 
@@ -400,6 +401,7 @@ class OpalSettingsTab extends PluginSettingTab {
     private readonly tasks: NativeTasks,
     private readonly folders: NativeFolders,
     private readonly portable: { save: () => Promise<void>; load: () => Promise<void> },
+    private readonly clearIndex?: () => Promise<boolean>,
   ) {
     super(plugin.app, plugin)
   }
@@ -433,6 +435,26 @@ class OpalSettingsTab extends PluginSettingTab {
       )
       .addButton((button) =>
         button.setButtonText('Load from vault').onClick(() => void this.portable.load()),
+      )
+    const clear = this.clearIndex
+    if (!clear) return
+    new Setting(this.containerEl).setName('On this device').setHeading()
+    new Setting(this.containerEl)
+      .setName('Local index')
+      .setDesc(
+        'Clear saved note metadata and word suggestions for this vault. Your files stay untouched. Disable and re-enable Opal to rebuild the index.',
+      )
+      .addButton((button) =>
+        button.setButtonText('Clear local index').onClick(async () => {
+          button.setDisabled(true)
+          const cleared = await clear()
+          button.setDisabled(false)
+          new Notice(
+            cleared
+              ? 'Local index cleared. Disable and re-enable Opal to rebuild it.'
+              : 'Could not clear the local index. Restart Obsidian and try again.',
+          )
+        }),
       )
   }
 }

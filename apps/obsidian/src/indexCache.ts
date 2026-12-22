@@ -110,9 +110,9 @@ function openDatabase(factory: IDBFactory, name: string, closed: () => boolean) 
 // Wait for commit, not just request success: quota errors can abort the whole batch.
 function transact(
   db: IDBDatabase,
-  name: Store,
+  name: Store | Store[],
   mode: IDBTransactionMode,
-  issue: (store: IDBObjectStore) => void,
+  issue: (tx: IDBTransaction) => void,
 ): Promise<boolean> {
   let tx: IDBTransaction
   try {
@@ -137,11 +137,17 @@ function transact(
   tx.onabort = () => finish(false)
   tx.oncomplete = () => finish(true)
   try {
-    issue(tx.objectStore(name))
+    issue(tx)
   } catch {
     cancel()
   }
   return promise
+}
+
+function clearStores(db: IDBDatabase) {
+  return transact(db, [...STORES], 'readwrite', (tx) => {
+    for (const name of STORES) tx.objectStore(name).clear()
+  })
 }
 
 class Table implements IndexCache {
@@ -165,9 +171,9 @@ class Table implements IndexCache {
     let after: string | undefined
     while (!this.stopped) {
       let request!: IDBRequest<CacheRecord[]>
-      const ok = await transact(db, this.name, 'readonly', (store) => {
+      const ok = await transact(db, this.name, 'readonly', (tx) => {
         const range = after === undefined ? undefined : IDBKeyRange.lowerBound(after, true)
-        request = store.getAll(range, BATCH)
+        request = tx.objectStore(this.name).getAll(range, BATCH)
       })
       if (!ok) return this.disable()
       if (this.stopped) return
@@ -234,7 +240,8 @@ class Table implements IndexCache {
     const db = await this.database()
     if (!db) this.disable()
     while (db && this.pending.size) {
-      const ok = await transact(db, this.name, 'readwrite', (store) => {
+      const ok = await transact(db, this.name, 'readwrite', (tx) => {
+        const store = tx.objectStore(this.name)
         let count = 0
         for (const [path, record] of this.pending) {
           if (record) store.put(record)
@@ -255,6 +262,12 @@ class Table implements IndexCache {
     this.writing = undefined
   }
 
+  discard() {
+    clearTimeout(this.timer)
+    this.pending.clear()
+    this.disable()
+  }
+
   close() {
     this.stopped = true
     return this.flush()
@@ -263,7 +276,9 @@ class Table implements IndexCache {
 
 export function createIndexCache(
   app: App,
-): { pages: IndexCache; words: IndexCache; close(): void } | undefined {
+):
+  | { pages: IndexCache; words: IndexCache; clear: () => Promise<boolean>; close(): void }
+  | undefined {
   try {
     // Obsidian scopes this key to the vault on this device. Neither the ID nor
     // the parsed metadata belongs in synced plugin settings or in the vault.
@@ -297,11 +312,9 @@ export function createIndexCache(
           if (!connection || !reset) return connection
           // An aborted transaction may have dropped a deletion. Clear both
           // derived stores before trusting any of their old stamps again.
-          for (const name of STORES) {
-            if (!(await transact(connection, name, 'readwrite', (store) => store.clear()))) {
-              connection.close()
-              return undefined
-            }
+          if (!(await clearStores(connection))) {
+            connection.close()
+            return undefined
           }
           try {
             if (!lost) app.saveLocalStorage(RESET_KEY, null)
@@ -320,6 +333,18 @@ export function createIndexCache(
     return {
       pages,
       words,
+      async clear() {
+        if (closed) return false
+        const connection = await database()
+        if (!connection || closed) return false
+        // Drop queued writes first. IndexedDB orders the clear after any batch
+        // already in flight; live results must not repopulate it before reload.
+        pages.discard()
+        words.discard()
+        const cleared = await clearStores(connection)
+        if (!cleared) lostWrites()
+        return cleared
+      },
       close() {
         if (closed) return
         closed = true
