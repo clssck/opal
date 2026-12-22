@@ -31,6 +31,17 @@ interface Entry {
 	/** LRU position (higher: used more recently) and the time of the last draw. */
 	used: number;
 	drawnAt: number;
+	/** Decode jobs for this exact asset revision, keyed by the ink slot. */
+	pending: Map<string, DecodeJob>;
+}
+
+interface DecodeJob {
+	e: Entry;
+	ink: string | undefined;
+	slot: string;
+	promise: Promise<void>;
+	resolve: () => void;
+	queued: boolean;
 }
 
 export interface ImageStoreOptions {
@@ -54,6 +65,8 @@ export const IMAGE_BUDGET_BYTES = 128 * 1024 * 1024;
 const PIN_MS = 1000;
 /** Smallest long side a raster image is decoded at, so tiny draws do not re-decode at every zoom step. */
 const MIN_DECODE_PX = 256;
+/** Browser decoders and SVG canvases allowed to allocate at the same time. */
+const MAX_CONCURRENT_DECODES = 4;
 
 /** Power-of-two decode size for a draw of `px` device pixels, so zooming re-decodes once per doubling. */
 function decodeBucket(px: number): number {
@@ -76,7 +89,11 @@ function decodeBucket(px: number): number {
  */
 export class ImageStore implements ImageSource {
 	private readonly entries = new Map<Id, Entry>();
-	private readonly pending = new Map<string, Promise<void>>();
+	private readonly pending = new Set<Promise<void>>();
+	private readonly queue: DecodeJob[] = [];
+	private activeDecodes = 0;
+	/** Estimated bytes allocated by active decodes but not yet represented in `bytes`. */
+	private reservedBytes = 0;
 	/** Assets the last frame passed to `drawn` showed. */
 	private onScreen = new Set<Id>();
 	private ink: string | undefined;
@@ -144,9 +161,9 @@ export class ImageStore implements ImageSource {
 		if (px > e.want) e.want = px;
 		if (e.failedAt !== undefined) return;
 		if (e.svg) {
-			if (!e.bitmaps.has(this.slot(e))) this.load(e, this.ink);
+			if (!e.bitmaps.has(this.slot(e))) this.load(e, this.ink, true);
 		} else if (e.bitmaps.size === 0 || (e.want > e.px && e.px < e.natural)) {
-			this.load(e, undefined);
+			this.load(e, undefined, true);
 		}
 	}
 
@@ -167,7 +184,7 @@ export class ImageStore implements ImageSource {
 			if (!e.svg || e.tintable === false || e.bitmaps.size === 0) continue;
 			const ready = e.bitmaps.get(ink ?? "");
 			if (ready) this.onReady(id, ready);
-			else if (e.failedAt === undefined) this.load(e, ink);
+			else if (e.failedAt === undefined) this.load(e, ink, this.onScreen.has(id));
 		}
 	}
 
@@ -207,6 +224,7 @@ export class ImageStore implements ImageSource {
 				seen: 0,
 				used: 0,
 				drawnAt: -Infinity,
+				pending: new Map(),
 			};
 			this.entries.set(asset.id, e);
 			this.load(e, svg ? this.ink : undefined);
@@ -216,6 +234,12 @@ export class ImageStore implements ImageSource {
 	/** Drop an entry; `notify` tells `onDrop` when it held bitmaps. */
 	private forget(id: Id, e: Entry, notify: boolean): void {
 		this.evict(id, e, notify);
+		for (let i = this.queue.length - 1; i >= 0; i--) {
+			const job = this.queue[i]!;
+			if (job.e !== e) continue;
+			this.queue.splice(i, 1);
+			this.finishQueued(job);
+		}
 		this.entries.delete(id);
 	}
 
@@ -276,46 +300,127 @@ export class ImageStore implements ImageSource {
 			const e = this.entries.get(id);
 			if (!e || e.svg || e.failedAt !== undefined || e.seen <= 0 || 2 * decodeBucket(e.seen) >= e.px) continue;
 			e.want = e.seen;
-			this.load(e, undefined);
+			this.load(e, undefined, true);
 		}
 	}
 
-	private load(e: Entry, ink: string | undefined): void {
+	private load(e: Entry, ink: string | undefined, priority = false): void {
+		const slot = ink ?? "";
+		const existing = e.pending.get(slot);
+		if (existing) {
+			if (priority && existing.queued) {
+				const index = this.queue.indexOf(existing);
+				if (index > 0) this.queue.unshift(...this.queue.splice(index, 1));
+			}
+			return;
+		}
+		const { promise, resolve } = Promise.withResolvers<void>();
+		const job: DecodeJob = { e, ink, slot, promise, resolve, queued: true };
+		e.pending.set(slot, job);
+		this.pending.add(promise);
+		if (priority) this.queue.unshift(job);
+		else this.queue.push(job);
+		this.pump();
+	}
+
+	/** Conservative bitmap bytes for the next decode, before browser allocation begins. */
+	private decodeBytes(e: Entry): number {
+		const { width, height } = e.asset;
+		if (!(width > 0 && height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {
+			return 1024 * 1024 * 4;
+		}
+		let w = width;
+		let h = height;
+		if (e.svg) {
+			const scale = Math.min(4, 1024 / Math.max(w, h));
+			w = Math.max(1, Math.round(w * scale));
+			h = Math.max(1, Math.round(h * scale));
+		}
+		// Reserve a raster's full intrinsic size: a draw can request a sharper decode while its download is pending.
+		const bytes = Math.ceil(w) * Math.ceil(h) * 4;
+		return Number.isSafeInteger(bytes) ? bytes : Number.MAX_SAFE_INTEGER;
+	}
+
+	/** Evict unpinned residents before admitting work whose reservation would exceed the bitmap budget. */
+	private makeRoom(bytes: number): void {
+		if (!Number.isFinite(this.budget) || this.bytes + this.reservedBytes + bytes <= this.budget) return;
+		const now = performance.now();
+		const victims = [...this.entries].filter(
+			([id, e]) => e.bytes > 0 && !this.onScreen.has(id) && now - e.drawnAt >= PIN_MS,
+		);
+		victims.sort((a, b) => a[1].used - b[1].used);
+		for (const [id, e] of victims) {
+			if (this.bytes + this.reservedBytes + bytes <= this.budget) break;
+			this.evict(id, e);
+		}
+	}
+
+	/** Start queued work only after reserving both a concurrency slot and its estimated bitmap bytes. */
+	private pump(): void {
+		while (this.activeDecodes < MAX_CONCURRENT_DECODES && this.queue.length > 0) {
+			const job = this.queue[0]!;
+			if (this.entries.get(job.e.asset.id) !== job.e) {
+				this.queue.shift();
+				this.finishQueued(job);
+				continue;
+			}
+			const bytes = this.decodeBytes(job.e);
+			this.makeRoom(bytes);
+			// One pinned or individually oversized image may exceed the resident budget, as before; never overlap it with
+			// another decode. This preserves visible large images without reopening unbounded concurrent allocation.
+			if (this.bytes + this.reservedBytes + bytes > this.budget && this.activeDecodes > 0) return;
+			this.queue.shift();
+			job.queued = false;
+			this.activeDecodes++;
+			this.reservedBytes += bytes;
+			void this.decode(job.e, job.ink).then(
+				(result) => this.finish(job, bytes, result),
+				() => this.finish(job, bytes),
+			);
+		}
+	}
+
+	private finish(
+		job: DecodeJob,
+		reserved: number,
+		result?: { bitmap: ImageBitmap; tintable: boolean },
+	): void {
+		this.activeDecodes--;
+		this.reservedBytes -= reserved;
+		const { e, ink } = job;
 		const id = e.asset.id;
-		const key = `${id}\u0000${ink ?? ""}`;
-		if (this.pending.has(key)) return;
-		const job = this.decode(e, ink).then(
-			({ bitmap, tintable }) => {
-				if (this.entries.get(id) !== e) {
-					bitmap.close();
-					return;
-				}
-				const before = this.shown(e);
-				e.tintable = tintable;
-				const slot = tintable ? (ink ?? "") : "";
-				const old = e.bitmaps.get(slot);
-				e.bitmaps.set(slot, bitmap);
-				const delta = bitmap.width * bitmap.height * 4 - (old ? old.width * old.height * 4 : 0);
-				e.bytes += delta;
-				this.bytes += delta;
-				if (!e.svg) e.px = Math.max(bitmap.width, bitmap.height);
-				e.used = ++this.clock;
-				old?.close();
-				// Nothing but a draw pins an entry, so a decode nobody drew yet can be the one evicted when the budget is tight.
-				this.trim();
-				const shown = this.shown(e);
-				if (shown && shown !== before) this.onReady(id, shown);
-			},
-			() => {
-				// An undecodable asset stays a dashed placeholder; it must not break the scene. A failed download is retried
-				// by a later `sync` once a few seconds have passed (offline, or a share link that was still loading).
-				e.failedAt = performance.now();
-			},
-		);
-		this.pending.set(
-			key,
-			job.finally(() => this.pending.delete(key)),
-		);
+		if (!result) {
+			// An undecodable asset stays a dashed placeholder; it must not break the scene. A failed download is retried
+			// by a later `sync` once a few seconds have passed (offline, or a share link that was still loading).
+			e.failedAt = performance.now();
+		} else if (this.entries.get(id) !== e) {
+			result.bitmap.close();
+		} else {
+			const { bitmap, tintable } = result;
+			const before = this.shown(e);
+			e.tintable = tintable;
+			const slot = tintable ? (ink ?? "") : "";
+			const old = e.bitmaps.get(slot);
+			e.bitmaps.set(slot, bitmap);
+			const delta = bitmap.width * bitmap.height * 4 - (old ? old.width * old.height * 4 : 0);
+			e.bytes += delta;
+			this.bytes += delta;
+			if (!e.svg) e.px = Math.max(bitmap.width, bitmap.height);
+			e.used = ++this.clock;
+			old?.close();
+			// Nothing but a draw pins an entry, so a decode nobody drew yet can be the one evicted when the budget is tight.
+			this.trim();
+			const shown = this.shown(e);
+			if (shown && shown !== before) this.onReady(id, shown);
+		}
+		this.finishQueued(job);
+		this.pump();
+	}
+
+	private finishQueued(job: DecodeJob): void {
+		if (job.e.pending.get(job.slot) === job) job.e.pending.delete(job.slot);
+		this.pending.delete(job.promise);
+		job.resolve();
 	}
 
 	/** `tintable` is true when the SVG paints with `currentColor`, so the bitmap depends on `ink`. */
@@ -364,7 +469,6 @@ export class ImageStore implements ImageSource {
 
 	dispose(): void {
 		for (const [id, e] of this.entries) this.forget(id, e, false);
-		this.pending.clear();
 	}
 }
 
