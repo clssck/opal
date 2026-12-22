@@ -1,5 +1,5 @@
-/* The strip sits on its pane bar's surface; only the active tab lifts to the
-   editor background. No clipping here: the strip scrolls itself, and the
+/* The strip sits on its pane bar's surface; only the active tab carries a
+   neutral fill. No clipping here: the strip scrolls itself, and the
    overflow menu must be free to drop below the bar. */
 .tab-strip-shell {
   flex: 0 0 auto;
@@ -62,7 +62,7 @@
   gap: 6px;
   padding: 0 4px 0 12px;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   color: inherit;
   background: transparent;
   border: 0;
@@ -81,18 +81,20 @@
 }
 
 .tab-strip-shell[data-width-mode='dynamic'] .tab-strip-tab {
-  flex: 0 0 max(96px, calc(100% / var(--tab-max-visible, 8)));
+  /* Fit the title while there is room. At the configured visible count the
+     minimums fill the strip, so additional tabs scroll instead of shrinking. */
+  flex: 0 1 max-content;
+  min-width: max(var(--tab-min, 96px), 100% / var(--tab-max-visible, 8));
 }
 
 .tab-strip-tab:hover {
   color: var(--text);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
 }
 
 .tab-strip-tab.active {
   color: var(--text);
-  background: var(--bg);
-  box-shadow: inset 0 2px color-mix(in srgb, var(--accent) 62%, transparent);
+  background: var(--surface);
 }
 
 .tab-strip-title {
@@ -117,9 +119,9 @@
 
 .tab-strip-close {
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  margin: auto 6px auto 0;
+  width: 28px;
+  height: 28px;
+  margin: auto 4px auto 0;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -150,8 +152,9 @@
 }
 
 .tab-overflow > summary {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
+  margin-block: 1px;
   display: grid;
   place-items: center;
   color: var(--text-muted);
@@ -175,12 +178,12 @@
 }
 
 .tab-overflow-menu {
-  /* Size against the pane, not the viewport or the 34px summary. Keep the
+  /* Size against the pane, not the viewport or the summary. Keep the
      menu beside the pane controls when it fits, then slide it inward. */
   position: absolute;
   z-index: 40;
   top: 38px;
-  right: clamp(4px, 100% - 264px, 94px);
+  right: clamp(4px, 100% - 264px, 96px);
   width: min(260px, 100% - 8px);
   max-height: min(360px, 100% - 42px);
   overflow: auto;
@@ -196,11 +199,12 @@
 
 .tab-overflow-menu button {
   min-width: 0;
-  padding: 7px 9px;
+  min-height: 32px;
+  padding: 4px 8px;
   overflow: hidden;
   color: var(--ctp-subtext1);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -237,18 +241,15 @@
     height: 40px;
   }
 
-  .tab-strip-tab-button {
-    padding: 0 6px 0 14px;
-    font-size: 13px;
+  .tab-strip {
+    --tab-min: 128px;
   }
 
-  .tab-strip-shell[data-width-mode='dynamic'] .tab-strip-tab {
-    flex-basis: max(128px, calc(100% / var(--tab-max-visible, 8)));
+  .tab-overflow > summary {
+    margin-block: 4px;
   }
 
   .tab-strip-close {
-    width: 28px;
-    height: 28px;
     opacity: 1;
   }
 }

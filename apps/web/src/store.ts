@@ -233,6 +233,8 @@ export interface OpalState {
   flavor: Flavor
   leftWidth: number
   rightWidth: number
+  /** Documents whose latest disk write is in flight or failed, by path. */
+  saveStatus: Record<string, 'saving' | 'failed'>
   notice: string | null
   /** Why the last vault open failed; shown on the start screen after it returns. */
   gateError: string | null
@@ -381,6 +383,7 @@ const [state, setState] = createStore<OpalState>({
   get settings() {
     return readWorkspace().settings
   },
+  saveStatus: {},
   notice: null,
   gateError: null,
   installedServiceWorkerUpdate: null,
@@ -1035,6 +1038,7 @@ function resetVaultSession(): void {
   disposePlanner()
   ownershipReleasing = false
   invalidateNavigation()
+  clearSaveStatus()
   discoveryController?.abort(new DOMException('Vault closed', 'AbortError'))
   discoveryController = null
   moveController?.abort(new DOMException('Vault closed', 'AbortError'))
@@ -1710,6 +1714,7 @@ export async function openVault(next: VaultAdapter): Promise<void> {
   resetWaypointRefreshQueue()
   cancelAllSessionTimers()
   inFlightSaves.clear()
+  clearSaveStatus()
   hydratedPaths.clear()
   folderNoteIO.clear()
   durableDraftWarnings.clear()
@@ -2481,6 +2486,19 @@ async function revalidateActiveDocuments(): Promise<void> {
     notify(`Couldn't refresh open files: ${errMsg(failed.reason)}`)
 }
 
+function setSaveStatus(path: string, status: 'saving' | 'failed' | null): void {
+  setState((s) => {
+    if (status) s.saveStatus[path] = status
+    else delete s.saveStatus[path]
+  })
+}
+
+function clearSaveStatus(): void {
+  setState((s) => {
+    s.saveStatus = {}
+  })
+}
+
 export async function save(path: string | null = activePath()): Promise<boolean> {
   if (!path || !adapter) return true
   const pending = inFlightSaves.get(path)
@@ -2515,12 +2533,14 @@ async function performSave(path: string): Promise<boolean> {
   const { revision, content } = document
   const expected = document.baseStat ?? undefined
   const canvas = isCanvasPath(path)
+  setSaveStatus(path, 'saving')
   try {
     if (canvas) parseCanvas(content)
     // A missing file may have been recreated elsewhere since recovery.
     const stat = expected
       ? await currentAdapter.write(path, content, expected)
       : await currentAdapter.create(path, content)
+    if (generation === sessionGeneration) setSaveStatus(path, null)
     if (generation !== sessionGeneration || adapter !== currentAdapter) return true
     if (!canvas) {
       updateMetadata(path, content, stat)
@@ -2538,11 +2558,18 @@ async function performSave(path: string): Promise<boolean> {
   } catch (error) {
     if (error instanceof ConflictError || error instanceof ExistsError) {
       await recordSaveConflict(currentAdapter, path, generation)
-      return false
+    } else {
+      notify(`Save failed: ${errMsg(error)}`)
     }
-    notify(`Save failed: ${errMsg(error)}`)
+    settleFailedSave(path, generation)
     return false
   }
+}
+
+// A recorded conflict speaks for itself; otherwise the edit is still unwritten.
+function settleFailedSave(path: string, generation: number): void {
+  if (generation === sessionGeneration)
+    setSaveStatus(path, documentForPath(path)?.conflict ? null : 'failed')
 }
 
 // Mark `revision` durable, drop its crash draft, then expand a TOC marker if
@@ -2709,11 +2736,13 @@ export async function overwriteConflict(path: string | null = activePath()): Pro
   const canvas = isCanvasPath(path)
   if (document.conflict?.kind !== 'external-change') return
   const expected = document.conflict.diskStat
+  setSaveStatus(path, 'saving')
   try {
     if (canvas) parseCanvas(content)
     const stat = expected
       ? await currentAdapter.write(path, content, expected)
       : await currentAdapter.create(path, content)
+    if (generation === sessionGeneration) setSaveStatus(path, null)
     if (generation !== sessionGeneration || !state.session || !documentForPath(path)) return
     updateMetadata(path, content, stat)
     await commitSavedRevision(path, revision, content, stat)
@@ -2725,9 +2754,10 @@ export async function overwriteConflict(path: string | null = activePath()): Pro
   } catch (error) {
     if (error instanceof ConflictError || error instanceof ExistsError) {
       await recordSaveConflict(currentAdapter, path, generation)
-      return
+    } else {
+      notify(`Save failed: ${errMsg(error)}`)
     }
-    notify(`Save failed: ${errMsg(error)}`)
+    settleFailedSave(path, generation)
   }
 }
 

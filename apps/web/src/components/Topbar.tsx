@@ -3,7 +3,6 @@ import { type Component, Show } from 'solid-js'
 import { buttonVariants } from '~/components/ui/buttonVariants'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import {
-  activeDocument,
   getTaskPlanner,
   setOverlay,
   state,
@@ -11,7 +10,6 @@ import {
   toggleRight,
   toggleSettings,
 } from '../store'
-import { basenameOf, nameOf } from '../vault/walk'
 import { FlavorMenu } from './FlavorMenu'
 import './Topbar.css'
 
@@ -31,19 +29,9 @@ export const Topbar: Component = () => (
       <span class='topbar-vault'>{state.vaultName}</span>
     </div>
 
-    <div class='topbar-title'>
-      <Show when={state.ui.planner}>Tasks &amp; Calendar</Show>
-      <Show when={!state.ui.planner && activeDocument()}>
-        {(doc) => (
-          <>
-            {basenameOf(nameOf(doc().path))}
-            <Show when={doc().revision !== doc().savedRevision}>
-              <span class='topbar-dot'> •</span>
-            </Show>
-          </>
-        )}
-      </Show>
-    </div>
+    <Show when={state.ui.planner}>
+      <div class='topbar-title'>Tasks &amp; Calendar</div>
+    </Show>
 
     <div class='topbar-side topbar-right'>
       <Tooltip>

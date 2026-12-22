@@ -6,8 +6,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 0 10px;
-  font-size: 11px;
-  line-height: 1;
+  font-size: 12px;
+  line-height: 1.25;
   color: var(--text-muted);
   background: var(--bg-deep);
   border-top: 1px solid var(--border);
@@ -41,12 +41,19 @@
   text-overflow: ellipsis;
 }
 
+/* The one message that must read in full: it wraps rather than truncates. */
+.sb-paused {
+  flex-shrink: 0;
+  color: var(--text);
+}
+
 .sb-indexing {
   color: var(--accent);
 }
 
-.sb-save {
-  color: var(--text-muted);
+.sb-save-problem {
+  color: color-mix(in srgb, var(--red) 80%, var(--text));
+  font-weight: 600;
 }
 
 .sb-modes {
@@ -59,8 +66,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: none;
   background: transparent;
@@ -98,7 +105,13 @@
   }
 
   .sb-words,
-  .sb-save {
+  .sb-count,
+  .sb-section:has(.sb-paused) .sb-indexing {
     display: none;
+  }
+
+  .sb-paused {
+    flex-shrink: 1;
+    white-space: normal;
   }
 }

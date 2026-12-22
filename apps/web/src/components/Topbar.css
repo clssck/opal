@@ -20,6 +20,12 @@
 
 .topbar-right {
   justify-content: flex-end;
+  min-width: max-content;
+}
+
+.topbar-right button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface);
 }
 
 .topbar-vault {
@@ -35,6 +41,8 @@
   flex: 0 1 auto;
   max-width: 50%;
   text-align: center;
+  font-size: 13px;
+  line-height: 1.25;
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -42,16 +50,9 @@
   text-overflow: ellipsis;
 }
 
-.topbar-dot {
-  color: var(--accent);
-}
 @media (max-width: 640px) {
   .topbar {
     gap: 6px;
-  }
-
-  .topbar-title {
-    display: none;
   }
 
   .topbar-side {
@@ -64,6 +65,23 @@
 
   .topbar-right {
     flex: 0 0 auto;
+  }
+}
+
+/* The planner has no tab to name it, so its title outranks the vault name. */
+@media (max-width: 480px) {
+  .topbar:has(.topbar-title) .topbar-vault {
+    display: none;
+  }
+
+  .topbar:has(.topbar-title) .topbar-side:first-child {
+    flex: none;
+  }
+
+  .topbar-title {
+    max-width: none;
+    white-space: normal;
+    text-wrap: balance;
   }
 }
 

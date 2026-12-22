@@ -10,13 +10,25 @@ const MODES: { id: ViewMode; label: string; icon: typeof Code }[] = [
   { id: 'read', label: 'Reading', icon: BookOpen },
 ]
 
+// "Saved" means the disk has this revision; a dirty document is only "Saving…"
+// while a write runs, so a paused or failed one never claims progress.
+function saveLabel(): string {
+  const doc = activeDocument()
+  if (!doc) return ''
+  const status = state.saveStatus[doc.path]
+  if (status === 'saving') return 'Saving…'
+  if (doc.conflict) return 'Conflict'
+  if (doc.revision === doc.savedRevision) return 'Saved'
+  return status === 'failed' ? 'Save failed' : 'Unsaved'
+}
+
 export const StatusBar: Component = () => {
   const { path, content } = createDebouncedDocument()
   return (
     <footer class='statusbar'>
       <div class='sb-section'>
         <Show when={!state.active}>
-          <span class='sb-item'>Paused — active in another tab</span>
+          <span class='sb-item sb-paused'>Paused — active in another tab</span>
         </Show>
         <Show when={!state.index.done}>
           <span class='sb-item sb-indexing'>
@@ -24,7 +36,7 @@ export const StatusBar: Component = () => {
           </span>
         </Show>
         <Show when={state.index.done && state.index.total > 0}>
-          <span class='sb-item'>{state.index.total} notes</span>
+          <span class='sb-item sb-count'>{state.index.total} notes</span>
         </Show>
       </div>
       <Show when={activeDocument()}>
@@ -34,8 +46,13 @@ export const StatusBar: Component = () => {
               {content().trim().match(/\S+/g)?.length ?? 0} words
             </span>
           </Show>
-          <span class='sb-item sb-save'>
-            {activeDocument()?.revision !== activeDocument()?.savedRevision ? 'Saving…' : 'Saved'}
+          <span
+            class={[
+              'sb-item sb-save',
+              { 'sb-save-problem': saveLabel() === 'Save failed' || saveLabel() === 'Conflict' },
+            ]}
+          >
+            {saveLabel()}
           </span>
           <Show when={path()}>
             <div class='sb-modes' role='toolbar' aria-label='View mode'>

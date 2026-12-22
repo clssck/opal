@@ -8,18 +8,19 @@ import { resolveLink } from '../src/metadata/resolve'
 import { taskStatusMenuTarget } from '../src/taskStatusMenu'
 import { openableFilesForTree, resolveIndexForTree } from '../src/tree'
 import type { FileStat } from '../src/types'
-import type {
-  BinaryWriteData,
-  DiscoveryEvent,
-  MoveJournalV1,
-  MoveOptions,
-  MoveRecoveryAction,
-  MoveRecoveryEvidence,
-  MoveResult,
-  ReadBinaryResult,
-  ReadResult,
-  VaultAdapter,
-  VaultKind,
+import {
+  ConflictError,
+  type BinaryWriteData,
+  type DiscoveryEvent,
+  type MoveJournalV1,
+  type MoveOptions,
+  type MoveRecoveryAction,
+  type MoveRecoveryEvidence,
+  type MoveResult,
+  type ReadBinaryResult,
+  type ReadResult,
+  type VaultAdapter,
+  type VaultKind,
 } from '../src/vault/adapter'
 import { DEMO_NOTES, DEMO_VAULT_DIR, DEMO_VAULT_ID } from '../src/vault/demo'
 import { HandleAdapter } from '../src/vault/handleAdapter'
@@ -1378,6 +1379,53 @@ describe('persisted workspace continuity store', () => {
     expect(state.session?.drafts['note.md']?.content).toBe('newer edit')
     expect(activeDocument()?.content).toBe('newer edit')
     expect(activeDocument()?.revision).toBeGreaterThan(activeDocument()?.savedRevision ?? 0)
+  })
+
+  it('reports a write as saving only while it runs, and a rejected write as failed', async () => {
+    const adapter = await emptyVault('save-status')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md', { preview: false })
+    setDocContent('note.md', 'edit')
+    flush()
+    expect(state.saveStatus['note.md']).toBeUndefined()
+
+    adapter.writeError = new Error('disk full')
+    expect(await save('note.md')).toBe(false)
+    flush()
+    expect(state.saveStatus['note.md']).toBe('failed')
+
+    adapter.writeError = null
+    adapter.deferNextWrite()
+    const saving = save('note.md')
+    await adapter.writeStarted
+    flush()
+    expect(state.saveStatus['note.md']).toBe('saving')
+    adapter.resolveWrite(statFor('edit', 2))
+    expect(await saving).toBe(true)
+    flush()
+    expect(state.saveStatus['note.md']).toBeUndefined()
+  })
+
+  it('leaves a save conflict to the conflict state and drops status with its vault', async () => {
+    const adapter = await emptyVault('save-status-conflict')
+    adapter.files.set('note.md', { content: 'disk', stat: statFor('disk', 1) })
+    adapter.files.set('other.md', { content: 'disk', stat: statFor('disk', 1) })
+    await openFile('note.md', { preview: false })
+    setDocContent('note.md', 'edit')
+
+    adapter.writeError = new ConflictError('note.md', statFor('disk', 1))
+    expect(await save('note.md')).toBe(false)
+    flush()
+    expect(state.saveStatus['note.md']).toBeUndefined()
+    expect(activeDocument()?.conflict?.kind).toBe('external-change')
+
+    await openFile('other.md', { preview: false })
+    setDocContent('other.md', 'edit')
+    adapter.writeError = new Error('disk full')
+    expect(await save('other.md')).toBe(false)
+    await emptyVault('save-status-next')
+    flush()
+    expect(state.saveStatus).toEqual({})
   })
 
   it('recovers the next edit without a false conflict after a crash mid-save', async () => {
