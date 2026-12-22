@@ -1,0 +1,118 @@
+.opal-task-query {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  padding-block: 0.375em;
+}
+
+.opal-task-query :is(.opq-tools, .opq-item) {
+  display: flex;
+  gap: 0.5em;
+  align-items: baseline;
+}
+.opal-task-query .opq-tools {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 0.25em;
+  border-bottom: 1px solid var(--op-line);
+}
+.opal-task-query input.opq-search {
+  height: 28px;
+  max-width: 100%;
+  width: min(15em, 70%);
+  padding: 2px 6px;
+  background: var(--op-panel);
+  color: var(--op-text);
+  border: 1px solid var(--op-line);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.875em;
+}
+.opal-task-query .opq-columns {
+  display: flex;
+  overflow-x: auto;
+  padding-block: 0.5em;
+  gap: 0.875em;
+}
+.opal-task-query .opq-column {
+  flex: 1 0 min(18em, 90%);
+  padding-inline: 0.625em;
+  border: 1px solid var(--op-line);
+  border-radius: 6px;
+}
+.opal-task-query .opq-heading {
+  display: block;
+  margin-block: 0.6em 0.25em;
+}
+.opal-task-query ul.opq-list {
+  padding: 0;
+  margin: 0.4em 0;
+  list-style: none;
+}
+.opal-task-query li.opq-item {
+  margin: 0;
+  padding: 0.2em 0;
+}
+.opal-task-query li.opq-bullet {
+  list-style: disc;
+}
+.opal-task-query input.opq-checkbox {
+  margin: 0;
+  flex: none;
+  accent-color: var(--op-accent);
+  cursor: pointer;
+  align-self: flex-start;
+  margin-block-start: 0.26em;
+}
+.opal-task-query .opq-content {
+  flex: 1;
+  min-width: 0;
+}
+.opal-task-query :is(.opq-meta, .opq-count, .opq-message) {
+  color: var(--op-muted);
+  font-size: 0.875em;
+}
+.opal-task-query .opq-meta {
+  display: inline-block;
+  margin-inline: 0.25em;
+}
+.opal-task-query :is(.opq-error, .is-overdue) {
+  color: var(--op-danger);
+}
+.opal-task-query button.opq-action {
+  height: auto;
+  min-height: 24px;
+  border: none;
+  padding: 2px 5px;
+  margin: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.875em;
+  background: transparent;
+  box-shadow: none;
+  color: var(--op-muted);
+  white-space: normal;
+  text-align: start;
+  cursor: pointer;
+}
+.opal-task-query button.opq-action:hover {
+  background: var(--op-hover);
+  color: var(--op-text);
+}
+.opal-task-query button.opq-link {
+  display: inline;
+  color: var(--link-color, var(--link, LinkText));
+}
+.opal-task-query .opq-explain {
+  white-space: pre-wrap;
+}
+@media print {
+  .opal-task-query .opq-columns {
+    display: block;
+    overflow: visible;
+  }
+  .opal-task-query .opq-item {
+    page-break-inside: avoid;
+  }
+}

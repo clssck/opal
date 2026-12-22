@@ -1,0 +1,15 @@
+{
+  "name": "@opal/canvas-recognize",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./beautify": "./src/beautify.ts",
+    "./recognize": "./src/recognize.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bun check"
+  }
+}

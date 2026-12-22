@@ -1,0 +1,190 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://mewdraw.example/schema/mewdraw.schema.json",
+  "title": "Mewdraw file (.mewdraw)",
+  "description": "A Mewdraw board as YAML. `elements`, `connectors`, `assets`, `slides` and `meta` are the source of truth; `graph`, `layout` and `meaning` are derived by the writer and ignored by the reader. Only `mewdraw` is required; every other field is optional and its default applies when it is missing. Unknown keys inside an element or connector are kept as passthrough (the reader warns); unknown top-level keys are ignored with a warning.",
+  "type": "object",
+  "required": ["mewdraw"],
+  "properties": {
+    "mewdraw": { "const": 1, "description": "REQUIRED. Format version. Always the number 1." },
+    "meta": { "$ref": "#/definitions/meta" },
+    "elements": { "type": "array", "default": [], "items": { "$ref": "#/definitions/element" }, "description": "Optional, default empty. Shapes, text, frames, tables, images and freehand strokes in z order (back to front) unless `z` says otherwise." },
+    "connectors": { "type": "array", "default": [], "items": { "$ref": "#/definitions/connector" }, "description": "Optional, default empty. Lines between elements." },
+    "assets": { "type": "object", "additionalProperties": { "$ref": "#/definitions/asset" }, "description": "Optional. Images by asset id, referenced from image elements." },
+    "slides": { "type": "array", "items": { "$ref": "#/definitions/slide" }, "description": "Optional. Presentation order of frames." },
+    "graph": { "type": "object", "description": "DERIVED. Before/after relations, entry and exit nodes, topological order, cycles, disconnected nodes, containment. Ignored on import." },
+    "layout": { "type": "object", "description": "DERIVED. Rows, columns, inside, overlaps and nearest neighbours. Ignored on import." },
+    "meaning": { "type": "object", "description": "DERIVED. Connector labels, notes and what they are about, frame titles, comment threads. Ignored on import." }
+  },
+  "additionalProperties": true,
+  "definitions": {
+    "number": { "type": "number" },
+    "pair": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+    "points": { "type": "array", "items": { "$ref": "#/definitions/pair" }, "minItems": 1 },
+    "meta": {
+      "type": "object",
+      "description": "Optional. Informational except `title`, `background`, `grid` and `grid_size`.",
+      "properties": {
+        "title": { "type": "string", "default": "" },
+        "units": { "const": "px" },
+        "coordinates": { "type": "string" },
+        "bounds": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "DERIVED. [x, y, width, height] of everything." },
+        "counts": { "type": "object", "description": "DERIVED." },
+        "background": { "type": "string", "default": "#ffffff", "description": "Board background colour." },
+        "grid": { "type": ["number", "null"], "default": null, "description": "Grid size in px, or null for no grid." },
+        "grid_size": { "type": "number", "description": "Size in px the grid was last used at; turning the grid back on restores it. Absent: 20." },
+        "style_defaults": { "type": "object", "description": "DERIVED. The base style every `style` mapping is a difference from." },
+        "derived": { "type": "array", "items": { "type": "string" }, "description": "DERIVED. Names of the derived sections present." }
+      }
+    },
+    "style": {
+      "type": "object",
+      "description": "Optional. Only the differences from the default style of the element's type (see docs/format.md). Unknown keys are kept as passthrough.",
+      "properties": {
+        "stroke": { "type": "string", "default": "#1e1e1e" },
+        "fill": { "type": "string", "default": "transparent" },
+        "fill_style": { "enum": ["none", "solid", "hachure", "cross-hatch", "zigzag"], "default": "none" },
+        "stroke_width": { "type": "number", "default": 2 },
+        "stroke_style": { "enum": ["solid", "dashed", "dotted"], "default": "solid" },
+        "roughness": { "enum": [0, 1, 2], "default": 1 },
+        "radius": { "type": "number", "default": 0 },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 },
+        "font": { "enum": ["hand", "sans", "mono"], "default": "hand" },
+        "font_size": { "type": "number", "default": 20 },
+        "text_color": { "type": "string", "default": "#1e1e1e" },
+        "text_align": { "enum": ["left", "center", "right"], "default": "center" },
+        "vertical_align": { "enum": ["top", "middle", "bottom"], "default": "middle" }
+      }
+    },
+    "common": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Optional. Readable id other records refer to (slug of the label plus a short suffix). Default: the `uid`, else a generated id. Connectors may also refer to an element by its unique label." },
+        "uid": { "type": "string", "description": "Optional. The real element id. Default: the `id`, else generated." },
+        "z": { "type": "number", "description": "Optional. Stacking position over elements and connectors together, lowest at the back. Default: file order, elements first, then connectors." },
+        "frame": { "type": "string", "description": "Optional. Id of the frame this belongs to." },
+        "groups": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Optional. Group names, innermost first." },
+        "locked": { "type": "boolean", "default": false },
+        "link": { "type": "string", "description": "Optional. URL or board link." },
+        "version": { "type": "number", "default": 1, "description": "Optional. Edit counter." },
+        "intent": { "type": "string", "default": "", "description": "Optional. Why this exists, in the author's words. Kept as written; never overwritten by derived text." },
+        "style": { "$ref": "#/definitions/style" },
+        "data": { "type": "object", "description": "Optional. Free-form data kept as is." },
+        "label": { "type": "string", "description": "Optional. Text shown on the element." },
+        "label_position": { "enum": ["center", "below", "above"], "description": "Optional. Default: center (below for images)." },
+        "angle": { "type": "number", "default": 0, "description": "Optional. Radians, clockwise, about the centre of the box." }
+      }
+    },
+    "element": {
+      "allOf": [
+        { "$ref": "#/definitions/common" },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "enum": ["shape", "text", "frame", "table", "image", "freedraw"], "description": "REQUIRED." },
+            "shape": { "enum": ["rectangle", "ellipse", "diamond", "triangle", "parallelogram", "hexagon", "cylinder", "document", "cloud", "note"], "default": "rectangle", "description": "Shapes only. `note` is a sticky note." },
+            "text": { "type": "string", "description": "Text elements. REQUIRED for type text unless `label` is given." },
+            "auto_size": { "type": "boolean", "default": true, "description": "Text elements. False wraps the text to the width of `size`." },
+            "name": { "type": "string", "description": "Frames: the section title (default empty). Tables: the table name, REQUIRED unless `label` is given." },
+            "schema": { "type": "string", "description": "Tables. Database schema name." },
+            "columns": { "type": "array", "default": [], "items": { "$ref": "#/definitions/column" }, "description": "Tables. Rows of the table." },
+            "asset": { "type": "string", "description": "Images. REQUIRED: a key of `assets`." },
+            "icon": { "type": "string", "description": "DERIVED. Icon pack and key of an image that came from an icon pack." },
+            "at": { "$ref": "#/definitions/pair", "description": "Optional. [x, y] of the top-left corner of the box before rotation. Missing: the element is placed automatically." },
+            "size": { "$ref": "#/definitions/pair", "description": "Optional. [width, height]. Missing: a default for the type (shape 160x80, note 160x160, table 240 wide, image 96 wide, text fitted to its words, frame wraps its members)." },
+            "points": { "$ref": "#/definitions/points", "description": "Freedraw. REQUIRED: absolute [x, y] points of the stroke." },
+            "pressures": { "type": "array", "items": { "type": "number" }, "default": [], "description": "Freedraw. Pen pressure per point." }
+          },
+          "allOf": [
+            { "if": { "properties": { "type": { "const": "text" } } }, "then": { "anyOf": [{ "required": ["text"] }, { "required": ["label"] }] } },
+            { "if": { "properties": { "type": { "const": "table" } } }, "then": { "anyOf": [{ "required": ["name"] }, { "required": ["label"] }] } },
+            { "if": { "properties": { "type": { "const": "image" } } }, "then": { "required": ["asset"] } },
+            { "if": { "properties": { "type": { "const": "freedraw" } } }, "then": { "required": ["points"] } }
+          ]
+        }
+      ]
+    },
+    "column": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "description": "REQUIRED." },
+        "data_type": { "type": "string" },
+        "key": { "enum": ["pk", "fk", "pk-fk"] },
+        "nullable": { "type": "boolean" },
+        "note": { "type": "string" }
+      }
+    },
+    "endpoint": {
+      "description": "Where a connector attaches: an element id (or unique label), or a mapping.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "required": ["element"],
+          "properties": {
+            "element": { "type": "string", "description": "REQUIRED. Id (or unique label) of the element." },
+            "side": { "enum": ["top", "right", "bottom", "left", "center"], "description": "Optional. With no `anchor`, attach at the middle of this side. Written by the writer as a derived fact; ignored when `anchor` is present." },
+            "anchor": { "oneOf": [{ "$ref": "#/definitions/pair" }, { "const": "floating" }], "description": "Optional. Fixed attachment as fractions [0..1, 0..1] of the element's box (before rotation); `floating` (or nothing, when `side` is also absent) lets the end slide to where the line meets the outline." },
+            "gap": { "type": "number", "default": 4, "description": "Optional. Distance between the line end and the element's outline." },
+            "point": { "$ref": "#/definitions/pair", "description": "DERIVED. The attach point in board coordinates." },
+            "row": { "type": "string", "description": "DERIVED. Table column the end attaches to." }
+          }
+        }
+      ]
+    },
+    "connector": {
+      "allOf": [
+        { "$ref": "#/definitions/common" },
+        {
+          "type": "object",
+          "anyOf": [{ "required": ["from", "to"] }, { "required": ["route"] }],
+          "properties": {
+            "from": { "$ref": "#/definitions/endpoint" },
+            "to": { "$ref": "#/definitions/endpoint" },
+            "routing": { "enum": ["straight", "elbow", "curved"], "description": "Optional. Default: elbow, or straight when `route` is given." },
+            "route": { "type": "array", "items": { "$ref": "#/definitions/pair" }, "minItems": 2, "description": "Optional when both ends are attached. Absolute waypoints from start to end; used as given. Missing: routed automatically." },
+            "start_head": { "enum": ["none", "arrow", "triangle", "triangle-outline", "dot", "circle-outline", "bar", "diamond", "diamond-outline", "one", "many", "one-only", "zero-or-one", "one-or-many", "zero-or-many"], "default": "none" },
+            "end_head": { "enum": ["none", "arrow", "triangle", "triangle-outline", "dot", "circle-outline", "bar", "diamond", "diamond-outline", "one", "many", "one-only", "zero-or-one", "one-or-many", "zero-or-many"], "default": "arrow" },
+            "direction": { "enum": ["forward", "backward", "both", "none", "relation"], "description": "DERIVED from the heads." },
+            "label_at": { "$ref": "#/definitions/pair", "description": "DERIVED. Where the label sits." },
+            "dashed": { "type": "boolean", "description": "DERIVED. True when the line is dashed or dotted." }
+          }
+        }
+      ]
+    },
+    "asset": {
+      "type": "object",
+      "required": ["mime"],
+      "properties": {
+        "mime": { "enum": ["image/svg+xml", "image/png", "image/jpeg", "image/webp", "image/gif"], "description": "REQUIRED." },
+        "size": { "$ref": "#/definitions/pair", "default": [0, 0], "description": "Optional. Intrinsic [width, height] in pixels." },
+        "data": { "type": "string", "description": "SVG markup, or a data: URL for bitmaps. Needed unless `src` and `hash` are given." },
+        "src": { "type": "string" },
+        "hash": { "type": "string" },
+        "icon": { "type": "object", "required": ["key", "pack", "license"], "properties": { "key": { "type": "string" }, "pack": { "type": "string" }, "license": { "type": "string" } } }
+      },
+      "anyOf": [{ "required": ["data"] }, { "required": ["src", "hash"] }]
+    },
+    "slide": {
+      "type": "object",
+      "required": ["frame"],
+      "properties": {
+        "frame": { "type": "string", "description": "REQUIRED. Id of the frame this slide shows." },
+        "notes": { "type": "string", "description": "Optional. Speaker notes." },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["show"],
+            "properties": {
+              "show": { "type": "array", "items": { "type": "string" }, "description": "REQUIRED. Ids revealed at this step." },
+              "effect": { "enum": ["fade", "appear"], "default": "fade" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

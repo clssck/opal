@@ -1,0 +1,465 @@
+@import '@opal/canvas-ui/styles.css';
+@import '@opal/core/dataview/calendar.css';
+@import '@opal/core/planner.css';
+@import '@opal/core/template-ui.css';
+@import './.cache/brands.css';
+
+.opal-focus {
+  display: grid;
+  gap: var(--size-4-3);
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--font-ui-small);
+}
+
+.opal-focus time,
+.opal-focus small,
+.opal-focus [role='status'] {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin: 0;
+}
+
+.opal-focus-filters {
+  display: grid;
+  gap: var(--size-4-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.opal-focus button {
+  height: auto;
+  padding: var(--size-4-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.opal-focus-filters button {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.opal-focus button[aria-pressed='true'] {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--font-semibold);
+}
+
+.opal-focus-task {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-4-1);
+}
+
+.opal-focus-task input[type='checkbox'] {
+  flex: none;
+  margin: var(--size-4-3) 0 0;
+}
+
+.opal-focus-task button {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--size-2-1);
+  justify-items: start;
+  justify-content: stretch;
+  text-align: start;
+  background: transparent;
+  box-shadow: none;
+}
+
+.opal-focus-task button:hover {
+  background: var(--background-modifier-hover);
+}
+
+.opal-focus :is(button, input):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.opal-canvas-view {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.opal-canvas-status {
+  padding: var(--size-4-4);
+}
+
+.opal-canvas-recovery {
+  width: 100%;
+  min-height: 12em;
+}
+
+.opal-diagram {
+  --pele-bg: var(--background-primary);
+  --pele-fg: var(--text-normal);
+  --pele-muted: var(--text-muted);
+  --pele-line: var(--text-normal);
+  --pele-surface: var(--background-secondary);
+  --pele-surface-alt: var(--background-primary-alt);
+  --pele-border: var(--text-muted);
+  --pele-accent: var(--interactive-accent);
+  --pele-critical: var(--text-error);
+}
+
+.opal-diagram > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.opal-diagram > p {
+  color: var(--text-error);
+}
+
+.opal-dataview {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.opal-dataview .opal-dataview-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-block: var(--size-4-1);
+}
+
+.opal-dataview-table :is(th, td) {
+  padding: var(--size-4-1) var(--size-4-2);
+  vertical-align: top;
+  text-align: start;
+  border: 1px solid var(--table-border-color);
+}
+
+/* Keep even columns from inheriting the host's body striping on the header. */
+.opal-dataview .opal-dataview-table thead tr > th {
+  background: var(--background-secondary);
+  font-weight: var(--font-semibold);
+}
+
+.opal-dataview button.dv-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  min-block-size: 24px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.opal-dataview button.dv-sort:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.opal-dataview button.dv-sort:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.opal-dataview .dv-sort-indicator {
+  display: inline-block;
+  inline-size: 1em;
+  text-align: center;
+  line-height: 1;
+}
+
+.opal-dataview th:is([aria-sort='ascending'], [aria-sort='descending']) .dv-sort-indicator {
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+  font-weight: var(--font-bold);
+}
+
+.opal-dataview .dv-sort-indicator::before {
+  content: '↕';
+  color: var(--text-muted);
+}
+
+.opal-dataview [aria-sort='ascending'] .dv-sort-indicator::before {
+  content: '↑';
+  color: var(--text-normal);
+}
+
+.opal-dataview [aria-sort='descending'] .dv-sort-indicator::before {
+  content: '↓';
+  color: var(--text-normal);
+}
+
+.opal-dataview :is(ul, p) {
+  margin-block: var(--size-4-1);
+}
+
+.opal-dataview li {
+  overflow-wrap: anywhere;
+}
+
+.opal-dataview .opal-dataview-tasks {
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.opal-dataview-task .opal-dataview-tasks,
+.opal-dataview-task-group .opal-dataview-task-group {
+  padding-inline-start: var(--size-4-4);
+}
+
+.opal-dataview-task-group {
+  margin-block: var(--size-4-2);
+}
+
+.opal-dataview-task-group-label {
+  font-weight: var(--font-semibold);
+}
+
+.opal-dataview-task-row {
+  display: flex;
+  gap: var(--size-4-2);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.opal-dataview-task-text {
+  min-block-size: 24px;
+  cursor: pointer;
+}
+
+.opal-dataview-task-row input {
+  flex: none;
+  margin-inline-end: 0;
+}
+
+.opal-dataview-task-row input[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.opal-dataview-task-row > a {
+  margin-inline-start: auto;
+  font-size: var(--font-smallest);
+}
+
+.opal-dataview-tasks [data-status='done'],
+.opal-dataview-tasks [data-status='cancelled'] {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.opal-dataview-status,
+.opal-dataview-null {
+  color: var(--text-muted);
+}
+
+.opal-dataview-object-key {
+  font-weight: var(--font-medium);
+}
+
+.opal-dataview progress,
+.opal-dataview-inline progress {
+  max-inline-size: 100%;
+  accent-color: var(--interactive-accent);
+}
+
+.opal-dataview-inline-field {
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+}
+
+.opal-dataview-inline-key {
+  padding-inline: var(--size-4-1);
+  border-start-start-radius: var(--radius-s);
+  border-end-start-radius: var(--radius-s);
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+
+.opal-dataview-inline-value {
+  padding-inline: var(--size-4-1);
+}
+
+.opal-dataview-live-inline {
+  cursor: text;
+}
+
+.opal-dataview-embed > img {
+  max-inline-size: min(100%, 32rem);
+  max-block-size: 16rem;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+.opal-dataview-note-embed {
+  display: inline-block;
+  max-inline-size: min(100%, 42ch);
+  vertical-align: top;
+}
+
+.opal-dataview-embed-body {
+  display: block;
+  max-block-size: 12em;
+  overflow: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.opal-dataview :is(a, input, button):focus-visible,
+.opal-dataview:focus-visible,
+.opal-dataview-inline a:focus-visible,
+.opal-dataview-reading:focus-visible,
+.opal-dataview-live-inline:focus-visible,
+.opal-dataview-embed-body:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.opal-dataview-error {
+  color: var(--text-error);
+  overflow-wrap: anywhere;
+}
+
+.opal-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-block: var(--size-4-3);
+  padding: var(--size-4-2) var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.opal-toc-link {
+  padding: 2px var(--size-4-1);
+  padding-inline-start: calc(var(--size-4-1) + var(--opal-toc-depth, 0) * var(--size-4-4));
+  border-radius: var(--radius-s);
+  color: var(--link-color);
+  font-size: 0.92em;
+  text-decoration: none;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.opal-toc-link:hover {
+  color: var(--link-color-hover);
+  background: var(--background-modifier-hover);
+  text-decoration: none;
+}
+
+.opal-toc-link:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.opal-toc-empty {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete .opal-substitution .cm-completionDetail {
+  display: inline-block;
+  max-width: min(32ch, 50vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+  font-style: normal;
+  color: var(--text-normal);
+}
+
+.cm-panels.opal-toolbar-panels {
+  flex-shrink: 0;
+  max-block-size: 35%;
+  overflow: auto;
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border);
+}
+
+.opal-editing-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-1) var(--size-4-3);
+  padding: var(--size-4-1) var(--size-4-2);
+  background: var(--background-primary);
+}
+
+.opal-toolbar-group {
+  display: flex;
+  position: relative;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-1);
+}
+
+.opal-toolbar-group + .opal-toolbar-group::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(var(--size-4-3) / -2);
+  block-size: var(--size-4-4);
+  border-inline-start: 1px solid var(--background-modifier-border);
+}
+
+.opal-editing-toolbar button.clickable-icon {
+  width: 28px;
+  height: 28px;
+  padding: var(--size-4-1);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  --icon-size: 16px;
+}
+
+.opal-editing-toolbar button[aria-pressed='true'] {
+  position: relative;
+  background: var(--background-modifier-hover);
+  color: var(--text-accent);
+}
+
+.opal-editing-toolbar button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 3px;
+  inset-inline: 7px;
+  border-block-end: 2px solid currentColor;
+  border-radius: var(--radius-s);
+  pointer-events: none;
+}
+
+.opal-editing-toolbar button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.opal-editing-toolbar button:disabled {
+  opacity: 0.45;
+}
+
+.markdown-source-view.mod-cm6 .cm-scroller.opal-zoom {
+  --font-text-size: var(--opal-note-size);
+  font-size: var(--opal-note-size);
+}
+
+.opal-snippets-input {
+  width: 100%;
+  min-height: 12em;
+  resize: vertical;
+  font-family: var(--font-monospace);
+}
+
+.opal-writing-error:not(:empty) {
+  color: var(--text-error);
+  margin-block: var(--size-4-2);
+}

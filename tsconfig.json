@@ -1,0 +1,44 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "apps/obsidian"
+    },
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/dom"
+    },
+    {
+      "path": "packages/diagrams"
+    },
+    {
+      "path": "packages/canvas/assets"
+    },
+    {
+      "path": "packages/canvas/collab"
+    },
+    {
+      "path": "packages/canvas/editor"
+    },
+    {
+      "path": "packages/canvas/formats"
+    },
+    {
+      "path": "packages/canvas/model"
+    },
+    {
+      "path": "packages/canvas/recognize"
+    },
+    {
+      "path": "packages/canvas/render"
+    },
+    {
+      "path": "packages/canvas/spec"
+    },
+    {
+      "path": "packages/canvas/ui"
+    }
+  ]
+}

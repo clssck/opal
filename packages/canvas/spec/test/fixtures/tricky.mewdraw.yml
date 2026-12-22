@@ -1,0 +1,389 @@
+mewdraw: model/v1
+title: shop
+project:
+  name: shop
+  adapter: duckdb
+  dbt_version: "1.9.0"
+  generated_at: "2026-01-02T03:04:05.000000Z"
+  catalog: true
+  extractor: "mewdraw-dbt extract.py 1"
+groups:
+  - {id: seeds, label: Seeds, order: 0}
+  - {id: sources, label: Sources, order: 0}
+  - {id: nightmare_utils/utils, label: "nightmare_utils · Utils", order: 1}
+  - {id: snapshots, label: Snapshots, order: 2}
+  - {id: staging, label: Staging, order: 3}
+  - {id: intermediate, label: Intermediate, order: 4}
+  - {id: marts, label: Marts, order: 5}
+  - {id: semantic, label: "Semantic layer", order: 6}
+  - {id: exposures, label: Exposures, order: 7}
+nodes:
+  - id: source.shop.crm.raw_customers
+    name: crm.raw_customers
+    kind: source
+    group: sources
+    package: shop
+    database: db_a
+    schema: raw
+    relation: "\"db_a\".\"raw\".\"raw_customers\""
+    description: "CRM export"
+    path: models/staging/sources.yml
+    columns:
+      - name: id
+        data_type: INTEGER
+  - id: seed.shop.odd_seed
+    name: odd_seed
+    kind: seed
+    group: seeds
+    package: shop
+    database: db_a
+    schema: main
+    path: seeds/seeds/odd_seed.sql
+    columns:
+      - name: "Order ID"
+        data_type: VARCHAR
+      - name: select
+        data_type: VARCHAR
+      - name: "null"
+        data_type: VARCHAR
+      - name: "yes"
+        data_type: VARCHAR
+      - name: "a: b"
+        data_type: VARCHAR
+      - name: "tab\there"
+        data_type: VARCHAR
+      - name: "line\nbreak"
+        data_type: VARCHAR
+      - name: "日本語"
+        data_type: VARCHAR
+      - name: "quote\"s"
+        data_type: VARCHAR
+      - name: "#hash"
+        data_type: VARCHAR
+      - name: "1e3"
+        data_type: VARCHAR
+      - name: "-dash"
+        data_type: VARCHAR
+      - name: "trailing "
+        data_type: VARCHAR
+  - id: model.nightmare_utils.util_calendar
+    name: util_calendar
+    kind: model
+    group: nightmare_utils/utils
+    package: nightmare_utils
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/utils/util_calendar.sql
+    columns:
+      - name: day
+        data_type: DATE
+  - id: snapshot.shop.customers_snapshot
+    name: customers_snapshot
+    kind: snapshot
+    group: snapshots
+    package: shop
+    database: db_a
+    schema: main
+    materialization: snapshot
+    path: models/snapshots/customers_snapshot.sql
+    columns:
+      - name: customer_id
+        data_type: INTEGER
+  - id: model.shop.customers_legacy
+    name: customers_legacy
+    kind: model
+    group: staging
+    package: shop
+    database: db_b
+    schema: legacy
+    materialization: table
+    path: models/staging/customers_legacy.sql
+    columns:
+      - name: customer_id
+        data_type: INTEGER
+        key: pk
+        nullable: false
+        tests: [unique, not_null]
+  - id: model.shop.MixedCase
+    name: MixedCase
+    kind: model
+    group: staging
+    package: shop
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/staging/MixedCase.sql
+    columns:
+      - name: CustomerID
+        data_type: INTEGER
+        key: pk
+        nullable: false
+        tests: [unique, not_null]
+      - name: Name
+        data_type: VARCHAR
+  - id: model.shop.int_ephemeral
+    name: int_ephemeral
+    kind: model
+    group: intermediate
+    package: shop
+    database: db_a
+    schema: main
+    materialization: ephemeral
+    path: models/intermediate/int_ephemeral.sql
+    columns:
+      - name: customer_id
+  - id: model.shop.customers
+    name: customers
+    kind: model
+    group: marts
+    package: shop
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/marts/customers.sql
+    columns:
+      - name: customer_id
+        data_type: INTEGER
+        key: pk
+        nullable: false
+        tests: [unique, not_null]
+      - name: name
+        data_type: VARCHAR
+  - id: model.shop.fct_contract
+    name: fct_contract
+    kind: model
+    group: marts
+    package: shop
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/marts/fct_contract.sql
+    columns:
+      - name: id
+        data_type: INTEGER
+        key: pk
+        nullable: false
+      - name: customer_id
+        data_type: INTEGER
+        key: fk
+      - name: dim_id
+        data_type: INTEGER
+        key: fk
+      - name: order_id
+        data_type: INTEGER
+        key: fk
+      - name: line_no
+        data_type: INTEGER
+        key: fk
+  - id: model.shop.order_lines
+    name: order_lines
+    kind: model
+    group: marts
+    package: shop
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/marts/order_lines.sql
+    columns:
+      - name: order_id
+        data_type: INTEGER
+        key: fk
+        tests: [relationships]
+      - name: line_no
+        data_type: INTEGER
+      - name: sku
+        data_type: VARCHAR
+        key: fk
+        tests: [relationships]
+  - id: model.shop.orders.v1
+    name: orders
+    kind: model
+    group: marts
+    package: shop
+    version: 1
+    latest_version: 2
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/marts/orders.sql
+    columns:
+      - name: order_id
+        data_type: INTEGER
+        key: pk
+        nullable: false
+        tests: [unique, not_null]
+      - name: customer_id
+        data_type: INTEGER
+  - id: model.shop.orders.v2
+    name: orders
+    kind: model
+    group: marts
+    package: shop
+    version: 2
+    latest_version: 2
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/marts/orders.sql
+    columns:
+      - name: order_id
+        data_type: INTEGER
+        key: pk
+        nullable: false
+        tests: [unique, not_null]
+      - name: customer_id
+        data_type: INTEGER
+        key: fk
+        nullable: false
+        tests: [not_null]
+      - name: placed_at
+        data_type: TIMESTAMP
+  - id: model.shop.shipments
+    name: shipments
+    kind: model
+    group: marts
+    package: shop
+    database: db_a
+    schema: main
+    materialization: table
+    path: models/marts/shipments.sql
+    columns:
+      - name: shipment_id
+        data_type: INTEGER
+      - name: order_id
+        data_type: INTEGER
+        key: pk-fk
+        tests: [relationships]
+      - name: line_no
+        data_type: INTEGER
+        key: pk
+  - id: semantic_model.shop.customers_sem
+    name: customers_sem
+    kind: semantic_model
+    group: semantic
+    package: shop
+    path: models/marts/customers.yml
+  - id: semantic_model.shop.orders_sem
+    name: orders_sem
+    kind: semantic_model
+    group: semantic
+    package: shop
+    database: db_a
+    schema: main
+    relation: "\"db_a\".\"main\".\"orders_v2\""
+    path: models/marts/orders.yml
+  - id: metric.shop.revenue
+    name: revenue
+    kind: metric
+    group: semantic
+    package: shop
+    detail: simple
+    path: models/marts/orders.yml
+  - id: exposure.shop.dashboard
+    name: dashboard
+    kind: exposure
+    group: exposures
+    package: shop
+    detail: dashboard
+    description: "Exec dashboard"
+    url: "https://bi.example/d/1"
+    path: models/exposures.yml
+edges:
+  - type: lineage
+    from: metric.shop.revenue
+    to: exposure.shop.dashboard
+  - type: lineage
+    from: model.shop.customers
+    to: model.shop.fct_contract
+  - type: lineage
+    from: model.shop.customers
+    to: model.shop.int_ephemeral
+  - type: lineage
+    from: model.shop.customers
+    to: model.shop.orders.v2
+  - type: lineage
+    from: model.shop.customers
+    to: semantic_model.shop.customers_sem
+  - type: lineage
+    from: model.shop.int_ephemeral
+    to: model.shop.order_lines
+  - type: lineage
+    from: model.shop.order_lines
+    to: model.shop.fct_contract
+  - type: lineage
+    from: model.shop.orders.v1
+    to: model.shop.orders.v2
+  - type: lineage
+    from: model.shop.orders.v2
+    to: exposure.shop.dashboard
+  - type: lineage
+    from: model.shop.orders.v2
+    to: model.shop.order_lines
+  - type: lineage
+    from: model.shop.orders.v2
+    to: semantic_model.shop.orders_sem
+  - type: lineage
+    from: semantic_model.shop.orders_sem
+    to: metric.shop.revenue
+  - type: lineage
+    from: source.shop.crm.raw_customers
+    to: model.shop.customers
+  - type: relationship
+    from: {node: model.shop.fct_contract, columns: [customer_id]}
+    to: {node: model.shop.customers, columns: [customer_id]}
+    cardinality: many-to-one
+    from_optional: true
+    to_optional: true
+    origin: constraint
+    evidence: "foreign_key constraint on model.shop.fct_contract (customer_id)"
+  - type: relationship
+    from: {node: model.shop.fct_contract, columns: [dim_id]}
+    to: {node: model.shop.customers, columns: [customer_id]}
+    cardinality: many-to-one
+    from_optional: true
+    to_optional: true
+    origin: constraint
+    evidence: "foreign_key constraint on model.shop.fct_contract (dim_id)"
+  - type: relationship
+    from: {node: model.shop.fct_contract, columns: [order_id, line_no]}
+    to: {node: model.shop.order_lines, columns: [order_id, line_no]}
+    cardinality: many-to-one
+    from_optional: true
+    to_optional: true
+    origin: constraint
+    evidence: "foreign_key constraint on model.shop.fct_contract (order_id, line_no)"
+    note: "referenced columns have no unique/primary key evidence"
+  - type: relationship
+    from: {node: model.shop.order_lines, columns: [order_id]}
+    to: {node: model.shop.orders.v2, columns: [order_id]}
+    cardinality: many-to-one
+    from_optional: true
+    to_optional: true
+    origin: dbt_test
+    evidence: test.shop.relationships.0006
+  - type: relationship
+    from: {node: model.shop.order_lines, columns: [sku]}
+    to: {node: source.shop.crm.raw_customers, columns: [id]}
+    cardinality: many-to-one
+    from_optional: true
+    to_optional: true
+    origin: dbt_test
+    evidence: test.shop.relationships.0016
+    note: "referenced columns have no unique/primary key evidence"
+  - type: relationship
+    from: {node: model.shop.orders.v2, columns: [customer_id]}
+    to: {node: model.shop.customers, columns: [customer_id]}
+    cardinality: many-to-one
+    from_optional: true
+    to_optional: false
+    origin: semantic
+    evidence: "semantic entity customer: semantic_model.shop.orders_sem (foreign) -> semantic_model.shop.customers_sem (primary/unique)"
+  - type: relationship
+    from: {node: model.shop.shipments, columns: [order_id]}
+    to: {node: model.shop.orders.v1, columns: [order_id]}
+    cardinality: many-to-one
+    from_optional: true
+    to_optional: true
+    origin: dbt_test
+    evidence: test.shop.relationships.0007

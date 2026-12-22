@@ -1,0 +1,8 @@
+Dataview 0.5.70 — https://github.com/blacksmithgu/obsidian-dataview/tree/77ab745aee787d519642a87ed8f68be12fdc4b0d/src
+MIT, Copyright (c) 2021 Michael Brenan; see LICENSE.txt.
+
+This directory retains the upstream source layout for the DQL parsers, literal
+model, functions and synchronous query operations. It omits Obsidian APIs,
+indexing, rendering and all DataviewJS execution. Opal supplies the rows and
+link resolver. Adaptations include relative imports, strict TypeScript and
+DOM-free execution, own-property field access, and prototype-free dictionaries.

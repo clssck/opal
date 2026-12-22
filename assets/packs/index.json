@@ -1,0 +1,1296 @@
+{
+  "version": 2,
+  "search": "search.91ca8e759f.json",
+  "trademarks": [
+    "Tableau is a trademark of Salesforce, Inc.",
+    "AIRBYTE and the Airbyte Logo are trademarks of Airbyte, Inc.",
+    "Microsoft, Azure and Power BI are trademarks of the Microsoft group of companies.",
+    "Postgres, PostgreSQL and the Slonik Logo are trademarks or registered trademarks of the PostgreSQL Community Association of Canada, and used with their permission.",
+    "Snowflake® and the Snowflake logo are trademarks of Snowflake Inc. Streamlit is a trademark of Snowflake Inc.",
+    "Databricks and the Databricks logo are trademarks of Databricks, Inc.",
+    "Amazon Web Services, AWS and the AWS logo are trademarks of Amazon.com, Inc. or its affiliates; Google Cloud and the Google Cloud logo are trademarks of Google LLC; Kubernetes is a trademark of The Linux Foundation.",
+    "All other product names, logos and brands are property of their respective owners. They appear only to identify the product in a diagram and imply no affiliation or endorsement."
+  ],
+  "packs": [
+    {
+      "id": "data",
+      "name": "Data Pipeline",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/clssck/mewdraw/blob/main/tools/asset-pipeline/src/data-pack/LICENSE",
+      "sourceUrl": "https://github.com/clssck/mewdraw/blob/main/tools/asset-pipeline/src/data-pack/icons.ts",
+      "attribution": "Original Mewdraw artwork for data pipelines (Snowflake object types, pipeline concepts, medallion layers), © Mewdraw contributors, MIT License. Snowflake is a trademark of Snowflake Inc.; the icons are not affiliated with or endorsed by any vendor.",
+      "count": 56,
+      "chunks": [
+        {
+          "id": "medallion-layers",
+          "file": "data/medallion-layers.3af155ee44.json",
+          "category": "Medallion layers",
+          "count": 3
+        },
+        {
+          "id": "pipeline",
+          "file": "data/pipeline.dbe51b4567.json",
+          "category": "Pipeline",
+          "count": 32
+        },
+        {
+          "id": "snowflake-objects",
+          "file": "data/snowflake-objects.02dbfce228.json",
+          "category": "Snowflake objects",
+          "count": 21
+        }
+      ]
+    },
+    {
+      "id": "vendors",
+      "name": "Data Platform Marks",
+      "license": "Per icon: Apache-2.0 for open-source tools; vendor brand terms for Snowflake, Power BI and Microsoft Purview (see the icon source)",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "sourceUrl": "https://github.com/clssck/mewdraw/blob/main/tools/asset-pipeline/src/vendors/icons.ts",
+      "attribution": "Official marks of data-platform products, copied from each project’s or vendor’s own release at a pinned commit or archive (a crop is stated on the icon); licence, source and attribution are recorded per icon. All marks are trademarks of their owners and appear only to identify the product; they imply no affiliation or endorsement.",
+      "count": 8,
+      "chunks": [
+        {
+          "id": "p01",
+          "file": "vendors/p01.6a9798371f.json",
+          "category": "dags–snow",
+          "count": 8
+        }
+      ]
+    },
+    {
+      "id": "aws",
+      "name": "AWS Architecture Icons",
+      "license": "AWS Architecture Icons terms: use in architecture diagrams permitted",
+      "licenseUrl": "https://aws.amazon.com/architecture/icons/",
+      "sourceUrl": "https://aws.amazon.com/architecture/icons/",
+      "attribution": "AWS Architecture Icons, © Amazon Web Services, Inc. or its affiliates. AWS and the AWS logo are trademarks of Amazon.com, Inc. or its affiliates. AWS permits customers and partners to use the icons to create architecture diagrams.",
+      "count": 722,
+      "chunks": [
+        {
+          "id": "analytics",
+          "file": "aws/analytics.801a2d2bd8.json",
+          "category": "Analytics",
+          "count": 20
+        },
+        {
+          "id": "analytics-resources",
+          "file": "aws/analytics-resources.3fce2d0506.json",
+          "category": "Analytics (Resources)",
+          "count": 31
+        },
+        {
+          "id": "application-integration",
+          "file": "aws/application-integration.d346dbcfe1.json",
+          "category": "Application Integration",
+          "count": 10
+        },
+        {
+          "id": "application-integration-resources",
+          "file": "aws/application-integration-resources.16fbab5526.json",
+          "category": "Application Integration (Resources)",
+          "count": 15
+        },
+        {
+          "id": "artificial-intelligence",
+          "file": "aws/artificial-intelligence.3750a8870a.json",
+          "category": "Artificial Intelligence",
+          "count": 41
+        },
+        {
+          "id": "artificial-intelligence-resources",
+          "file": "aws/artificial-intelligence-resources.b8df3f9151.json",
+          "category": "Artificial Intelligence (Resources)",
+          "count": 10
+        },
+        {
+          "id": "business-applications",
+          "file": "aws/business-applications.3a3a4dddff.json",
+          "category": "Business Applications",
+          "count": 14
+        },
+        {
+          "id": "compute",
+          "file": "aws/compute.8be490eeb4.json",
+          "category": "Compute",
+          "count": 24
+        },
+        {
+          "id": "compute-resources",
+          "file": "aws/compute-resources.d6279d7b75.json",
+          "category": "Compute (Resources)",
+          "count": 13
+        },
+        {
+          "id": "containers-resources",
+          "file": "aws/containers-resources.6936661640.json",
+          "category": "Containers (Resources)",
+          "count": 10
+        },
+        {
+          "id": "databases",
+          "file": "aws/databases.a19e9e89ae.json",
+          "category": "Databases",
+          "count": 11
+        },
+        {
+          "id": "databases-resources",
+          "file": "aws/databases-resources.d76cae536b.json",
+          "category": "Databases (Resources)",
+          "count": 39
+        },
+        {
+          "id": "developer-tools",
+          "file": "aws/developer-tools.70c88d5a5c.json",
+          "category": "Developer Tools",
+          "count": 16
+        },
+        {
+          "id": "internet-of-things",
+          "file": "aws/internet-of-things.5c43752073.json",
+          "category": "Internet of Things",
+          "count": 10
+        },
+        {
+          "id": "internet-of-things-resources",
+          "file": "aws/internet-of-things-resources.dc95374ab0.json",
+          "category": "Internet of Things (Resources)",
+          "count": 75
+        },
+        {
+          "id": "management-and-governance",
+          "file": "aws/management-and-governance.633d413266.json",
+          "category": "Management & Governance",
+          "count": 32
+        },
+        {
+          "id": "management-and-governance-resources",
+          "file": "aws/management-and-governance-resources.28435f4270.json",
+          "category": "Management & Governance (Resources)",
+          "count": 41
+        },
+        {
+          "id": "media-services",
+          "file": "aws/media-services.b6ac54fc7a.json",
+          "category": "Media Services",
+          "count": 19
+        },
+        {
+          "id": "migration-and-modernization-resources",
+          "file": "aws/migration-and-modernization-resources.5f4e60600f.json",
+          "category": "Migration & Modernization (Resources)",
+          "count": 14
+        },
+        {
+          "id": "more",
+          "file": "aws/more.91d5fc146c.json",
+          "category": "More categories",
+          "count": 55
+        },
+        {
+          "id": "networking-and-content-delivery",
+          "file": "aws/networking-and-content-delivery.1dd28bbcfd.json",
+          "category": "Networking & Content Delivery",
+          "count": 19
+        },
+        {
+          "id": "networking-and-content-delivery-resources",
+          "file": "aws/networking-and-content-delivery-resources.c06fa2c8fa.json",
+          "category": "Networking & Content Delivery (Resources)",
+          "count": 46
+        },
+        {
+          "id": "quantum-technologies-resources",
+          "file": "aws/quantum-technologies-resources.9b1f83e76d.json",
+          "category": "Quantum Technologies (Resources)",
+          "count": 13
+        },
+        {
+          "id": "security-identity-and-compliance",
+          "file": "aws/security-identity-and-compliance.51c0e16137.json",
+          "category": "Security, Identity & Compliance",
+          "count": 28
+        },
+        {
+          "id": "security-identity-and-compliance-resources",
+          "file": "aws/security-identity-and-compliance-resources.5c15f1315c.json",
+          "category": "Security, Identity & Compliance (Resources)",
+          "count": 28
+        },
+        {
+          "id": "storage",
+          "file": "aws/storage.fef0669aa1.json",
+          "category": "Storage",
+          "count": 16
+        },
+        {
+          "id": "storage-resources",
+          "file": "aws/storage-resources.5065600c71.json",
+          "category": "Storage (Resources)",
+          "count": 72
+        }
+      ]
+    },
+    {
+      "id": "azure",
+      "name": "Azure Architecture Icons",
+      "license": "Microsoft terms: use in architectural diagrams, training materials or documentation",
+      "licenseUrl": "https://learn.microsoft.com/azure/architecture/icons/",
+      "sourceUrl": "https://learn.microsoft.com/azure/architecture/icons/",
+      "attribution": "Azure architecture icons, © Microsoft Corporation. Microsoft permits their use in architectural diagrams, training materials or documentation; all other rights reserved. Do not crop, flip, rotate or distort them.",
+      "count": 641,
+      "chunks": [
+        {
+          "id": "ai-plus-machine-learning",
+          "file": "azure/ai-plus-machine-learning.7c61849c12.json",
+          "category": "AI + Machine Learning",
+          "count": 45
+        },
+        {
+          "id": "analytics",
+          "file": "azure/analytics.05a309b05e.json",
+          "category": "Analytics",
+          "count": 15
+        },
+        {
+          "id": "compute",
+          "file": "azure/compute.1a33db675d.json",
+          "category": "Compute",
+          "count": 40
+        },
+        {
+          "id": "databases",
+          "file": "azure/databases.f34a06c1e8.json",
+          "category": "Databases",
+          "count": 26
+        },
+        {
+          "id": "devops",
+          "file": "azure/devops.6191c503f5.json",
+          "category": "Devops",
+          "count": 14
+        },
+        {
+          "id": "general-1",
+          "file": "azure/general-1.6d3423cb7a.json",
+          "category": "General",
+          "count": 48
+        },
+        {
+          "id": "general-2",
+          "file": "azure/general-2.7ee95bae68.json",
+          "category": "General",
+          "count": 47
+        },
+        {
+          "id": "hybrid-plus-multicloud",
+          "file": "azure/hybrid-plus-multicloud.e9aca4fdb7.json",
+          "category": "Hybrid + Multicloud",
+          "count": 11
+        },
+        {
+          "id": "identity",
+          "file": "azure/identity.f687b0e43e.json",
+          "category": "Identity",
+          "count": 36
+        },
+        {
+          "id": "integration",
+          "file": "azure/integration.0a6011ad8b.json",
+          "category": "Integration",
+          "count": 24
+        },
+        {
+          "id": "intune",
+          "file": "azure/intune.50f1d5bf9a.json",
+          "category": "Intune",
+          "count": 18
+        },
+        {
+          "id": "iot",
+          "file": "azure/iot.10e0e1d84e.json",
+          "category": "IoT",
+          "count": 17
+        },
+        {
+          "id": "management-plus-governance",
+          "file": "azure/management-plus-governance.8bf7e5d4c6.json",
+          "category": "Management + Governance",
+          "count": 32
+        },
+        {
+          "id": "more",
+          "file": "azure/more.a3a3b2980c.json",
+          "category": "More categories",
+          "count": 37
+        },
+        {
+          "id": "networking",
+          "file": "azure/networking.61fe19d9a7.json",
+          "category": "Networking",
+          "count": 53
+        },
+        {
+          "id": "new-icons",
+          "file": "azure/new-icons.435ee46c57.json",
+          "category": "New Icons",
+          "count": 18
+        },
+        {
+          "id": "other-1",
+          "file": "azure/other-1.3adafae1fa.json",
+          "category": "Other",
+          "count": 66
+        },
+        {
+          "id": "other-2",
+          "file": "azure/other-2.a4fdbbe97d.json",
+          "category": "Other",
+          "count": 65
+        },
+        {
+          "id": "security",
+          "file": "azure/security.ab3db41b5d.json",
+          "category": "Security",
+          "count": 13
+        },
+        {
+          "id": "storage",
+          "file": "azure/storage.b5650f170b.json",
+          "category": "Storage",
+          "count": 16
+        }
+      ]
+    },
+    {
+      "id": "gcp",
+      "name": "Google Cloud Icons",
+      "license": "Google Cloud icon library terms: official icons for architecture diagrams",
+      "licenseUrl": "https://cloud.google.com/icons",
+      "sourceUrl": "https://cloud.google.com/icons",
+      "attribution": "Google Cloud product icons, © Google LLC. Google Cloud and the Google Cloud logo are trademarks of Google LLC.",
+      "count": 44,
+      "chunks": [
+        {
+          "id": "core-products",
+          "file": "gcp/core-products.1dbd527c01.json",
+          "category": "Core products",
+          "count": 18
+        },
+        {
+          "id": "product-categories",
+          "file": "gcp/product-categories.2c34852e22.json",
+          "category": "Product categories",
+          "count": 26
+        }
+      ]
+    },
+    {
+      "id": "k8s",
+      "name": "Kubernetes Community Icons",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/kubernetes/community/blob/a620d469b204a55912856084eae1f92a299b4852/LICENSE",
+      "sourceUrl": "https://github.com/kubernetes/community/tree/a620d469b204a55912856084eae1f92a299b4852/icons",
+      "attribution": "Kubernetes community icons, © The Kubernetes Authors, licensed under Apache-2.0. Kubernetes is a trademark of The Linux Foundation.",
+      "count": 41,
+      "chunks": [
+        {
+          "id": "control-plane-components",
+          "file": "k8s/control-plane-components.2ef082f946.json",
+          "category": "Control Plane Components",
+          "count": 6
+        },
+        {
+          "id": "infrastructure-components",
+          "file": "k8s/infrastructure-components.ff8c6d833a.json",
+          "category": "Infrastructure Components",
+          "count": 4
+        },
+        {
+          "id": "resources",
+          "file": "k8s/resources.b1020a4f57.json",
+          "category": "Resources",
+          "count": 31
+        }
+      ]
+    },
+    {
+      "id": "logos",
+      "name": "SVG Logos",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://raw.githubusercontent.com/gilbarbara/logos/master/LICENSE.txt",
+      "sourceUrl": "https://github.com/gilbarbara/logos",
+      "attribution": "SVG Logos by Gil Barbara (CC0-1.0, via @iconify-json/logos). Logos remain trademarks of their respective owners and appear only to identify the product in a diagram; they imply no affiliation or endorsement. Do not recolour or distort them.",
+      "count": 2284,
+      "chunks": [
+        {
+          "id": "p01",
+          "file": "logos/p01.b97f6ce6c8.json",
+          "category": "100t–ant-",
+          "count": 64
+        },
+        {
+          "id": "p02-1",
+          "file": "logos/p02-1.98f9da8525.json",
+          "category": "anth–asan",
+          "count": 32
+        },
+        {
+          "id": "p02-2",
+          "file": "logos/p02-2.1da75d7982.json",
+          "category": "anth–asan",
+          "count": 32
+        },
+        {
+          "id": "p03",
+          "file": "logos/p03.a6430b17cf.json",
+          "category": "asan–aws-",
+          "count": 64
+        },
+        {
+          "id": "p04",
+          "file": "logos/p04.1fc6302b13.json",
+          "category": "aws-–blit",
+          "count": 64
+        },
+        {
+          "id": "p05",
+          "file": "logos/p05.144493bbba.json",
+          "category": "blit–caff",
+          "count": 64
+        },
+        {
+          "id": "p06",
+          "file": "logos/p06.05597e0a20.json",
+          "category": "cake–clou",
+          "count": 64
+        },
+        {
+          "id": "p07",
+          "file": "logos/p07.1ca3d491e9.json",
+          "category": "clou–cond",
+          "count": 64
+        },
+        {
+          "id": "p08",
+          "file": "logos/p08.042b442348.json",
+          "category": "conf–dat",
+          "count": 64
+        },
+        {
+          "id": "p09",
+          "file": "logos/p09.e87c5d887d.json",
+          "category": "data–dock",
+          "count": 64
+        },
+        {
+          "id": "p10",
+          "file": "logos/p10.ee91fedc82.json",
+          "category": "dock–elm",
+          "count": 64
+        },
+        {
+          "id": "p11-1",
+          "file": "logos/p11-1.370f234936.json",
+          "category": "elm-–fetc",
+          "count": 32
+        },
+        {
+          "id": "p11-2",
+          "file": "logos/p11-2.edd6427cc7.json",
+          "category": "elm-–fetc",
+          "count": 32
+        },
+        {
+          "id": "p12",
+          "file": "logos/p12.c732717e89.json",
+          "category": "ffmp–gana",
+          "count": 64
+        },
+        {
+          "id": "p13-1",
+          "file": "logos/p13-1.9810e0821e.json",
+          "category": "gats–goog",
+          "count": 32
+        },
+        {
+          "id": "p13-2",
+          "file": "logos/p13-2.1fdcad3837.json",
+          "category": "gats–goog",
+          "count": 32
+        },
+        {
+          "id": "p14",
+          "file": "logos/p14.3b29acefb2.json",
+          "category": "goog–grid",
+          "count": 64
+        },
+        {
+          "id": "p15-1",
+          "file": "logos/p15-1.f5f4d34ffb.json",
+          "category": "grok–hipc",
+          "count": 32
+        },
+        {
+          "id": "p15-2",
+          "file": "logos/p15-2.a2ed69e14b.json",
+          "category": "grok–hipc",
+          "count": 32
+        },
+        {
+          "id": "p16-1",
+          "file": "logos/p16-1.bbbe2a2b87.json",
+          "category": "hipe–inte",
+          "count": 32
+        },
+        {
+          "id": "p16-2",
+          "file": "logos/p16-2.fb8792d8ba.json",
+          "category": "hipe–inte",
+          "count": 32
+        },
+        {
+          "id": "p17",
+          "file": "logos/p17.13dbced51f.json",
+          "category": "invi–keyc",
+          "count": 64
+        },
+        {
+          "id": "p18",
+          "file": "logos/p18.6b96149c1a.json",
+          "category": "keyd–lexi",
+          "count": 64
+        },
+        {
+          "id": "p19-1",
+          "file": "logos/p19-1.5b9197f8e6.json",
+          "category": "libr–mand",
+          "count": 32
+        },
+        {
+          "id": "p19-2",
+          "file": "logos/p19-2.2f587d3020.json",
+          "category": "libr–mand",
+          "count": 32
+        },
+        {
+          "id": "p20-1",
+          "file": "logos/p20-1.68ff4c89bb.json",
+          "category": "mani–micr",
+          "count": 32
+        },
+        {
+          "id": "p20-2",
+          "file": "logos/p20-2.5a26437b0c.json",
+          "category": "mani–micr",
+          "count": 32
+        },
+        {
+          "id": "p21",
+          "file": "logos/p21.ed0681dcb6.json",
+          "category": "micr–mozi",
+          "count": 64
+        },
+        {
+          "id": "p22",
+          "file": "logos/p22.0f7cac66d0.json",
+          "category": "mpar–noti",
+          "count": 64
+        },
+        {
+          "id": "p23",
+          "file": "logos/p23.8961ace360.json",
+          "category": "now–open",
+          "count": 64
+        },
+        {
+          "id": "p24",
+          "file": "logos/p24.729142e925.json",
+          "category": "oper–php",
+          "count": 64
+        },
+        {
+          "id": "p25",
+          "file": "logos/p25.e02df35ab3.json",
+          "category": "php-–prod",
+          "count": 64
+        },
+        {
+          "id": "p26",
+          "file": "logos/p26.b2e1ffe6b0.json",
+          "category": "prod–raph",
+          "count": 64
+        },
+        {
+          "id": "p27",
+          "file": "logos/p27.ee08d276a8.json",
+          "category": "rasp–rock",
+          "count": 64
+        },
+        {
+          "id": "p28",
+          "file": "logos/p28.1aaf71c219.json",
+          "category": "rock–senc",
+          "count": 64
+        },
+        {
+          "id": "p29",
+          "file": "logos/p29.f1a26a80d4.json",
+          "category": "send–sour",
+          "count": 64
+        },
+        {
+          "id": "p30",
+          "file": "logos/p30.fb72d33009.json",
+          "category": "sour–stra",
+          "count": 64
+        },
+        {
+          "id": "p31-1",
+          "file": "logos/p31-1.fa8364aef4.json",
+          "category": "stre–team",
+          "count": 32
+        },
+        {
+          "id": "p31-2",
+          "file": "logos/p31-2.7e178f382f.json",
+          "category": "stre–team",
+          "count": 32
+        },
+        {
+          "id": "p32-1",
+          "file": "logos/p32-1.b99f521596.json",
+          "category": "team–tupl",
+          "count": 32
+        },
+        {
+          "id": "p32-2",
+          "file": "logos/p32-2.37fc14572b.json",
+          "category": "team–tupl",
+          "count": 32
+        },
+        {
+          "id": "p33",
+          "file": "logos/p33.60cd692479.json",
+          "category": "turb–vect",
+          "count": 64
+        },
+        {
+          "id": "p34",
+          "file": "logos/p34.e037b7b240.json",
+          "category": "vect–weba",
+          "count": 64
+        },
+        {
+          "id": "p35-1",
+          "file": "logos/p35-1.f16d8d9a9c.json",
+          "category": "webc–xray",
+          "count": 32
+        },
+        {
+          "id": "p35-2",
+          "file": "logos/p35-2.3f7d2b4589.json",
+          "category": "webc–xray",
+          "count": 32
+        },
+        {
+          "id": "p36",
+          "file": "logos/p36.8d35ba98a5.json",
+          "category": "xsta–zwav",
+          "count": 44
+        }
+      ]
+    },
+    {
+      "id": "simple-icons",
+      "name": "Simple Icons",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md",
+      "sourceUrl": "https://github.com/simple-icons/simple-icons",
+      "attribution": "Simple Icons by the Simple Icons Collaborators (CC0-1.0, via @iconify-json/simple-icons). CC0 covers the files, not the brands: marks remain trademarks of their respective owners and appear only to identify the product; they imply no affiliation or endorsement. Icons that Simple Icons has removed are not included.",
+      "count": 3461,
+      "chunks": [
+        {
+          "id": "p01",
+          "file": "simple-icons/p01.d9899f541a.json",
+          "category": "1001–aib",
+          "count": 63
+        },
+        {
+          "id": "p02",
+          "file": "simple-icons/p02.feab477bd1.json",
+          "category": "aidu–andr",
+          "count": 63
+        },
+        {
+          "id": "p03",
+          "file": "simple-icons/p03.c015633c37.json",
+          "category": "angu–appl",
+          "count": 63
+        },
+        {
+          "id": "p04",
+          "file": "simple-icons/p04.e74645087d.json",
+          "category": "appl–aute",
+          "count": 63
+        },
+        {
+          "id": "p05",
+          "file": "simple-icons/p05.580dcd1f50.json",
+          "category": "auth–beha",
+          "count": 63
+        },
+        {
+          "id": "p06",
+          "file": "simple-icons/p06.49eb583e18.json",
+          "category": "beij–book",
+          "count": 63
+        },
+        {
+          "id": "p07",
+          "file": "simple-icons/p07.836a4ef463.json",
+          "category": "book–cair",
+          "count": 63
+        },
+        {
+          "id": "p08",
+          "file": "simple-icons/p08.6ff1ba8add.json",
+          "category": "cair–chro",
+          "count": 63
+        },
+        {
+          "id": "p09",
+          "file": "simple-icons/p09.83ad2c62d1.json",
+          "category": "chry–code",
+          "count": 63
+        },
+        {
+          "id": "p10",
+          "file": "simple-icons/p10.f0bff7cfd9.json",
+          "category": "code–coop",
+          "count": 63
+        },
+        {
+          "id": "p11",
+          "file": "simple-icons/p11.2b038d29a0.json",
+          "category": "copa–dark",
+          "count": 63
+        },
+        {
+          "id": "p12",
+          "file": "simple-icons/p12.bb4cb4555e.json",
+          "category": "dart–devu",
+          "count": 63
+        },
+        {
+          "id": "p13",
+          "file": "simple-icons/p13.bc42b9812d.json",
+          "category": "dgra–dts",
+          "count": 63
+        },
+        {
+          "id": "p14",
+          "file": "simple-icons/p14.173cf90345.json",
+          "category": "dtub–emba",
+          "count": 63
+        },
+        {
+          "id": "p15",
+          "file": "simple-icons/p15.c2e421a211.json",
+          "category": "embe–fand",
+          "count": 63
+        },
+        {
+          "id": "p16",
+          "file": "simple-icons/p16.e0974ce059.json",
+          "category": "fanf–floo",
+          "count": 63
+        },
+        {
+          "id": "p17",
+          "file": "simple-icons/p17.3f0dc828a3.json",
+          "category": "flow–fuji",
+          "count": 63
+        },
+        {
+          "id": "p18",
+          "file": "simple-icons/p18.b19122dbe7.json",
+          "category": "fura–glea",
+          "count": 63
+        },
+        {
+          "id": "p19",
+          "file": "simple-icons/p19.39808f5b7d.json",
+          "category": "glid–goog",
+          "count": 63
+        },
+        {
+          "id": "p20",
+          "file": "simple-icons/p20.08da80de40.json",
+          "category": "goog–gute",
+          "count": 63
+        },
+        {
+          "id": "p21",
+          "file": "simple-icons/p21.41f93e4a85.json",
+          "category": "h2da–hilt",
+          "count": 63
+        },
+        {
+          "id": "p22",
+          "file": "simple-icons/p22.a5e29bb702.json",
+          "category": "hilt–icon",
+          "count": 63
+        },
+        {
+          "id": "p23",
+          "file": "simple-icons/p23.11b66ee3f3.json",
+          "category": "icon–inte",
+          "count": 63
+        },
+        {
+          "id": "p24",
+          "file": "simple-icons/p24.c455d1fc24.json",
+          "category": "inte–json",
+          "count": 63
+        },
+        {
+          "id": "p25",
+          "file": "simple-icons/p25.590ccc42f8.json",
+          "category": "jsr–kirb",
+          "count": 63
+        },
+        {
+          "id": "p26",
+          "file": "simple-icons/p26.541784bcb0.json",
+          "category": "kit–laun",
+          "count": 63
+        },
+        {
+          "id": "p27",
+          "file": "simple-icons/p27.30b0566f57.json",
+          "category": "laza–linu",
+          "count": 63
+        },
+        {
+          "id": "p28",
+          "file": "simple-icons/p28.7dc0618632.json",
+          "category": "linu–mail",
+          "count": 63
+        },
+        {
+          "id": "p29",
+          "file": "simple-icons/p29.612c6d4893.json",
+          "category": "mail–meet",
+          "count": 63
+        },
+        {
+          "id": "p30",
+          "file": "simple-icons/p30.9e82689084.json",
+          "category": "mega–mode",
+          "count": 63
+        },
+        {
+          "id": "p31",
+          "file": "simple-icons/p31.c2aa3f131b.json",
+          "category": "modi–nati",
+          "count": 63
+        },
+        {
+          "id": "p32",
+          "file": "simple-icons/p32.c27480c25d.json",
+          "category": "nati–nixo",
+          "count": 63
+        },
+        {
+          "id": "p33",
+          "file": "simple-icons/p33.6c6ac8fb35.json",
+          "category": "noba–odys",
+          "count": 63
+        },
+        {
+          "id": "p34",
+          "file": "simple-icons/p34.8b90576b36.json",
+          "category": "ohde–oppo",
+          "count": 63
+        },
+        {
+          "id": "p35",
+          "file": "simple-icons/p35.cb2013f120.json",
+          "category": "opsg–payb",
+          "count": 63
+        },
+        {
+          "id": "p36",
+          "file": "simple-icons/p36.bc88bdf0e5.json",
+          "category": "payc–pipe",
+          "count": 63
+        },
+        {
+          "id": "p37",
+          "file": "simple-icons/p37.14911d3ba8.json",
+          "category": "pipe–post",
+          "count": 63
+        },
+        {
+          "id": "p38",
+          "file": "simple-icons/p38.9d4e8d511f.json",
+          "category": "post–pwa",
+          "count": 63
+        },
+        {
+          "id": "p39",
+          "file": "simple-icons/p39.12a8b9275f.json",
+          "category": "pych–rads",
+          "count": 63
+        },
+        {
+          "id": "p40",
+          "file": "simple-icons/p40.197cae571d.json",
+          "category": "rail–rend",
+          "count": 63
+        },
+        {
+          "id": "p41",
+          "file": "simple-icons/p41.0752c3cd0d.json",
+          "category": "reno–ros",
+          "count": 63
+        },
+        {
+          "id": "p42",
+          "file": "simple-icons/p42.5878c24de0.json",
+          "category": "ross–scil",
+          "count": 63
+        },
+        {
+          "id": "p43",
+          "file": "simple-icons/p43.9930cc50c4.json",
+          "category": "scip–side",
+          "count": 63
+        },
+        {
+          "id": "p44",
+          "file": "simple-icons/p44.d0fb7ad71e.json",
+          "category": "side–sona",
+          "count": 63
+        },
+        {
+          "id": "p45",
+          "file": "simple-icons/p45.0ddede42fc.json",
+          "category": "sona–stad",
+          "count": 63
+        },
+        {
+          "id": "p46",
+          "file": "simple-icons/p46.a5b5a11622.json",
+          "category": "staf–supe",
+          "count": 63
+        },
+        {
+          "id": "p47",
+          "file": "simple-icons/p47.0cb211e0cb.json",
+          "category": "supe–ted",
+          "count": 63
+        },
+        {
+          "id": "p48",
+          "file": "simple-icons/p48.803a001995.json",
+          "category": "teep–tida",
+          "count": 63
+        },
+        {
+          "id": "p49",
+          "file": "simple-icons/p49.4646f03986.json",
+          "category": "tidb–tric",
+          "count": 63
+        },
+        {
+          "id": "p50",
+          "file": "simple-icons/p50.7ccb9e31b4.json",
+          "category": "tril–uml",
+          "count": 63
+        },
+        {
+          "id": "p51",
+          "file": "simple-icons/p51.7446a3d1ea.json",
+          "category": "unac–veri",
+          "count": 63
+        },
+        {
+          "id": "p52",
+          "file": "simple-icons/p52.a9fee43f68.json",
+          "category": "vesp–walk",
+          "count": 63
+        },
+        {
+          "id": "p53",
+          "file": "simple-icons/p53.a0fa2406e6.json",
+          "category": "wall–wine",
+          "count": 63
+        },
+        {
+          "id": "p54",
+          "file": "simple-icons/p54.dc3fb315af.json",
+          "category": "wipr–youh",
+          "count": 63
+        },
+        {
+          "id": "p55",
+          "file": "simple-icons/p55.3f35dabb4f.json",
+          "category": "yout–zyte",
+          "count": 59
+        }
+      ]
+    },
+    {
+      "id": "lucide",
+      "name": "Lucide",
+      "license": "ISC",
+      "licenseUrl": "https://github.com/lucide-icons/lucide/blob/main/LICENSE",
+      "sourceUrl": "https://github.com/lucide-icons/lucide",
+      "attribution": "Lucide icons, © Lucide Contributors, licensed under the ISC License (via @iconify-json/lucide).",
+      "count": 2178,
+      "chunks": [
+        {
+          "id": "p01",
+          "file": "lucide/p01.5923c8f63c.json",
+          "category": "a-ar–arro",
+          "count": 63
+        },
+        {
+          "id": "p02",
+          "file": "lucide/p02.96aaa75a85.json",
+          "category": "arro–axis",
+          "count": 63
+        },
+        {
+          "id": "p03",
+          "file": "lucide/p03.88312a78ec.json",
+          "category": "azer–bell",
+          "count": 63
+        },
+        {
+          "id": "p04",
+          "file": "lucide/p04.0e6aeea930.json",
+          "category": "bell–book",
+          "count": 63
+        },
+        {
+          "id": "p05",
+          "file": "lucide/p05.f2f3d727a1.json",
+          "category": "boom–cale",
+          "count": 63
+        },
+        {
+          "id": "p06",
+          "file": "lucide/p06.78a974f1bb.json",
+          "category": "cale–char",
+          "count": 63
+        },
+        {
+          "id": "p07",
+          "file": "lucide/p07.7619916d48.json",
+          "category": "char–circ",
+          "count": 63
+        },
+        {
+          "id": "p08",
+          "file": "lucide/p08.66879b8b91.json",
+          "category": "circ–circ",
+          "count": 63
+        },
+        {
+          "id": "p09",
+          "file": "lucide/p09.50b9673fcb.json",
+          "category": "circ–clou",
+          "count": 63
+        },
+        {
+          "id": "p10",
+          "file": "lucide/p10.e77e670f97.json",
+          "category": "clou–crop",
+          "count": 63
+        },
+        {
+          "id": "p11",
+          "file": "lucide/p11.a563048f23.json",
+          "category": "cros–dram",
+          "count": 63
+        },
+        {
+          "id": "p12",
+          "file": "lucide/p12.ef6c5bc55f.json",
+          "category": "drib–file",
+          "count": 63
+        },
+        {
+          "id": "p13",
+          "file": "lucide/p13.7cf351acb9.json",
+          "category": "file–file",
+          "count": 63
+        },
+        {
+          "id": "p14",
+          "file": "lucide/p14.82f6751b25.json",
+          "category": "file–fold",
+          "count": 63
+        },
+        {
+          "id": "p15",
+          "file": "lucide/p15.d5e53eea38.json",
+          "category": "fold–glob",
+          "count": 63
+        },
+        {
+          "id": "p16",
+          "file": "lucide/p16.983705b7db.json",
+          "category": "glob–hear",
+          "count": 63
+        },
+        {
+          "id": "p17",
+          "file": "lucide/p17.1bebeab50a.json",
+          "category": "hear–keyb",
+          "count": 63
+        },
+        {
+          "id": "p18",
+          "file": "lucide/p18.70fe1e96fe.json",
+          "category": "lamb–lett",
+          "count": 63
+        },
+        {
+          "id": "p19",
+          "file": "lucide/p19.1ff2a3dcc4.json",
+          "category": "lett–log-",
+          "count": 63
+        },
+        {
+          "id": "p20",
+          "file": "lucide/p20.3a10cad895.json",
+          "category": "log-–mess",
+          "count": 63
+        },
+        {
+          "id": "p21",
+          "file": "lucide/p21.d940659148.json",
+          "category": "mess–moon",
+          "count": 63
+        },
+        {
+          "id": "p22",
+          "file": "lucide/p22.eaa3bab4bf.json",
+          "category": "mop–opac",
+          "count": 63
+        },
+        {
+          "id": "p23",
+          "file": "lucide/p23.38f5bbc313.json",
+          "category": "opti–perf",
+          "count": 63
+        },
+        {
+          "id": "p24",
+          "file": "lucide/p24.976a2d918b.json",
+          "category": "pers–quot",
+          "count": 63
+        },
+        {
+          "id": "p25",
+          "file": "lucide/p25.71eac50a88.json",
+          "category": "rabb–rota",
+          "count": 63
+        },
+        {
+          "id": "p26",
+          "file": "lucide/p26.22318277cc.json",
+          "category": "rota–sepa",
+          "count": 63
+        },
+        {
+          "id": "p27",
+          "file": "lucide/p27.d152069aea.json",
+          "category": "sepa–skip",
+          "count": 63
+        },
+        {
+          "id": "p28",
+          "file": "lucide/p28.49f7a98c2e.json",
+          "category": "skul–squa",
+          "count": 63
+        },
+        {
+          "id": "p29",
+          "file": "lucide/p29.ec99a7f80b.json",
+          "category": "squa–squa",
+          "count": 63
+        },
+        {
+          "id": "p30",
+          "file": "lucide/p30.be90457b2a.json",
+          "category": "squa–stic",
+          "count": 63
+        },
+        {
+          "id": "p31",
+          "file": "lucide/p31.d6c30c2e6c.json",
+          "category": "stic–text",
+          "count": 63
+        },
+        {
+          "id": "p32",
+          "file": "lucide/p32.c95b9d1a76.json",
+          "category": "text–tren",
+          "count": 63
+        },
+        {
+          "id": "p33",
+          "file": "lucide/p33.af46272717.json",
+          "category": "tren–user",
+          "count": 63
+        },
+        {
+          "id": "p34",
+          "file": "lucide/p34.db9963ac9c.json",
+          "category": "user–wifi",
+          "count": 63
+        },
+        {
+          "id": "p35",
+          "file": "lucide/p35.4ef4df73f5.json",
+          "category": "wifi–zoom",
+          "count": 36
+        }
+      ]
+    }
+  ],
+  "replaced": {
+    "azure:azure-databricks": "logos:databricks-icon",
+    "azure:power-bi-embedded": "vendors:power-bi",
+    "gcp:looker": "logos:looker-icon",
+    "logos:airbyte": "logos:airbyte-icon",
+    "logos:airflow": "logos:airflow-icon",
+    "logos:apache-spark": "simple-icons:apachespark",
+    "logos:aws-redshift": "aws:amazon-redshift",
+    "logos:aws-s3": "aws:amazon-simple-storage-service",
+    "logos:databricks": "logos:databricks-icon",
+    "logos:dbt": "logos:dbt-icon",
+    "logos:kafka": "logos:kafka-icon",
+    "logos:looker": "logos:looker-icon",
+    "logos:microsoft-power-bi": "vendors:power-bi",
+    "logos:snowflake": "vendors:snowflake",
+    "logos:snowflake-icon": "vendors:snowflake",
+    "logos:tableau": "logos:tableau-icon",
+    "simple-icons:airbyte": "logos:airbyte-icon",
+    "simple-icons:apacheairflow": "logos:airflow-icon",
+    "simple-icons:apachekafka": "logos:kafka-icon",
+    "simple-icons:apacheparquet": "vendors:parquet",
+    "simple-icons:databricks": "logos:databricks-icon",
+    "simple-icons:googlebigquery": "gcp:bigquery",
+    "simple-icons:looker": "logos:looker-icon",
+    "simple-icons:postgresql": "logos:postgresql",
+    "simple-icons:prefect": "vendors:prefect",
+    "simple-icons:snowflake": "vendors:snowflake",
+    "simple-icons:streamlit": "logos:streamlit"
+  }
+}

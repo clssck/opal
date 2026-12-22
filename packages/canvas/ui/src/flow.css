@@ -1,0 +1,74 @@
+.opal-canvas .oc-flow {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.opal-canvas .oc-flow label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 600;
+}
+.opal-canvas .oc-flow textarea {
+  display: block;
+  width: 100%;
+  min-height: 110px;
+  max-height: 45vh;
+  overflow: auto;
+  resize: vertical;
+  overscroll-behavior: contain;
+  font: 400 12px/1.5 var(--font-monospace, ui-monospace, monospace);
+  tab-size: 2;
+}
+.opal-canvas .oc-flow-actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.opal-canvas .oc-flow-actions > label {
+  flex: 1 1 90px;
+}
+.opal-canvas .oc-flow-actions input {
+  min-width: 0;
+  width: 100%;
+}
+.opal-canvas .oc-flow-actions button.oc-button {
+  white-space: normal;
+}
+.opal-canvas .oc-flow button.oc-flow-primary {
+  border-color: var(--oc-accent);
+  color: var(--oc-accent);
+  font-weight: 600;
+}
+.opal-canvas .oc-flow details {
+  border-block: 1px solid var(--oc-border);
+  padding: 2px 0;
+}
+.opal-canvas .oc-flow summary {
+  min-height: var(--oc-target);
+  padding: 6px 4px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.opal-canvas .oc-flow p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.opal-canvas .oc-flow :is(details p, .oc-flow-help) {
+  color: var(--oc-muted);
+}
+.opal-canvas .oc-flow details .oc-flow-actions {
+  margin: 6px 0 4px;
+}
+.opal-canvas .oc-flow-status:empty {
+  margin-top: -9px;
+}
+.opal-canvas .oc-flow-error {
+  color: var(--text-error, var(--red, #c44));
+}
+@media (pointer: coarse) {
+  .opal-canvas .oc-flow textarea {
+    font-size: 16px;
+  }
+}

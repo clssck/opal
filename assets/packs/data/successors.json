@@ -1,0 +1,766 @@
+{
+ "version": 1,
+ "nodes": {
+  "s3": {
+   "label": "Amazon S3",
+   "icon": "aws:amazon-simple-storage-service",
+   "kind": "source"
+  },
+  "blob": {
+   "label": "Azure Blob / ADLS",
+   "icon": "azure:storage-accounts",
+   "kind": "source"
+  },
+  "kafka": {
+   "label": "Kafka",
+   "icon": "logos:kafka-icon",
+   "kind": "source"
+  },
+  "queue-topic": {
+   "label": "Queue / Topic",
+   "icon": "data:queue-topic",
+   "kind": "source"
+  },
+  "api": {
+   "label": "API",
+   "icon": "data:api",
+   "kind": "source"
+  },
+  "source-system": {
+   "label": "Source System",
+   "icon": "data:source-system",
+   "kind": "source"
+  },
+  "file": {
+   "label": "File",
+   "icon": "data:file",
+   "kind": "source"
+  },
+  "fivetran": {
+   "label": "Fivetran",
+   "icon": "data:fivetran-connector",
+   "kind": "ingest"
+  },
+  "airbyte": {
+   "label": "Airbyte",
+   "icon": "logos:airbyte-icon",
+   "kind": "ingest"
+  },
+  "adf": {
+   "label": "Azure Data Factory",
+   "icon": "azure:data-factories",
+   "kind": "ingest"
+  },
+  "glue": {
+   "label": "AWS Glue",
+   "icon": "aws:aws-glue",
+   "kind": "ingest"
+  },
+  "internal-stage": {
+   "label": "Internal Stage",
+   "icon": "data:internal-stage",
+   "kind": "ingest"
+  },
+  "external-stage": {
+   "label": "External Stage",
+   "icon": "data:external-stage",
+   "kind": "ingest"
+  },
+  "snowpipe": {
+   "label": "Snowpipe",
+   "icon": "data:snowpipe",
+   "kind": "ingest"
+  },
+  "snowflake": {
+   "label": "Snowflake",
+   "icon": "vendors:snowflake",
+   "kind": "storage"
+  },
+  "database": {
+   "label": "Database",
+   "icon": "data:database",
+   "kind": "storage"
+  },
+  "schema": {
+   "label": "Schema",
+   "icon": "data:schema",
+   "kind": "storage"
+  },
+  "raw": {
+   "label": "RAW",
+   "icon": "data:bronze-layer",
+   "kind": "storage"
+  },
+  "table": {
+   "label": "Table",
+   "icon": "data:table",
+   "kind": "storage"
+  },
+  "view": {
+   "label": "View",
+   "icon": "data:view",
+   "kind": "storage"
+  },
+  "materialized-view": {
+   "label": "Materialized View",
+   "icon": "data:materialized-view",
+   "kind": "storage"
+  },
+  "dynamic-table": {
+   "label": "Dynamic Table",
+   "icon": "data:dynamic-table",
+   "kind": "storage"
+  },
+  "external-table": {
+   "label": "External Table",
+   "icon": "data:external-table",
+   "kind": "storage"
+  },
+  "stream": {
+   "label": "Stream",
+   "icon": "data:stream",
+   "kind": "storage"
+  },
+  "task": {
+   "label": "Task",
+   "icon": "data:task",
+   "kind": "orchestrate"
+  },
+  "warehouse": {
+   "label": "Virtual Warehouse",
+   "icon": "data:warehouse",
+   "kind": "storage"
+  },
+  "udf": {
+   "label": "UDF",
+   "icon": "data:udf",
+   "kind": "transform"
+  },
+  "stored-procedure": {
+   "label": "Stored Procedure",
+   "icon": "data:stored-procedure",
+   "kind": "transform"
+  },
+  "share": {
+   "label": "Secure Share",
+   "icon": "data:secure-share",
+   "kind": "serve"
+  },
+  "dbt": {
+   "label": "dbt",
+   "icon": "logos:dbt-icon",
+   "kind": "transform"
+  },
+  "transform": {
+   "label": "Transform",
+   "icon": "data:transform",
+   "kind": "transform"
+  },
+  "staging": {
+   "label": "STAGING",
+   "icon": "data:silver-layer",
+   "kind": "transform"
+  },
+  "marts": {
+   "label": "MARTS",
+   "icon": "data:gold-layer",
+   "kind": "serve"
+  },
+  "databricks": {
+   "label": "Databricks",
+   "icon": "logos:databricks-icon",
+   "kind": "transform"
+  },
+  "airflow": {
+   "label": "Airflow",
+   "icon": "logos:airflow-icon",
+   "kind": "orchestrate"
+  },
+  "orchestrator": {
+   "label": "Orchestrator",
+   "icon": "data:orchestrator-dag",
+   "kind": "orchestrate"
+  },
+  "scheduler": {
+   "label": "Scheduler",
+   "icon": "data:scheduler",
+   "kind": "orchestrate"
+  },
+  "data-quality": {
+   "label": "Data Quality Check",
+   "icon": "data:data-quality-check",
+   "kind": "quality"
+  },
+  "data-contract": {
+   "label": "Data Contract",
+   "icon": "data:data-contract",
+   "kind": "quality"
+  },
+  "data-catalog": {
+   "label": "Data Catalog",
+   "icon": "data:data-catalog",
+   "kind": "quality"
+  },
+  "tableau": {
+   "label": "Tableau",
+   "icon": "logos:tableau-icon",
+   "kind": "serve"
+  },
+  "powerbi": {
+   "label": "Power BI",
+   "icon": "vendors:power-bi",
+   "kind": "serve"
+  },
+  "looker": {
+   "label": "Looker",
+   "icon": "logos:looker-icon",
+   "kind": "serve"
+  },
+  "streamlit": {
+   "label": "Streamlit",
+   "icon": "logos:streamlit",
+   "kind": "serve"
+  },
+  "bi-dashboard": {
+   "label": "BI Dashboard",
+   "icon": "data:bi-dashboard",
+   "kind": "serve"
+  },
+  "reverse-etl": {
+   "label": "Reverse ETL",
+   "icon": "data:reverse-etl",
+   "kind": "serve"
+  },
+  "ml-model": {
+   "label": "ML Model",
+   "icon": "data:ml-model",
+   "kind": "ml"
+  }
+ },
+ "next": {
+  "s3": [
+   "external-stage",
+   "snowpipe",
+   "glue",
+   "databricks"
+  ],
+  "blob": [
+   "external-stage",
+   "snowpipe",
+   "adf",
+   "databricks"
+  ],
+  "kafka": [
+   "snowpipe",
+   "databricks",
+   "glue",
+   "queue-topic"
+  ],
+  "queue-topic": [
+   "snowpipe",
+   "databricks",
+   "glue",
+   "dynamic-table"
+  ],
+  "api": [
+   "fivetran",
+   "adf",
+   "external-stage",
+   "snowpipe"
+  ],
+  "source-system": [
+   "fivetran",
+   "adf",
+   "airbyte",
+   "kafka"
+  ],
+  "file": [
+   "internal-stage",
+   "external-stage",
+   "snowpipe"
+  ],
+  "fivetran": [
+   "raw",
+   "snowflake",
+   "dbt",
+   "data-quality"
+  ],
+  "airbyte": [
+   "raw",
+   "snowflake",
+   "dbt"
+  ],
+  "adf": [
+   "internal-stage",
+   "raw",
+   "snowflake",
+   "databricks"
+  ],
+  "glue": [
+   "s3",
+   "snowflake",
+   "raw"
+  ],
+  "internal-stage": [
+   "snowpipe",
+   "raw",
+   "table"
+  ],
+  "external-stage": [
+   "snowpipe",
+   "raw",
+   "external-table"
+  ],
+  "snowpipe": [
+   "raw",
+   "stream",
+   "dynamic-table",
+   "task"
+  ],
+  "snowflake": [
+   "dbt",
+   "tableau",
+   "powerbi",
+   "streamlit",
+   "data-quality",
+   "reverse-etl"
+  ],
+  "database": [
+   "schema",
+   "warehouse",
+   "share"
+  ],
+  "schema": [
+   "table",
+   "view",
+   "dynamic-table",
+   "stream"
+  ],
+  "raw": [
+   "stream",
+   "dbt",
+   "dynamic-table",
+   "data-quality"
+  ],
+  "table": [
+   "stream",
+   "view",
+   "dynamic-table",
+   "dbt",
+   "powerbi"
+  ],
+  "view": [
+   "tableau",
+   "powerbi",
+   "bi-dashboard",
+   "share"
+  ],
+  "materialized-view": [
+   "tableau",
+   "powerbi",
+   "bi-dashboard"
+  ],
+  "dynamic-table": [
+   "dynamic-table",
+   "tableau",
+   "powerbi",
+   "streamlit",
+   "data-quality"
+  ],
+  "external-table": [
+   "view",
+   "dbt",
+   "dynamic-table"
+  ],
+  "stream": [
+   "task",
+   "dynamic-table",
+   "dbt"
+  ],
+  "task": [
+   "table",
+   "stored-procedure",
+   "dbt",
+   "task"
+  ],
+  "warehouse": [
+   "dbt",
+   "tableau",
+   "powerbi",
+   "task"
+  ],
+  "udf": [
+   "view",
+   "table",
+   "dbt"
+  ],
+  "stored-procedure": [
+   "table",
+   "task",
+   "dbt"
+  ],
+  "share": [
+   "powerbi",
+   "tableau",
+   "streamlit"
+  ],
+  "dbt": [
+   "staging",
+   "marts",
+   "data-quality",
+   "tableau",
+   "powerbi",
+   "airflow"
+  ],
+  "transform": [
+   "table",
+   "data-quality",
+   "tableau",
+   "powerbi"
+  ],
+  "staging": [
+   "marts",
+   "data-quality",
+   "dbt"
+  ],
+  "marts": [
+   "tableau",
+   "powerbi",
+   "streamlit",
+   "looker",
+   "reverse-etl",
+   "ml-model"
+  ],
+  "databricks": [
+   "snowflake",
+   "ml-model",
+   "powerbi",
+   "tableau"
+  ],
+  "airflow": [
+   "fivetran",
+   "snowflake",
+   "dbt",
+   "data-quality"
+  ],
+  "orchestrator": [
+   "dbt",
+   "snowflake",
+   "data-quality"
+  ],
+  "scheduler": [
+   "task",
+   "dbt",
+   "airflow"
+  ],
+  "data-quality": [
+   "marts",
+   "tableau",
+   "powerbi",
+   "data-catalog"
+  ],
+  "data-contract": [
+   "data-quality",
+   "dbt",
+   "data-catalog"
+  ],
+  "data-catalog": [
+   "bi-dashboard",
+   "data-contract"
+  ],
+  "tableau": [
+   "bi-dashboard",
+   "share"
+  ],
+  "powerbi": [
+   "bi-dashboard",
+   "share"
+  ],
+  "looker": [
+   "bi-dashboard",
+   "share"
+  ],
+  "streamlit": [
+   "bi-dashboard",
+   "ml-model"
+  ],
+  "bi-dashboard": [
+   "reverse-etl",
+   "share"
+  ],
+  "reverse-etl": [
+   "source-system",
+   "api"
+  ],
+  "ml-model": [
+   "api",
+   "bi-dashboard",
+   "table"
+  ]
+ },
+ "byIcon": {
+  "aws:amazon-simple-storage-service": "s3",
+  "data:object-storage": "s3",
+  "azure:storage-accounts": "blob",
+  "azure:data-lake-storage-gen1": "blob",
+  "azure:blob-block": "blob",
+  "logos:kafka-icon": "kafka",
+  "aws:amazon-managed-streaming-for-apache-kafka": "kafka",
+  "data:queue-topic": "queue-topic",
+  "azure:event-hubs": "queue-topic",
+  "aws:amazon-kinesis": "queue-topic",
+  "aws:amazon-kinesis-data-streams": "queue-topic",
+  "data:api": "api",
+  "data:source-system": "source-system",
+  "data:file": "file",
+  "data:csv-file": "file",
+  "data:parquet-file": "file",
+  "vendors:parquet": "file",
+  "data:fivetran-connector": "fivetran",
+  "data:elt-connector": "fivetran",
+  "logos:airbyte-icon": "airbyte",
+  "azure:data-factories": "adf",
+  "aws:aws-glue": "glue",
+  "logos:aws-glue": "glue",
+  "data:internal-stage": "internal-stage",
+  "data:external-stage": "external-stage",
+  "data:snowpipe": "snowpipe",
+  "vendors:snowflake": "snowflake",
+  "data:database": "database",
+  "data:schema": "schema",
+  "data:bronze-layer": "raw",
+  "data:table": "table",
+  "data:view": "view",
+  "data:materialized-view": "materialized-view",
+  "data:dynamic-table": "dynamic-table",
+  "data:external-table": "external-table",
+  "data:open-table-format": "external-table",
+  "vendors:iceberg": "external-table",
+  "data:delta-lake": "external-table",
+  "data:stream": "stream",
+  "data:task": "task",
+  "data:warehouse": "warehouse",
+  "data:udf": "udf",
+  "data:stored-procedure": "stored-procedure",
+  "data:secure-share": "share",
+  "logos:dbt-icon": "dbt",
+  "data:transform": "transform",
+  "data:silver-layer": "staging",
+  "data:gold-layer": "marts",
+  "logos:databricks-icon": "databricks",
+  "logos:airflow-icon": "airflow",
+  "aws:amazon-managed-workflows-for-apache-airflow": "airflow",
+  "data:orchestrator-dag": "orchestrator",
+  "vendors:dagster": "orchestrator",
+  "vendors:prefect": "orchestrator",
+  "data:scheduler": "scheduler",
+  "data:data-quality-check": "data-quality",
+  "vendors:great-expectations": "data-quality",
+  "data:data-contract": "data-contract",
+  "data:data-catalog": "data-catalog",
+  "logos:tableau-icon": "tableau",
+  "vendors:power-bi": "powerbi",
+  "logos:looker-icon": "looker",
+  "logos:streamlit": "streamlit",
+  "data:bi-dashboard": "bi-dashboard",
+  "data:reverse-etl": "reverse-etl",
+  "data:ml-model": "ml-model"
+ },
+ "byLabel": {
+  "amazon s3": "s3",
+  "s3": "s3",
+  "s3 bucket": "s3",
+  "object storage": "s3",
+  "data lake": "s3",
+  "azure blob adls": "blob",
+  "adls": "blob",
+  "azure blob": "blob",
+  "blob storage": "blob",
+  "azure data lake storage": "blob",
+  "kafka": "kafka",
+  "apache kafka": "kafka",
+  "confluent": "kafka",
+  "msk": "kafka",
+  "topic": "kafka",
+  "queue topic": "queue-topic",
+  "event hub": "queue-topic",
+  "event hubs": "queue-topic",
+  "kinesis": "queue-topic",
+  "pub sub": "queue-topic",
+  "queue": "queue-topic",
+  "api": "api",
+  "rest api": "api",
+  "webhook": "api",
+  "saas": "api",
+  "source system": "source-system",
+  "oltp": "source-system",
+  "erp": "source-system",
+  "crm": "source-system",
+  "operational database": "source-system",
+  "postgres": "source-system",
+  "postgresql": "source-system",
+  "mysql": "source-system",
+  "oracle": "source-system",
+  "sql server": "source-system",
+  "salesforce": "source-system",
+  "sap": "source-system",
+  "file": "file",
+  "csv": "file",
+  "csv file": "file",
+  "parquet": "file",
+  "parquet file": "file",
+  "json file": "file",
+  "flat file": "file",
+  "fivetran": "fivetran",
+  "stitch": "fivetran",
+  "elt connector": "fivetran",
+  "managed connector": "fivetran",
+  "airbyte": "airbyte",
+  "azure data factory": "adf",
+  "adf": "adf",
+  "data factory": "adf",
+  "aws glue": "glue",
+  "glue": "glue",
+  "glue job": "glue",
+  "internal stage": "internal-stage",
+  "stage": "internal-stage",
+  "snowflake stage": "internal-stage",
+  "user stage": "internal-stage",
+  "table stage": "internal-stage",
+  "external stage": "external-stage",
+  "storage integration": "external-stage",
+  "snowpipe": "snowpipe",
+  "pipe": "snowpipe",
+  "snowpipe streaming": "snowpipe",
+  "auto ingest": "snowpipe",
+  "snowflake": "snowflake",
+  "snowflake data cloud": "snowflake",
+  "data warehouse": "snowflake",
+  "database": "database",
+  "snowflake database": "database",
+  "raw database": "database",
+  "analytics": "database",
+  "schema": "schema",
+  "snowflake schema": "schema",
+  "schemas": "schema",
+  "raw": "raw",
+  "raw layer": "raw",
+  "bronze": "raw",
+  "landing": "raw",
+  "table": "table",
+  "tables": "table",
+  "view": "view",
+  "secure view": "view",
+  "views": "view",
+  "materialized view": "materialized-view",
+  "mv": "materialized-view",
+  "dynamic table": "dynamic-table",
+  "dt": "dynamic-table",
+  "dynamic tables": "dynamic-table",
+  "external table": "external-table",
+  "iceberg table": "external-table",
+  "delta table": "external-table",
+  "open table format": "external-table",
+  "stream": "stream",
+  "snowflake stream": "stream",
+  "cdc": "stream",
+  "change data capture": "stream",
+  "task": "task",
+  "snowflake task": "task",
+  "scheduled task": "task",
+  "virtual warehouse": "warehouse",
+  "warehouse": "warehouse",
+  "snowflake warehouse": "warehouse",
+  "compute": "warehouse",
+  "udf": "udf",
+  "user defined function": "udf",
+  "function": "udf",
+  "stored procedure": "stored-procedure",
+  "procedure": "stored-procedure",
+  "snowpark": "stored-procedure",
+  "secure share": "share",
+  "share": "share",
+  "data sharing": "share",
+  "marketplace": "share",
+  "dbt": "dbt",
+  "dbt model": "dbt",
+  "dbt project": "dbt",
+  "dbt core": "dbt",
+  "dbt cloud": "dbt",
+  "transform": "transform",
+  "model": "transform",
+  "sql model": "transform",
+  "etl": "transform",
+  "elt": "transform",
+  "staging": "staging",
+  "staging layer": "staging",
+  "stg": "staging",
+  "silver": "staging",
+  "cleaned": "staging",
+  "marts": "marts",
+  "mart": "marts",
+  "data mart": "marts",
+  "marts layer": "marts",
+  "gold": "marts",
+  "curated": "marts",
+  "databricks": "databricks",
+  "spark": "databricks",
+  "apache spark": "databricks",
+  "lakehouse": "databricks",
+  "airflow": "airflow",
+  "apache airflow": "airflow",
+  "airflow dag": "airflow",
+  "dag": "airflow",
+  "mwaa": "airflow",
+  "orchestrator": "orchestrator",
+  "dagster": "orchestrator",
+  "prefect": "orchestrator",
+  "workflow": "orchestrator",
+  "orchestration": "orchestrator",
+  "scheduler": "scheduler",
+  "cron": "scheduler",
+  "schedule": "scheduler",
+  "trigger": "scheduler",
+  "data quality check": "data-quality",
+  "quality": "data-quality",
+  "tests": "data-quality",
+  "dbt test": "data-quality",
+  "great expectations": "data-quality",
+  "monte carlo": "data-quality",
+  "soda": "data-quality",
+  "observability": "data-quality",
+  "data contract": "data-contract",
+  "contract": "data-contract",
+  "odcs": "data-contract",
+  "data catalog": "data-catalog",
+  "catalog": "data-catalog",
+  "lineage": "data-catalog",
+  "metadata": "data-catalog",
+  "tableau": "tableau",
+  "power bi": "powerbi",
+  "powerbi": "powerbi",
+  "pbi": "powerbi",
+  "looker": "looker",
+  "looker studio": "looker",
+  "streamlit": "streamlit",
+  "streamlit in snowflake": "streamlit",
+  "data app": "streamlit",
+  "bi dashboard": "bi-dashboard",
+  "dashboard": "bi-dashboard",
+  "report": "bi-dashboard",
+  "bi": "bi-dashboard",
+  "sigma": "bi-dashboard",
+  "sigma computing": "bi-dashboard",
+  "metabase": "bi-dashboard",
+  "superset": "bi-dashboard",
+  "reverse etl": "reverse-etl",
+  "census": "reverse-etl",
+  "hightouch": "reverse-etl",
+  "activation": "reverse-etl",
+  "data activation": "reverse-etl",
+  "ml model": "ml-model",
+  "machine learning": "ml-model",
+  "model serving": "ml-model",
+  "feature store": "ml-model"
+ }
+}

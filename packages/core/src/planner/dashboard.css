@@ -1,0 +1,421 @@
+.op-dashboard,
+:is(.opal-planner, .opal-task-query) .op-dialog {
+  --op-control-height: 32px;
+  --op-radius: 6px;
+  color: var(--op-text);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.op-dashboard,
+.op-dashboard *,
+:is(.opal-planner, .opal-task-query) .op-dialog,
+:is(.opal-planner, .opal-task-query) .op-dialog * {
+  box-sizing: border-box;
+}
+
+.op-dashboard {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  width: 100%;
+  max-width: 76rem;
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(12px, 3%, 24px);
+  container: op-dashboard / inline-size;
+}
+
+.op-dashboard [hidden] {
+  display: none;
+}
+
+.op-dashboard-header,
+.op-views,
+.op-filter-tools,
+.op-result-bar,
+.op-task-meta,
+.op-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.op-dashboard-header {
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.op-dashboard .op-heading,
+.op-dialog .op-heading {
+  margin: 0;
+  color: var(--op-text);
+  font-size: 1.25rem;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.op-dashboard .op-heading {
+  font-size: 1.5rem;
+}
+
+.op-views {
+  gap: 4px;
+  padding-block-end: 10px;
+  border-block-end: 1px solid var(--op-line);
+}
+
+.op-dashboard .op-button,
+.op-dashboard .op-input,
+.op-dialog .op-button,
+.op-dialog .op-input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--op-control-height);
+  height: auto;
+  margin: 0;
+  padding: 4px 9px;
+  border: 1px solid var(--op-line);
+  border-radius: var(--op-radius);
+  background: var(--op-bg);
+  color: var(--op-text);
+  font: inherit;
+  line-height: 1.3;
+  box-shadow: none;
+}
+
+.op-dashboard .op-button,
+.op-dialog .op-button {
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.op-dashboard .op-button:is(:hover, :focus-visible):not(:disabled, [aria-disabled='true']),
+.op-dialog .op-button:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--op-hover);
+}
+
+.op-dashboard .op-button:is(:disabled, [aria-disabled='true']),
+.op-dialog :is(.op-input, .op-button):disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.op-dashboard .op-button[aria-disabled='true'] {
+  cursor: wait;
+}
+
+.op-views .op-button:not([aria-pressed='true']) {
+  border-color: transparent;
+}
+
+.op-views .op-button[aria-pressed='true'],
+.op-filter-tools .op-button.is-active,
+.op-dialog .op-button.op-primary {
+  border-color: var(--op-accent);
+  background: color-mix(in srgb, var(--op-accent) 10%, var(--op-bg));
+  font-weight: 650;
+}
+
+.op-views .op-calendar-toggle {
+  margin-inline-start: auto;
+}
+
+.op-field {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 550;
+}
+
+.op-filter-tools .op-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--op-muted);
+}
+
+.op-filter-tools .op-input {
+  flex: 1 1 auto;
+  max-width: min(100%, 16rem);
+  text-overflow: ellipsis;
+}
+
+.op-result-bar,
+.op-task-meta,
+.op-muted,
+.op-state {
+  color: var(--op-muted);
+}
+
+.op-result-bar {
+  justify-content: space-between;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.op-active-filter {
+  color: var(--op-text);
+}
+
+.op-active-filter:empty,
+.op-error:empty {
+  display: none;
+}
+
+.op-state {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--op-line);
+  border-radius: var(--op-radius);
+  overflow-wrap: anywhere;
+}
+
+.op-error {
+  padding: 8px 10px;
+  border: 1px solid var(--op-danger);
+  border-radius: var(--op-radius);
+  color: var(--op-text);
+  overflow-wrap: anywhere;
+}
+
+.op-dashboard .op-task-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--op-line);
+  border-radius: var(--op-radius);
+  background: var(--op-bg);
+  list-style: none;
+}
+
+.op-dashboard .op-task-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 10px;
+  margin: 0;
+  padding: 8px;
+}
+
+.op-task-row + .op-task-row {
+  border-block-start: 1px solid var(--op-line);
+}
+
+.op-task-body {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.op-task-title {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.op-task-row:is([data-status='done'], [data-status='cancelled']) .op-task-title {
+  text-decoration: line-through;
+}
+
+.op-dashboard .op-marker {
+  min-width: max(34px, var(--op-control-height));
+  padding-inline: 5px;
+  font-family: var(--font-mono, monospace);
+  white-space: pre;
+}
+
+.op-dashboard .op-task-source {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 24px;
+  margin-inline-start: -4px;
+  padding: 1px 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--op-muted);
+  font-size: 0.8125rem;
+  text-align: start;
+}
+
+.op-task-source:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+.op-task-meta {
+  gap: 4px 10px;
+  max-width: 100%;
+  font-size: 0.8125rem;
+}
+
+.op-task-meta .op-overdue {
+  color: var(--op-danger);
+  font-weight: 650;
+}
+
+.op-task-meta .op-priority {
+  color: var(--op-text);
+}
+
+.op-dashboard .op-task-edit {
+  border-color: transparent;
+  background: transparent;
+}
+
+@container op-dashboard (inline-size < 26rem) {
+  .op-views .op-calendar-toggle {
+    margin-inline-start: 0;
+  }
+  .op-filter-tools .op-field {
+    flex: 1 1 100%;
+  }
+}
+
+:is(.opal-planner, .opal-task-query) .op-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(42rem, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100% - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--op-line);
+  border-radius: 10px;
+  background: var(--op-bg);
+  color: var(--op-text);
+}
+
+:is(.opal-planner, .opal-task-query) .op-dialog::backdrop {
+  background: color-mix(in srgb, var(--op-text) 16%, transparent);
+}
+
+.op-dialog .op-form {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: clamp(12px, 3vw, 20px);
+}
+
+.op-dialog .op-fields,
+.op-dialog .op-status-row {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.op-dialog p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.op-dialog .op-editor-summary {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--op-radius);
+  background: var(--op-panel);
+  overflow-wrap: anywhere;
+}
+
+.op-dialog .op-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.op-dialog .op-input {
+  width: 100%;
+  min-height: 36px;
+  font-size: max(16px, 1rem);
+}
+
+.op-dialog .op-date-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 4px;
+}
+
+.op-dialog .op-clear-date {
+  min-height: max(36px, var(--op-control-height));
+  padding-inline: 5px;
+}
+
+.op-dialog .op-query-input {
+  min-height: 7em;
+  resize: vertical;
+  font-family: var(--font-mono, monospace);
+}
+
+.op-dialog .op-actions {
+  justify-content: end;
+}
+
+.op-dialog .op-source-action {
+  margin-inline-end: auto;
+}
+
+.op-dialog .op-status-list {
+  display: grid;
+  gap: 6px;
+}
+
+.op-dialog .op-status-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  align-items: end;
+  padding: 8px;
+  border: 1px solid var(--op-line);
+  border-radius: var(--op-radius);
+  background: var(--op-panel);
+}
+
+.op-dialog .op-status-row select {
+  text-overflow: ellipsis;
+}
+
+.op-dialog .op-status-remove {
+  justify-self: start;
+}
+
+.op-dialog .op-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .op-dashboard,
+  :is(.opal-planner, .opal-task-query) .op-dialog {
+    --op-control-height: 44px;
+  }
+
+  .op-dashboard .op-task-source,
+  .op-dialog .op-input {
+    min-height: var(--op-control-height);
+  }
+}
+
+@media (forced-colors: active) {
+  .op-views .op-button[aria-pressed='true'],
+  .op-filter-tools .op-button.is-active,
+  .op-dialog .op-button.op-primary {
+    border-color: Highlight;
+  }
+}

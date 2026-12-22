@@ -1,0 +1,418 @@
+@import './icons.css';
+@import './embeds.css';
+@import './flow.css';
+
+.opal-canvas {
+  --oc-bg: var(--background-primary, var(--bg));
+  --oc-panel: var(--background-secondary, var(--bg-alt));
+  --oc-text: var(--text-normal, var(--text));
+  --oc-muted: var(--text-muted);
+  --oc-border: var(--background-modifier-border, var(--border));
+  --oc-accent: var(--text-accent, var(--accent));
+  --oc-hover: var(--background-modifier-hover, var(--surface));
+  --oc-target: 32px;
+  container: opal-board / inline-size;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  background: var(--oc-bg);
+  color: var(--oc-text);
+  font: 13px/1.45 var(--font-interface, var(--font-ui, system-ui));
+}
+.opal-canvas *,
+.opal-canvas *::before,
+.opal-canvas *::after {
+  box-sizing: border-box;
+}
+/* Repeated selectors: hidden outranks every component and host display rule. */
+.opal-canvas.opal-canvas [hidden][hidden] {
+  display: none;
+}
+.opal-canvas .oc-stage {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  /* A bounded custom gesture surface: the editor handles pan and pinch. */
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.opal-canvas .oc-stage canvas {
+  max-width: none;
+  max-height: none;
+}
+.opal-canvas .oc-stage textarea {
+  min-height: 0;
+  border: 0;
+  box-shadow: none;
+}
+.opal-canvas :focus-visible {
+  outline-offset: -2px;
+}
+/* Repeated selectors: the ring outranks component and host outline rules. */
+.opal-canvas.opal-canvas :focus-visible:focus-visible {
+  outline: 2px solid var(--oc-accent);
+}
+.opal-canvas
+  :is(
+    .oc-toolbar,
+    .oc-tools,
+    .oc-secondary,
+    .oc-output,
+    .oc-tool-group,
+    .oc-footer,
+    .oc-actions,
+    .oc-panel-header,
+    .oc-field
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.opal-canvas :is(.oc-tools, .oc-secondary, .oc-output, .oc-tool-group, .oc-footer, .oc-actions) {
+  gap: 2px;
+}
+/* Rows wrap rather than scroll, so no control is ever clipped out of reach. */
+.opal-canvas :is(.oc-toolbar, .oc-tools, .oc-secondary, .oc-footer, .oc-actions) {
+  flex-wrap: wrap;
+}
+.opal-canvas :is(.oc-toolbar, .oc-footer) {
+  background: var(--oc-bg);
+  padding: 4px 8px;
+  z-index: 1;
+}
+.opal-canvas .oc-toolbar {
+  position: relative;
+  /* The overflow menu opens above panels and selection actions. */
+  z-index: 6;
+  border-bottom: 1px solid var(--oc-border);
+}
+.opal-canvas .oc-output {
+  margin-inline-start: auto;
+}
+/* Straight dividers between tasks; a border on a rounded button curves at its ends. */
+.opal-canvas .oc-toolbar .oc-tool-group + .oc-tool-group,
+.opal-canvas .oc-output {
+  padding-inline-start: 3px;
+  border-inline-start: 1px solid var(--oc-border);
+}
+.opal-canvas :is(.oc-tools, .oc-secondary)[inert] {
+  opacity: 0.4;
+}
+@container opal-board (width < 560px) {
+  .opal-canvas :is(.oc-tools, .oc-output) .oc-button span {
+    display: none;
+  }
+}
+.opal-canvas .oc-secondary {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 8px;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  inline-size: max-content;
+  min-inline-size: 180px;
+  max-inline-size: calc(100% - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--oc-border);
+  border-radius: 10px;
+  background: var(--oc-panel);
+}
+.opal-canvas .oc-secondary .oc-tool-group {
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: stretch;
+}
+.opal-canvas .oc-toolbar .oc-secondary .oc-tool-group + .oc-tool-group {
+  padding: 3px 0 0;
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--oc-border);
+}
+.opal-canvas .oc-secondary button.oc-button {
+  justify-content: flex-start;
+}
+.opal-canvas .oc-footer {
+  border-top: 1px solid var(--oc-border);
+}
+.opal-canvas button.oc-button {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  justify-content: center;
+  align-items: center;
+  min-width: var(--oc-target);
+  min-height: var(--oc-target);
+  height: auto;
+  margin: 0;
+  padding: 5px 7px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--oc-text);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.opal-canvas button.oc-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+@media (hover: hover) {
+  .opal-canvas button.oc-button:enabled:hover {
+    background: var(--oc-hover);
+  }
+}
+.opal-canvas button.oc-button:enabled:active {
+  background: color-mix(in srgb, var(--oc-text) 12%, var(--oc-bg));
+}
+/* Pressed reads as a tinted fill with a quiet edge, leaving the solid 2px ring to mean focus. */
+.opal-canvas button.oc-button:is([aria-pressed='true'], [aria-expanded='true']) {
+  color: var(--oc-accent);
+  background: color-mix(in srgb, var(--oc-accent) 16%, var(--oc-bg));
+  border-color: color-mix(in srgb, var(--oc-accent) 32%, transparent);
+}
+@media (hover: hover) {
+  .opal-canvas button.oc-button:is([aria-pressed='true'], [aria-expanded='true']):enabled:hover {
+    background: color-mix(in srgb, var(--oc-accent) 24%, var(--oc-bg));
+  }
+}
+/* Zoom readout keeps its width as digits change. */
+.opal-canvas .oc-footer button.oc-zoom-readout {
+  min-inline-size: 6ch;
+  font-variant-numeric: tabular-nums;
+}
+.opal-canvas .oc-status {
+  /* Takes the leftover space, so a long count truncates instead of wrapping the zoom controls. */
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-muted);
+}
+/* Sentence case: "1 selected", "Rectangle", "Read only". */
+.opal-canvas .oc-status::first-letter {
+  text-transform: uppercase;
+}
+.opal-canvas :is(.oc-panel, .oc-actions, .oc-notice, .oc-hint) {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--oc-border);
+  border-radius: 10px;
+  background: var(--oc-panel);
+  box-shadow: var(--shadow-s, var(--shadow, 0 8px 24px rgb(0 0 0 / 0.22)));
+}
+/* Positioned against the stage row, so a wrapped toolbar or footer never gets covered. */
+.opal-canvas :is(.oc-panel, .oc-actions, .oc-notice, .oc-hint) {
+  grid-area: 2 / 1;
+}
+.opal-canvas .oc-actions {
+  justify-content: center;
+  padding: 4px;
+  bottom: 11px;
+  left: 8px;
+  right: 8px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin-inline: auto;
+}
+.opal-canvas .oc-hint,
+.opal-canvas .oc-notice {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 85%;
+  color: var(--oc-muted);
+  text-align: center;
+  padding: 8px 14px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.opal-canvas .oc-notice {
+  z-index: 5;
+  top: 29px;
+  color: var(--oc-text);
+}
+.opal-canvas .oc-notice.oc-error {
+  color: var(--text-error, var(--red, #c44));
+}
+.opal-canvas .oc-notice:empty {
+  display: none;
+}
+.opal-canvas .oc-panel {
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  top: 8px;
+  right: 8px;
+  width: min(336px, 100% - 16px);
+  max-height: calc(100% - 16px);
+  color: var(--oc-text);
+}
+.opal-canvas .oc-panel-header {
+  padding: 4px 4px 4px 12px;
+  border-bottom: 1px solid var(--oc-border);
+  justify-content: space-between;
+}
+.opal-canvas .oc-panel-header strong {
+  font-weight: 600;
+}
+.opal-canvas .oc-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+}
+.opal-canvas .oc-panel-body > * {
+  flex-shrink: 0;
+}
+.opal-canvas .oc-panel-body > p {
+  margin: 0;
+  color: var(--oc-muted);
+}
+.opal-canvas .oc-panel :is(button, input, select, textarea) {
+  font-family: inherit;
+  color: inherit;
+  max-width: 100%;
+}
+.opal-canvas .oc-panel :is(button:not(.oc-button), input:not([type='checkbox']), select, textarea) {
+  border: 1px solid var(--oc-border);
+  background-color: var(--oc-bg);
+  min-height: var(--oc-target);
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+/* WebKit draws a native menulist that ignores height and padding; draw one chevron in every host. */
+.opal-canvas .oc-panel select:not([multiple]) {
+  appearance: none;
+  padding-inline-end: 26px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 14px center,
+    right 10px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) {
+  .opal-canvas .oc-panel select:not([multiple]) {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 8px;
+  }
+  .opal-canvas button.oc-button:is([aria-pressed='true'], [aria-expanded='true']) {
+    border-color: Highlight;
+  }
+}
+.opal-canvas .oc-panel button {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .opal-canvas .oc-panel button:not(.oc-button):enabled:hover {
+    background-color: var(--oc-hover);
+  }
+}
+.opal-canvas .oc-field {
+  justify-content: space-between;
+  min-height: var(--oc-target);
+}
+/* One control column, so swatches and menus share a right edge. */
+.opal-canvas .oc-field > :is(select, input[type='color']) {
+  inline-size: 112px;
+}
+.opal-canvas .oc-field > input[type='color'] {
+  padding: 4px;
+  cursor: pointer;
+}
+.opal-canvas .oc-field > input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.opal-canvas .oc-field > input[type='color']::-webkit-color-swatch {
+  border: 1px solid color-mix(in srgb, var(--oc-text) 24%, transparent);
+  border-radius: 3px;
+}
+.opal-canvas .oc-field > input[type='color']::-moz-color-swatch {
+  border: 1px solid color-mix(in srgb, var(--oc-text) 24%, transparent);
+  border-radius: 3px;
+}
+.opal-canvas .oc-field > input[type='checkbox'] {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--oc-accent);
+}
+.opal-canvas .oc-shape-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 4px;
+}
+.opal-canvas .oc-shape-list button,
+.opal-canvas .oc-panel-body > button.oc-button {
+  justify-content: flex-start;
+}
+@media (pointer: coarse) {
+  .opal-canvas {
+    --oc-target: 44px;
+  }
+  .opal-canvas .oc-panel :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
+/* Six drawing tools, More and Export stay on one row at 375px with 44px targets. */
+@container opal-board (width < 420px) {
+  .opal-canvas .oc-toolbar {
+    padding-inline: 4px;
+  }
+  .opal-canvas :is(.oc-toolbar, .oc-toolbar .oc-tools, .oc-toolbar .oc-output),
+  .opal-canvas .oc-tools .oc-tool-group {
+    gap: 0;
+  }
+  .opal-canvas .oc-tools .oc-tool-group + .oc-tool-group,
+  .opal-canvas .oc-output {
+    padding-inline-start: 0;
+  }
+}
+@container opal-board (width < 380px) {
+  .opal-canvas .oc-footer {
+    gap: 0;
+    padding-inline: 3px;
+  }
+  .opal-canvas .oc-footer .oc-tool-group {
+    gap: 0;
+  }
+  .opal-canvas .oc-status {
+    padding: 0;
+    min-width: max-content;
+  }
+  /* Make room for read-only status by omitting the disabled history controls. */
+  .opal-canvas[data-readonly] .oc-history {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  .opal-canvas button.oc-button:is([aria-pressed='true'], [aria-expanded='true']) {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}

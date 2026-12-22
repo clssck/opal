@@ -1,0 +1,259 @@
+.opal-template-dialog {
+  --ot-text: var(--text-normal, var(--text, CanvasText));
+  --ot-muted: var(--text-muted, GrayText);
+  --ot-bg: var(--modal-background, var(--background-primary, var(--bg, Canvas)));
+  --ot-panel: var(--background-secondary, var(--bg-alt, Canvas));
+  --ot-line: var(--background-modifier-border, var(--border, GrayText));
+  --ot-hover: var(--background-modifier-hover, var(--surface-hover, ButtonFace));
+  --ot-accent: var(--interactive-accent, var(--accent, Highlight));
+  --ot-on-accent: var(--text-on-accent, var(--on-accent, HighlightText));
+  --ot-focus: var(--text-accent, var(--accent, Highlight));
+  --ot-error: var(--text-error, var(--red, CanvasText));
+  --ot-radius: var(--radius-s, var(--radius, 6px));
+  --ot-inset: clamp(12px, 4vw, 20px);
+  --ot-height: calc(100dvh - 24px);
+  position: fixed;
+  inset: 0;
+  width: min(28rem, calc(100% - 24px));
+  max-width: none;
+  max-height: var(--ot-height);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--ot-line);
+  border-radius: var(--radius-l, var(--radius-lg, 10px));
+  background: var(--ot-bg);
+  color: var(--ot-text);
+  box-shadow: var(--shadow-l, var(--shadow-lg, 0 18px 48px rgb(0 0 0 / 30%)));
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.opal-template-dialog.ot-settings {
+  width: min(38rem, calc(100% - 24px));
+}
+
+.opal-template-dialog::backdrop {
+  background: var(--background-modifier-cover, rgb(0 0 0 / 45%));
+}
+
+.opal-template-dialog,
+.opal-template-dialog * {
+  box-sizing: border-box;
+}
+
+.opal-template-dialog form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  max-height: calc(var(--ot-height) - 2px);
+  margin: 0;
+}
+
+.opal-template-dialog :is(h2, h3, p, dl, dd) {
+  margin: 0;
+}
+
+.opal-template-dialog h2 {
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.opal-template-dialog h3 {
+  margin-top: 4px;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.opal-template-dialog p,
+.opal-template-dialog dd {
+  color: var(--ot-muted);
+}
+
+.opal-template-dialog .ot-body {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: var(--ot-inset);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.opal-template-dialog .ot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px var(--ot-inset);
+  border-top: 1px solid var(--ot-line);
+}
+
+.opal-template-dialog .op-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.opal-template-dialog .op-field > span {
+  font-weight: 600;
+}
+
+.opal-template-dialog :is(.op-input, .op-button) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  height: auto;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ot-line);
+  border-radius: var(--ot-radius);
+  background-color: var(--ot-panel);
+  color: var(--ot-text);
+  box-shadow: none;
+  font: inherit;
+  line-height: 1.25;
+}
+
+.opal-template-dialog .op-input {
+  width: 100%;
+  font-size: max(16px, 1rem);
+}
+
+.opal-template-dialog select.op-input {
+  /* WebKit's native menu ignores min-height. Keep the system picker on activation. */
+  appearance: none;
+  padding-inline-end: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 15px center,
+    right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+
+.opal-template-dialog select.op-input:dir(rtl) {
+  background-position:
+    left 10px center,
+    left 15px center;
+}
+
+@media (forced-colors: active) {
+  .opal-template-dialog select.op-input {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 0;
+  }
+}
+
+.opal-template-dialog .op-button {
+  justify-self: start;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.opal-template-dialog .op-button:hover:not(:disabled) {
+  background-color: var(--ot-hover);
+}
+
+.opal-template-dialog .op-button[type='submit'] {
+  border-color: var(--ot-accent);
+  background-color: var(--ot-accent);
+  color: var(--ot-on-accent);
+  font-weight: 600;
+}
+
+.opal-template-dialog .op-button[type='submit']:hover {
+  background-color: var(--interactive-accent-hover, var(--accent-hover, var(--ot-accent)));
+}
+
+.opal-template-dialog .op-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.opal-template-dialog :is(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: 2px;
+}
+
+.opal-template-dialog .ot-rules {
+  display: grid;
+  gap: 8px;
+}
+
+.opal-template-dialog .ot-rules:empty {
+  display: none;
+}
+
+.opal-template-dialog .ot-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: end;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--ot-line);
+  border-radius: var(--ot-radius);
+}
+
+.opal-template-dialog .ot-error {
+  grid-column: 1 / -1;
+  color: var(--ot-error);
+}
+
+.opal-template-dialog [aria-invalid='true'] {
+  border-color: var(--ot-error);
+}
+
+.opal-template-dialog details {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ot-line);
+  border-radius: var(--ot-radius);
+}
+
+.opal-template-dialog summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.opal-template-dialog details dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 12px;
+  padding-top: 8px;
+}
+
+.opal-template-dialog details dt {
+  font-family: var(--font-monospace, var(--font-mono, monospace));
+}
+
+@media (pointer: coarse), (max-width: 32rem) {
+  .opal-template-dialog :is(.op-input, .op-button) {
+    min-height: 44px;
+  }
+
+  .opal-template-dialog summary {
+    padding-block: 10px;
+    margin-block: -8px;
+  }
+}
+
+@media (max-width: 32rem) {
+  .opal-template-dialog .ot-rule,
+  .opal-template-dialog details dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .opal-template-dialog details dd + dt {
+    margin-top: 8px;
+  }
+}

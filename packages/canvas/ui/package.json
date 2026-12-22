@@ -1,0 +1,36 @@
+{
+  "name": "@opal/canvas-ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./file": "./src/file.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "imports": {
+    "#brand-icons": {
+      "opal-embedded": "./src/embeddedBrands.ts",
+      "default": "./src/brands.ts"
+    }
+  },
+  "scripts": {
+    "generate:icons": "bun scripts/generate-icons.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.5.1",
+    "@opal/canvas-assets": "workspace:*",
+    "@opal/canvas-editor": "workspace:*",
+    "@opal/canvas-formats": "workspace:*",
+    "@opal/canvas-model": "workspace:*",
+    "@opal/canvas-render": "workspace:*",
+    "@opal/core": "workspace:*",
+    "@opal/diagrams": "workspace:*",
+    "@opal/dom": "workspace:*",
+    "fflate": "^0.8.4",
+    "lucide": "^1.94.0",
+    "markdown-it": "^15.1.1"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
+  }
+}

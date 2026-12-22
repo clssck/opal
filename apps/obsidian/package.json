@@ -1,0 +1,26 @@
+{
+  "name": "@opal/obsidian",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "bundle": "mkdir -p dist && cp ../../manifest.json ../../LICENSE dist/ && cp ../../packages/canvas/render/fonts/OFL.txt dist/ && bun ../../packages/core/tableLicenses.ts && bun scripts/brandStyles.ts && bun build src/main.ts styles.css --outdir=dist --entry-naming='[name].[ext]' --format=cjs --target=browser --conditions=opal-embedded --external=obsidian --external='@codemirror/*'",
+    "build": "bun check && bun run bundle --minify --metafile=build-graph.local && bun scripts/appendNotices.ts",
+    "dev": "bun run bundle --watch --development --sourcemap=inline",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@opal/canvas-ui": "workspace:*",
+    "@opal/core": "workspace:*",
+    "@opal/diagrams": "workspace:*",
+    "@opal/dom": "workspace:*",
+    "@solidjs/web": "^2.0.6",
+    "solid-js": "^2.0.6"
+  },
+  "devDependencies": {
+    "obsidian": "1.16.0"
+  }
+}
