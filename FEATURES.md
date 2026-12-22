@@ -17,10 +17,16 @@ Each module starts enabled. Switch modules independently in Web Settings or Obsi
 | Folder Notes & Templates | Open or create folder notes, create project folders and dashboards, create notes from templates or insert a template, choose a library and assign rules for new notes. Maintain Waypoint indexes automatically, update the current note or rebuild membership. | Templates support dates, times, paths, selections and prompts, not arbitrary scripts. Unknown placeholders stay literal.                                                                               |
 | Table of contents        | Insert or regenerate a linked outline, or display a `toc` block.                                                                                                                                                                                               | Uses Markdown `#` headings and nesting; ignores headings in frontmatter and fenced code. Unlike a sidebar outline, an inserted list travels with the note.                                             |
 
+### Shortcuts shared by both apps
+
+- **Focus** shows Today, Upcoming, Overdue and Unplanned tasks. Choose a group, open a source line or complete a task without leaving the note. Use the right sidebar’s target tab in Web, or the target ribbon button / **Open Focus** command in Obsidian. In Obsidian, enable Tasks & Calendar first.
+- **Edit task at cursor** and **Toggle task status at cursor** work on a task line in Source or Live Preview, not inside a code example. Toggle follows the configured status cycle.
+- **Open or create the current folder note** uses the folder’s namesake note, then `index.md` if present. At the vault root it uses `index.md`.
+
 ### Writing and settings outside the module switches
 
 - **Word completion:** choose the whole vault (default), current note or off. Vault suggestions learn locally from surrounding words. Use Ctrl+Space after a space for next-word suggestions.
-- **Snippets:** choose a vault-relative `.yaml` or `.yml` file (default `snippets.yaml`); Tab or Enter expands a trigger. Leave the path blank to disable expansion. Web has **Open snippets file**; the plugin offers create/edit in Settings.
+- **Snippets:** choose a vault-relative `.yaml` or `.yml` file (default `snippets.yaml`). In either app, use **Settings → Writing → Snippets file → Edit** to create or edit and validate the file. Web also offers **Open snippets file** for direct YAML editing. Tab or Enter expands a trigger. Leave the path blank to disable expansion.
 - **Portable preferences:** explicitly save or load `opal-preferences.json` at the vault root. Loading replaces task statuses, saved filters and template settings, including the library and folder rules. Load only a trusted file: rules affect new notes. Module switches, writing preferences, appearance and workspace state are not part of this transfer.
 
 ## Web workspace versus Obsidian itself
@@ -44,12 +50,11 @@ These Web tools substitute for host features. They are **not missing Opal plugin
 - Resolve an external change with **Keep mine** or **Use disk**. For a recovered draft with a different disk version, compare both, pick one or merge manually. Web requests a browser warning before leaving with unsaved notes. Wait for **Saved**: browsers can skip the warning, and crash recovery has size limits. In Obsidian, the host handles Markdown saves and its optional File recovery plugin provides snapshots.
 - Paste an image into a note to save it in `attachments/` and embed it. Obsidian has its own attachment handling.
 - Install Web as an app from a supporting browser. A service worker caches the app for offline use and reports ready updates; a diagram engine that was never cached leaves its source visible offline.
-- Use the **Focus** sidebar to filter and complete tasks without leaving a note. The full planner is shared; this compact sidebar is Web-only.
 - Choose theme flavors by command or in Settings, accent and icons, local fonts, font size, line height, heading scale and reading width. Configure tab width, visible tabs, preview reuse, close behavior and per-pane editor limits. Reset Web settings to defaults. Obsidian manages its own appearance and tabs.
 
 **Obsidian-specific integration**
 
-- Use ribbon buttons for boards and the planner, **Create Opal canvas** / **Open Opal canvas**, folder context actions, **Open or create the current folder note**, **Edit task at cursor** and **Toggle task status at cursor**. Web has no at-cursor commands for these: create folder notes from the explorer, and change or edit tasks from a rendered checkbox’s status menu or the planner.
+- Use ribbon buttons for boards, Focus and the planner, **Create Opal canvas** / **Open Opal canvas** and native folder context actions.
 - Standard `dataview` and `tasks` fences are shared with the wider ecosystem. Opal yields standard rendering to the corresponding enabled community plugin, including Dataview inline handling or Tasks checkbox handling. Use `opal-dataview` and `opal-tasks` to select Opal explicitly in both apps. Other renderers may interpret the same source differently.
 - **Settings → Opal → Clear local index** removes this vault’s cached metadata and word suggestions on this device. Live results remain in memory. Disable and re-enable Opal to rebuild from disk, for example after restoring old files with unchanged timestamps and sizes.
 
