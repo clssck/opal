@@ -656,9 +656,30 @@ export namespace DefaultFunctions {
     .vectorize(2, [0, 1])
     .build()
 
+  const MAX_PADDING_WIDTH = 10_000
+  const MAX_PADDING_OUTPUT = 100_000
+
+  function pad(
+    side: 'left' | 'right',
+    str: string,
+    len: number,
+    padding: string,
+    context: Context,
+  ): string {
+    if (!Number.isFinite(len) || !Number.isInteger(len) || len < 0)
+      throw new Error(`pad${side}() width must be a finite non-negative integer`)
+    if (len > MAX_PADDING_WIDTH)
+      throw new Error(`pad${side}() width exceeds the maximum of ${MAX_PADDING_WIDTH}`)
+    if (len <= str.length || padding.length === 0) return str
+    context.reservePaddingOutput(len, MAX_PADDING_OUTPUT)
+    return side === 'left' ? str.padStart(len, padding) : str.padEnd(len, padding)
+  }
+
   export const padleft: FunctionImpl = new FunctionBuilder('padleft')
-    .add2('string', 'number', (str, len) => str.padStart(len, ' '))
-    .add3('string', 'number', 'string', (str, len, padding) => str.padStart(len, padding))
+    .add2('string', 'number', (str, len, context) => pad('left', str, len, ' ', context))
+    .add3('string', 'number', 'string', (str, len, padding, context) =>
+      pad('left', str, len, padding, context),
+    )
     .add2('null', '*', () => null)
     .add2('*', 'null', () => null)
     .add3('null', '*', '*', () => null)
@@ -669,8 +690,10 @@ export namespace DefaultFunctions {
     .build()
 
   export const padright: FunctionImpl = new FunctionBuilder('padright')
-    .add2('string', 'number', (str, len) => str.padEnd(len, ' '))
-    .add3('string', 'number', 'string', (str, len, padding) => str.padEnd(len, padding))
+    .add2('string', 'number', (str, len, context) => pad('right', str, len, ' ', context))
+    .add3('string', 'number', 'string', (str, len, padding, context) =>
+      pad('right', str, len, padding, context),
+    )
     .add2('null', '*', () => null)
     .add2('*', 'null', () => null)
     .add3('null', '*', '*', () => null)
