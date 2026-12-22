@@ -235,14 +235,10 @@
 .cm-lp-task:disabled {
   cursor: default;
 }
-.cm-line.cm-lp-task-done {
-  text-decoration: line-through;
-  color: var(--text-faint);
-}
+.cm-line.cm-lp-task-done,
 .cm-line.cm-lp-task-cancelled {
   text-decoration: line-through;
-  color: var(--text-faint);
-  opacity: 0.7;
+  color: var(--text-muted);
 }
 .cm-line.cm-lp-task-overdue {
   color: var(--red);
@@ -376,7 +372,7 @@
   padding-left: 0;
 }
 .cm-lp-dataview .dv-task-source {
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: 0.9em;
 }
 .cm-lp-dataview .task-list-item {

@@ -44,7 +44,9 @@
   border-top: 1px solid var(--border);
 }
 
-.rsb-item:hover {
+.rsb-item:hover,
+.focus-task:hover {
+  --text-muted: var(--text);
   background: var(--surface-hover);
 }
 
@@ -316,10 +318,6 @@
   cursor: pointer;
   overflow: hidden;
   transition: background var(--dur-fast) var(--ease);
-}
-
-.focus-task:hover {
-  background: var(--surface-hover);
 }
 
 .focus-cb {

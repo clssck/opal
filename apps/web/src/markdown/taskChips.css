@@ -13,11 +13,11 @@
   height: 1.45em;
   padding: 0 0.5em;
   border-radius: 999px;
-  font-size: 0.74em;
+  font-size: max(12px, 0.74em);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-  color: var(--chip-color, var(--accent));
+  color: var(--text);
   background: color-mix(in srgb, var(--chip-color, var(--accent)) 15%, transparent);
   border: 1px solid color-mix(in srgb, var(--chip-color, var(--accent)) 30%, transparent);
 }
@@ -48,7 +48,7 @@
 }
 .task-chip-created,
 .task-chip-prio-lowest {
-  --chip-color: var(--text-faint);
+  --chip-color: var(--text-muted);
 }
 .task-chip-done {
   --chip-color: var(--green);
