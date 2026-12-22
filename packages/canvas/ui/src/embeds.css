@@ -64,7 +64,7 @@
 
 .opal-canvas .oc-embed-message {
   color: var(--oc-muted);
-  font-size: 0.875em;
+  font-size: max(12px, 0.875em);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
