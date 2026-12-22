@@ -17,6 +17,8 @@ import {
 export interface FlatNode {
   entry: TAbstractFile
   depth: number
+  /** One-based position among siblings, excluding hidden folder notes. */
+  positionInSet: number
 }
 export interface DiscoveryTreeState {
   tree: TFolder | null
@@ -188,15 +190,21 @@ export async function treeFromDiscovery(events: AsyncIterable<DiscoveryEvent>): 
 }
 
 // Tree snapshots share unchanged entries, so reusing one row object per entry
-// (and depth) lets the explorer's keyed rows skip re-rendering unchanged rows
+// (and depth/position) lets the explorer's keyed rows skip re-rendering unchanged rows
 // each time discovery or a file operation publishes a new snapshot.
 const flatNodes = new WeakMap<TAbstractFile, FlatNode>()
 
 // Depth-first list of currently-visible rows for the virtualizer: a folder's
 // children are included only when it is expanded.
-export function flattenTree(root: TFolder | null, expanded: Record<string, boolean>): FlatNode[] {
+// Keep set sizes per snapshot, not per cached node: appending a sibling must
+// neither invalidate the other rows nor mutate previous discovery snapshots.
+export function flattenTree(
+  root: TFolder | null,
+  expanded: Record<string, boolean>,
+  siblingCounts?: Map<string, number>,
+): FlatNode[] {
   const out: FlatNode[] = []
-  if (root) pushChildren(root, 0, expanded, out)
+  if (root) pushChildren(root, 0, expanded, out, siblingCounts)
   return out
 }
 
@@ -205,24 +213,28 @@ function pushChildren(
   depth: number,
   expanded: Record<string, boolean>,
   out: FlatNode[],
+  siblingCounts?: Map<string, number>,
 ): void {
   // A named folder's own folder note (Folder/Folder.md or Folder/index.md) is
   // hidden from the tree — it's opened by clicking the folder row instead.
   const own = folder.path
     ? [`${folder.path}/${nameOf(folder.path)}.md`, `${folder.path}/index.md`]
     : []
+  let positionInSet = 0
   for (const entry of folder.children) {
     if (entry.kind === 'file' && own.includes(entry.path)) continue
+    positionInSet++
     let node = flatNodes.get(entry)
-    if (node?.depth !== depth) {
-      node = { entry, depth }
+    if (node?.depth !== depth || node.positionInSet !== positionInSet) {
+      node = { entry, depth, positionInSet }
       flatNodes.set(entry, node)
     }
     out.push(node)
     if (entry.kind === 'folder' && expanded[entry.path]) {
-      pushChildren(entry, depth + 1, expanded, out)
+      pushChildren(entry, depth + 1, expanded, out, siblingCounts)
     }
   }
+  siblingCounts?.set(folder.path, positionInSet)
 }
 
 export function findEntry(root: TFolder | null, path: string): TAbstractFile | null {

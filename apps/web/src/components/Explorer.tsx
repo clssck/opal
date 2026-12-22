@@ -45,7 +45,7 @@ import {
   toggleFolder,
   vaultTree,
 } from '../store'
-import { flattenTree, folderNotePath } from '../tree'
+import { flattenTree } from '../tree'
 import type { TAbstractFile, TFolder } from '../types'
 import { ensureCanvasExt, nameOf } from '../vault/walk'
 import { ContextMenu, type MenuItem } from './ContextMenu'
@@ -73,10 +73,26 @@ function folderNoteOf(entry: TAbstractFile): string | null {
   return notePath
 }
 
+// Both folder-note names are hidden, even if a folder contains both files.
+function fileRowPath(path: string): string {
+  const parent = parentPath(path)
+  return parent && (path === `${parent}/index.md` || path === `${parent}/${nameOf(parent)}.md`)
+    ? parent
+    : path
+}
+
 export const Explorer: Component = () => {
   let scrollEl: HTMLDivElement | undefined
-  const rows = createMemo(() => flattenTree(vaultTree(), state.expanded))
+  const listing = createMemo(() => {
+    const siblingCounts = new Map<string, number>()
+    return { rows: flattenTree(vaultTree(), state.expanded, siblingCounts), siblingCounts }
+  })
+  const rows = () => listing().rows
   const active = createMemo(() => activePath())
+  const activeRow = createMemo(() => {
+    const path = active()
+    return path ? fileRowPath(path) : null
+  })
 
   const themeId = createMemo(() => resolveIconThemeId(state.settings.iconTheme))
   const [iconTheme, setIconTheme] = createSignal(() => getIconTheme(themeId()))
@@ -103,6 +119,17 @@ export const Explorer: Component = () => {
   const [focused, setFocused] = createSignal<ExplorerRowRef | null>(null)
   const [dragged, setDragged] = createSignal<ExplorerRowRef | null>(null)
   const virtualizer = createExplorerVirtualizer(rows, () => scrollEl ?? null, focused, dragged)
+  // Only the focus owner is pinned. After blur, prefer the open file if it
+  // is mounted, otherwise enter the visible window rather than its overscan.
+  const tabStop = createMemo(() => {
+    const items = virtualizer.items()
+    const owner = focused()?.path
+    if (owner && items.some((item) => item.node.entry.path === owner)) return owner
+    const selected = activeRow()
+    if (selected && items.some((item) => item.node.entry.path === selected)) return selected
+    const top = scrollEl?.scrollTop ?? 0
+    return (items.find((item) => item.position.start >= top) ?? items.at(-1))?.node.entry.path
+  })
 
   // Reveal once per active note, after discovery/expansion makes its row
   // available and the scroll area has dimensions. Do not yank the viewport
@@ -121,8 +148,7 @@ export const Explorer: Component = () => {
     () => {
       const path = reveal()
       if (!path || !virtualizer.hasViewport()) return -1
-      const parent = parentPath(path)
-      const target = parent && folderNotePath(vaultTree(), parent) === path ? parent : path
+      const target = fileRowPath(path)
       return rows().findIndex((row) => row.entry.path === target)
     },
     (index) => {
@@ -200,8 +226,7 @@ export const Explorer: Component = () => {
       return
     }
     if (current.some((row) => row.entry.path === from)) return
-    const parent = parentPath(to)
-    const target = parent && folderNotePath(vaultTree(), parent) === to ? parent : to
+    const target = fileRowPath(to)
     const index = current.findIndex((row) => row.entry.path === target)
     if (index < 0) return
     pendingFocus = null
@@ -603,7 +628,7 @@ export const Explorer: Component = () => {
       <div
         ref={scrollEl}
         class={['explorer-list', { 'root-drop': rootDrop() }]}
-        role='tree'
+        role={rows().length ? 'tree' : 'region'}
         aria-label='Files'
         data-icon-theme={state.settings.iconTheme}
         onContextMenu={openRootMenu}
@@ -614,7 +639,15 @@ export const Explorer: Component = () => {
         <Show
           when={rows().length > 0}
           fallback={
-            <div class='ex-empty'>{vaultTree() ? 'This folder is empty' : 'No vault open'}</div>
+            <div class='ex-empty'>
+              {!vaultTree()
+                ? 'Open a vault to see its files here.'
+                : state.discovery.phase === 'scanning'
+                  ? 'Looking for files…'
+                  : state.discovery.phase === 'failed'
+                    ? 'Files could not be loaded. Choose Retry in the vault scan notice.'
+                    : 'No files yet. Choose New note or New folder above to get started.'}
+            </div>
           }
         >
           <div class='ex-viewport' style={{ height: `${virtualizer.height()}px` }}>
@@ -624,6 +657,7 @@ export const Explorer: Component = () => {
                 const path = () => entry().path
                 const index = () => row().position.index
                 const isFolder = () => entry().kind === 'folder'
+                const selected = () => activeRow() === path()
                 const expanded = () => !!state.expanded[path()]
                 const draft = () => {
                   const value = rename()
@@ -638,17 +672,19 @@ export const Explorer: Component = () => {
                     class={[
                       'ex-row',
                       {
-                        // A folder without a note must not match "nothing open".
-                        active: isFolder()
-                          ? active() !== null && folderNoteOf(entry()) === active()
-                          : active() === path(),
+                        active: selected(),
                         'drop-target': dropPath() === path(),
                         dragging: dragged()?.path === path(),
                       },
                     ]}
                     data-path={path()}
                     role='treeitem'
-                    tabindex={0}
+                    tabindex={tabStop() === path() && !draft() ? 0 : -1}
+                    aria-label={label()}
+                    aria-level={row().node.depth + 1}
+                    aria-posinset={row().node.positionInSet}
+                    aria-setsize={listing().siblingCounts.get(parentPath(path()))}
+                    aria-selected={selected() ? 'true' : 'false'}
                     aria-expanded={isFolder() ? (expanded() ? 'true' : 'false') : undefined}
                     style={{
                       transform: `translateY(${row().position.start}px)`,
@@ -687,9 +723,11 @@ export const Explorer: Component = () => {
                         type='button'
                         class='ex-chev'
                         tabindex={-1}
-                        aria-label={expanded() ? 'Collapse' : 'Expand'}
+                        aria-label={`${expanded() ? 'Collapse' : 'Expand'} ${label()}`}
+                        onDblClick={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation()
+                          e.currentTarget.parentElement?.focus({ preventScroll: true })
                           toggleFolder(path())
                         }}
                       >

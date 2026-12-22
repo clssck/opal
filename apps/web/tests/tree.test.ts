@@ -130,6 +130,31 @@ describe('flattenTree', () => {
     for (let index = 0; index < before.length; index++) expect(after[index]).toBe(before[index])
     expect(after.at(-1)?.entry.path).toBe('z.md')
   })
+
+  it('counts siblings without hidden folder notes and repositions only shifted rows', () => {
+    const counts = new Map<string, number>()
+    const expanded = { Projects: true, Daily: true, Empty: true }
+    const before = flattenTree(folderNotesTree, expanded, counts)
+    expect(before.map((r) => [r.entry.path, r.positionInSet])).toEqual([
+      ['index.md', 1],
+      ['Projects', 2],
+      ['Projects/overview.md', 1],
+      ['Daily', 3],
+      ['Daily/log.md', 1],
+      ['Empty', 4],
+    ])
+    expect(Object.fromEntries(counts)).toEqual({ '': 4, Projects: 1, Daily: 1, Empty: 0 })
+
+    const prepended = {
+      ...folderNotesTree,
+      children: [mdFile('new.md'), ...folderNotesTree.children],
+    }
+    const after = flattenTree(prepended, expanded)
+    expect(after.find((r) => r.entry.path === 'Daily')?.positionInSet).toBe(4)
+    // The earlier snapshot's row is not mutated; rows that did not move are reused.
+    expect(before[3]?.positionInSet).toBe(3)
+    expect(after.find((r) => r.entry.path === 'Daily/log.md')).toBe(before[4])
+  })
 })
 
 describe('collectFiles', () => {
