@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@opal/canvas-model": "workspace:*",
+    "@opal/dom": "workspace:*",
     "perfect-freehand": "^1.2.3",
     "roughjs": "^4.6.6"
   }

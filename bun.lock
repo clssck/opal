@@ -99,6 +99,7 @@
         "@opal/canvas-model": "workspace:*",
         "@opal/canvas-recognize": "workspace:*",
         "@opal/canvas-render": "workspace:*",
+        "@opal/dom": "workspace:*",
       },
     },
     "packages/canvas/formats": {
@@ -129,6 +130,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@opal/canvas-model": "workspace:*",
+        "@opal/dom": "workspace:*",
         "perfect-freehand": "^1.2.3",
         "roughjs": "^4.6.6",
       },
@@ -157,6 +159,7 @@
         "@opal/canvas-render": "workspace:*",
         "@opal/core": "workspace:*",
         "@opal/diagrams": "workspace:*",
+        "@opal/dom": "workspace:*",
         "fflate": "^0.8.4",
         "lucide": "^1.94.0",
         "markdown-it": "^15.1.1",
@@ -172,6 +175,7 @@
         "@codemirror/language": "^6.13.1",
         "@codemirror/state": "^6.7.6",
         "@codemirror/view": "^6.44.3",
+        "@opal/dom": "workspace:*",
         "@tgrosinger/md-advanced-tables": "3.11.0",
         "chrono-node": "2.3.9",
         "emoji-regex": "^10.0.0",
@@ -195,6 +199,9 @@
       "dependencies": {
         "pele": "^1.13.0",
       },
+    },
+    "packages/dom": {
+      "name": "@opal/dom",
     },
     "tools/asset-pipeline": {
       "name": "@opal/canvas-asset-pipeline",
@@ -392,6 +399,8 @@
     "@opal/core": ["@opal/core@workspace:packages/core"],
 
     "@opal/diagrams": ["@opal/diagrams@workspace:packages/diagrams"],
+
+    "@opal/dom": ["@opal/dom@workspace:packages/dom"],
 
     "@opal/e2e": ["@opal/e2e@workspace:tools/e2e"],
 

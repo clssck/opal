@@ -4,6 +4,7 @@
     { "path": "apps/web" },
     { "path": "apps/obsidian" },
     { "path": "packages/core" },
+    { "path": "packages/dom" },
     { "path": "packages/diagrams" },
     { "path": "packages/canvas/assets" },
     { "path": "packages/canvas/collab" },

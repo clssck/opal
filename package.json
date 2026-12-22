@@ -10,6 +10,7 @@
   "workspaces": [
     "apps/*",
     "packages/core",
+    "packages/dom",
     "packages/diagrams",
     "packages/canvas/*",
     "tools/*"
@@ -22,6 +23,7 @@
     "build": "bun run build:web && bun run build:obsidian",
     "build:web": "bun run --cwd apps/web build",
     "build:obsidian": "bun run --cwd apps/obsidian build",
+    "package:obsidian": "bun scripts/package-obsidian.ts",
     "typecheck": "bun check --no-script -b",
     "test": "bun run test:shared && bun run test:web",
     "test:shared": "bun test",
