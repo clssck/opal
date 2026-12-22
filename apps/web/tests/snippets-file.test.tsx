@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /** @jsxImportSource @solidjs/web */
 
+import { DEFAULT_SNIPPETS_TEMPLATE } from '@opal/core/snippets'
 import { render } from '@solidjs/web'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +9,7 @@ import { Settings } from '../src/components/Settings'
 import { parseStoredSettings } from '../src/settings'
 import {
   dismissNotice,
+  documentForPath,
   flushPendingSaveAsync,
   openFile,
   openSnippetsFile,
@@ -156,6 +158,154 @@ describe('snippets file path', () => {
       'notes/s.yaml',
     )
     expect(parseStoredSettings({ snippetsPath: 7 }).snippetsPath).toBe(path)
+  })
+})
+
+describe('editing the snippets file in Settings', () => {
+  const button = (name: string) =>
+    [...document.querySelectorAll('button')].find((item) => item.textContent === name)
+  const draft = () =>
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="YAML substitutions"]')
+  const alertText = () => document.querySelector('.settings-snippet [role="alert"]')?.textContent
+
+  async function edit() {
+    button('Edit')!.click()
+    await vi.waitFor(() => expect(draft()).not.toBeNull())
+    return draft()!
+  }
+
+  function mount() {
+    dispose = render(() => <Settings />, document.body)
+    flush()
+  }
+
+  it('saves valid YAML, activates it and returns focus to Edit', async () => {
+    mount()
+    const input = await edit()
+    expect(input.value).toBe('btw: by the way\n')
+    await vi.waitFor(() => expect(document.activeElement).toBe(input))
+
+    input.value = 'omw: on my way\n'
+    button('Save')!.click()
+    await vi.waitFor(() => expect(draft()).toBeNull())
+    expect(fs.text(path)).toBe('omw: on my way\n')
+    await vi.waitFor(() => expect(state.snippets.map((s) => s.trigger)).toEqual(['omw']))
+    expect(document.activeElement).toBe(button('Edit'))
+  })
+
+  it('keeps an invalid draft and writes nothing', async () => {
+    mount()
+    const input = await edit()
+    input.value = 'broken: "unterminated'
+    button('Save')!.click()
+    flush()
+    expect(alertText()).toContain('Use a YAML map of letters')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.value).toBe('broken: "unterminated')
+    expect(input.readOnly).toBe(false)
+    expect(document.activeElement).toBe(input)
+    expect(fs.text(path)).toBe('btw: by the way\n')
+  })
+
+  it('cancels with Escape without closing Settings or writing', async () => {
+    mount()
+    const input = await edit()
+    input.value = 'omw: on my way\n'
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    input.dispatchEvent(escape)
+    flush()
+    expect(escape.defaultPrevented).toBe(true)
+    expect(draft()).toBeNull()
+    expect(document.activeElement).toBe(button('Edit'))
+    expect(fs.text(path)).toBe('btw: by the way\n')
+  })
+
+  it('creates a missing file, and its folders, from the template', async () => {
+    setSetting('snippetsPath', 'Writing/new.yml')
+    mount()
+    const input = await edit()
+    expect(input.value).toBe(DEFAULT_SNIPPETS_TEMPLATE)
+    expect(fs.exists('Writing')).toBe(false)
+    button('Create')!.click()
+    await vi.waitFor(() => expect(draft()).toBeNull())
+    expect(fs.text('Writing/new.yml')).toBe(DEFAULT_SNIPPETS_TEMPLATE)
+  })
+
+  it.each([
+    ['changed', () => fs.putText(path, 'new: outside edit\n'), 'new: outside edit\n'],
+    ['deleted', () => fs.remove(path), null],
+  ])('does not overwrite a file %s on disk and keeps the draft', async (_, mutate, disk) => {
+    mount()
+    const input = await edit()
+    mutate()
+    input.value = 'omw: on my way\n'
+    button('Save')!.click()
+    await vi.waitFor(() => expect(alertText()).toContain('Could not save'))
+    expect(input.value).toBe('omw: on my way\n')
+    expect(input.readOnly).toBe(true)
+    expect(button('Save')!.disabled).toBe(true)
+    expect(button('Cancel')!.disabled).toBe(false)
+    if (disk === null) expect(fs.exists(path)).toBe(false)
+    else expect(fs.text(path)).toBe(disk)
+  })
+
+  it('does not replace a file created while the draft was open', async () => {
+    setSetting('snippetsPath', 'other.yaml')
+    mount()
+    await edit()
+    fs.putText('other.yaml', 'a: theirs\n')
+    button('Create')!.click()
+    await vi.waitFor(() => expect(alertText()).toContain('Could not save'))
+    expect(fs.text('other.yaml')).toBe('a: theirs\n')
+  })
+
+  it('does not save over unsaved edits in a raw tab', async () => {
+    mount()
+    const input = await edit()
+    await openFile(path, { preview: false })
+    expect(setDocContent(path, 'tab: typed in the tab\n')).toBe(true)
+    input.value = 'omw: on my way\n'
+    button('Save')!.click()
+    await vi.waitFor(() => expect(alertText()).toContain('Could not save'))
+    expect(await flushPendingSaveAsync()).toBe(true)
+    expect(fs.text(path)).toBe('tab: typed in the tab\n')
+  })
+
+  it('refreshes a clean raw tab after saving', async () => {
+    await openFile(path, { preview: false })
+    mount()
+    const input = await edit()
+    input.value = 'omw: on my way\n'
+    button('Save')!.click()
+    await vi.waitFor(() => expect(draft()).toBeNull())
+    expect(documentForPath(path)?.content).toBe('omw: on my way\n')
+    expect(documentForPath(path)?.conflict).toBeNull()
+  })
+
+  it('never writes into a vault opened after the draft', async () => {
+    mount()
+    const input = await edit()
+    const other = new MemoryFileSystem({ [path]: 'btw: by the way\n' })
+    await openVault(new HandleAdapter(other.root, 'opfs', 'Other', 'snippets-other'))
+    await vi.waitFor(() => expect(state.discovery.phase).toBe('complete'))
+    input.value = 'omw: on my way\n'
+    button('Save')!.click()
+    await vi.waitFor(() => expect(alertText()).toContain('Could not save'))
+    expect(other.text(path)).toBe('btw: by the way\n')
+    expect(fs.text(path)).toBe('btw: by the way\n')
+    expect(input.value).toBe('omw: on my way\n')
+  })
+
+  it('reports a file that cannot be read instead of offering to create it', async () => {
+    fs.remove(path)
+    await fs.root.getDirectoryHandle(path, { create: true })
+    mount()
+    button('Edit')!.click()
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('Could not open the snippets file.'),
+    )
+    expect(draft()).toBeNull()
+    expect(button('Edit')!.disabled).toBe(false)
   })
 })
 

@@ -3713,21 +3713,116 @@ export async function loadSnippets(report = false): Promise<void> {
   snippetProblem = problem
 }
 
-async function ensureParentDirs(path: string): Promise<void> {
-  if (!adapter) return
-  const parent = parentPath(path)
-  if (!parent) return
-  let cur = ''
-  for (const seg of parent.split('/')) {
-    cur = cur ? `${cur}/${seg}` : seg
-    if (!(await adapter.exists(cur))) await adapter.createFolder(cur)
+// Both the inline editor and the direct Open command can create this file.
+// Keep every operation bound to the vault and path that initiated it.
+function snippetsTarget() {
+  const path = workspace.settings.snippetsPath.trim()
+  const currentAdapter = adapter
+  const generation = sessionGeneration
+  const owner = ownership
+  if (!currentAdapter || !owner || !path || !validSnippetPath(path))
+    throw new Error('No valid snippets file configured.')
+
+  const assertCurrent = () => {
+    if (
+      adapter !== currentAdapter ||
+      generation !== sessionGeneration ||
+      workspace.settings.snippetsPath.trim() !== path ||
+      workspace.editorMutationFrozen ||
+      ownershipReleasing ||
+      !owner.isActive() ||
+      pathMutationPending(path)
+    )
+      throw new Error('The snippets file is no longer current.')
+  }
+  const assertWritable = () => {
+    assertCurrent()
+    if (hasLocalDraft(path) || documentForPath(path)?.conflict || inFlightSaves.has(path))
+      throw new Error('The snippets file has pending changes.')
+  }
+  const write = async (text: string, expected?: FileStat) => {
+    await owner.whenActive()
+    assertWritable()
+    if (!expected) {
+      let folder = ''
+      const parent = parentPath(path)
+      for (const part of parent ? parent.split('/') : []) {
+        folder = folder ? `${folder}/${part}` : part
+        const exists = await currentAdapter.exists(folder)
+        assertWritable()
+        if (!exists) {
+          await currentAdapter.createFolder(folder)
+          assertWritable()
+          patchCreatedEntry(folder, 'folder')
+        }
+      }
+    }
+
+    // Autosave waits for the whole commit, so a raw tab never saves against the
+    // stat from before this write.
+    const commit = async () => {
+      // The adapter checks the original text digest as well as size and mtime,
+      // and a competing create must not turn into an overwrite.
+      const stat = expected
+        ? await currentAdapter.write(path, text, expected)
+        : await currentAdapter.create(path, text)
+      if (adapter !== currentAdapter || generation !== sessionGeneration) return
+      try {
+        updateMetadata(path, text, stat)
+        if (workspace.settings.snippetsPath.trim() === path) void loadSnippets()
+        if (!expected && !patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
+        // A raw tab may have opened or become dirty during the write. Hydration
+        // refreshes a clean tab and records a conflict instead of losing edits.
+        if (adapter === currentAdapter && documentForPath(path)) await hydrateDocument(path)
+      } catch (err) {
+        notify(`Saved ${path}, but couldn't refresh it: ${errMsg(err)}`)
+      }
+    }
+    const operation = commit()
+    const saved = operation.then(
+      () => true,
+      () => false,
+    )
+    inFlightSaves.set(path, saved)
+    try {
+      await operation
+    } finally {
+      if (inFlightSaves.get(path) === saved) inFlightSaves.delete(path)
+    }
+  }
+  return { path, currentAdapter, owner, assertCurrent, assertWritable, write }
+}
+
+export interface SnippetSession {
+  path: string
+  /** The file does not exist yet; `source` is the starting template. */
+  create: boolean
+  source: string
+  /** Rejects instead of overwriting anything that changed since this session began. */
+  save(text: string): Promise<void>
+}
+
+export async function editSnippetsFile(): Promise<SnippetSession> {
+  const target = snippetsTarget()
+  await target.owner.whenActive()
+  target.assertCurrent()
+  const { currentAdapter, path } = target
+  // Include a raw tab's pending edit. A conflict or recovered draft has to be
+  // resolved there, before anything is typed here.
+  await save(path)
+  target.assertWritable()
+  const file = (await currentAdapter.exists(path)) ? await currentAdapter.read(path) : null
+  target.assertCurrent()
+  return {
+    path,
+    create: !file,
+    source: file?.content ?? DEFAULT_SNIPPETS_TEMPLATE,
+    save: (text: string) => target.write(text, file?.stat),
   }
 }
 
 export async function openSnippetsFile(): Promise<void> {
   if (!adapter || state.editorMutationFrozen) return
-  await ownership?.whenActive()
-  if (!(await flushPendingSaveAsync())) return
   const path = state.settings.snippetsPath.trim()
   if (!path) {
     notify('Set a snippets file path first')
@@ -3738,17 +3833,16 @@ export async function openSnippetsFile(): Promise<void> {
     return
   }
   try {
-    if (await adapter.exists(path)) {
-      await openFile(path)
-    } else {
-      if (state.editorMutationFrozen) return
-      await ensureParentDirs(path)
-      const stat = await adapter.create(path, DEFAULT_SNIPPETS_TEMPLATE)
-      if (!patchCreatedEntry(path, 'file')) await restartVaultDiscovery()
-      updateMetadata(path, DEFAULT_SNIPPETS_TEMPLATE, stat)
-      await openFile(path)
-      void loadSnippets()
-    }
+    const target = snippetsTarget()
+    await target.owner.whenActive()
+    target.assertCurrent()
+    if (!(await flushPendingSaveAsync())) return
+    target.assertCurrent()
+    // Opening a missing file with a crash draft recovers the draft instead.
+    if (!hasLocalDraft(path) && !(await target.currentAdapter.exists(path)))
+      await target.write(DEFAULT_SNIPPETS_TEMPLATE)
+    target.assertCurrent()
+    await openFile(path)
   } catch (err) {
     notify(`Couldn't open snippets file: ${errMsg(err)}`)
   }

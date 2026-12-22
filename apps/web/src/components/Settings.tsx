@@ -3,7 +3,7 @@ import { validSnippetPath } from '@opal/core/snippets'
 import { PREFERENCES_HELP } from '@opal/core/preferences'
 import { confirmPreferences } from '@opal/core/preferences-ui'
 import type { JSX } from '@solidjs/web'
-import { type Component, createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { type Component, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js'
 import { X } from '~/icons/lucide'
 import { Button } from '~/components/ui/button'
 import { overlayFocusTracker } from '~/components/ui/overlayFocus'
@@ -20,6 +20,7 @@ import {
 } from '../settings'
 import {
   configureFolderTemplates,
+  editSnippetsFile,
   forgetVaultOnThisDevice,
   getTaskPlanner,
   loadPreferencesFromVault,
@@ -32,9 +33,11 @@ import {
   setSettingsOpen,
   setSettingsWindowBounds,
   showVaultSelector,
+  type SnippetSession,
   state,
   switchToDemoVault,
 } from '../store'
+import { SnippetEditor } from './SnippetEditor'
 import { FLAVORS, PALETTES } from '../theme/catppuccin'
 import { DEMO_VAULT_ACTIONS } from '../vault/demo'
 import './Settings.css'
@@ -135,6 +138,39 @@ export const Settings: Component = () => {
   const snippetsPathProblem = () => {
     const draft = snippetsDraft()
     return draft !== null && !validSnippetPath(draft.trim())
+  }
+  let snippetEditButton!: HTMLButtonElement
+  let snippetOpening = false
+  const [snippetBusy, setSnippetBusy] = createSignal(false)
+  const [snippetSession, setSnippetSession] = createSignal<SnippetSession | null>(null)
+  const [snippetOpenError, setSnippetOpenError] = createSignal(false)
+
+  const editSnippets = async (): Promise<void> => {
+    if (snippetOpening) return
+    snippetOpening = true
+    setSnippetBusy(true)
+    setSnippetOpenError(false)
+    try {
+      const session = await editSnippetsFile()
+      if (win?.isConnected) setSnippetSession(session)
+    } catch {
+      snippetOpening = false
+      setSnippetBusy(false)
+      setSnippetOpenError(true)
+      flush()
+      if (document.activeElement === document.body) snippetEditButton.focus()
+    }
+  }
+
+  const closeSnippetEditor = (): void => {
+    // Settings is non-modal; don't pull focus back from somewhere else.
+    const restoreFocus =
+      document.activeElement === document.body || win?.contains(document.activeElement)
+    snippetOpening = false
+    setSnippetBusy(false)
+    setSnippetSession(null)
+    flush()
+    if (restoreFocus) snippetEditButton.focus()
   }
   let preferencesInProgress = false
   const [preferencesBusy, setPreferencesBusy] = createSignal(false)
@@ -592,6 +628,7 @@ export const Settings: Component = () => {
                   spellcheck={false}
                   autocomplete='off'
                   placeholder='snippets.yaml'
+                  disabled={snippetBusy()}
                   value={snippetsDraft() ?? state.settings.snippetsPath}
                   onInput={(e) => {
                     const value = e.currentTarget.value
@@ -614,16 +651,39 @@ export const Settings: Component = () => {
                   YAML lines of <code>trigger: expansion</code>, e.g. <code>btw: by the way</code>.
                   Created on first open.
                 </span>
-                <Button
-                  variant='secondary'
-                  class='self-start'
-                  disabled={snippetsPathProblem()}
-                  onClick={() => void openSnippetsFile()}
-                >
-                  Open snippets file
-                </Button>
+                <div class='settings-actions'>
+                  <Button
+                    variant='secondary'
+                    ref={snippetEditButton}
+                    disabled={
+                      snippetBusy() ||
+                      snippetsPathProblem() ||
+                      !state.settings.snippetsPath ||
+                      state.status !== 'ready' ||
+                      state.editorMutationFrozen
+                    }
+                    onClick={() => void editSnippets()}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    variant='secondary'
+                    disabled={snippetBusy() || snippetsPathProblem()}
+                    onClick={() => void openSnippetsFile()}
+                  >
+                    Open snippets file
+                  </Button>
+                </div>
+                <Show when={snippetOpenError()}>
+                  <span class='settings-error' role='alert'>
+                    Could not open the snippets file.
+                  </span>
+                </Show>
               </div>
             </div>
+            <Show when={snippetSession()}>
+              {(session) => <SnippetEditor session={session()} onClose={closeSnippetEditor} />}
+            </Show>
           </SettingsSection>
 
           <SettingsSection title='Tabs'>

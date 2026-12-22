@@ -200,6 +200,35 @@ test('Opal settings clear the local index without changing notes or live results
   expect(await readFile(path, 'utf8')).toBe(before)
 })
 
+test('snippet settings validate before creation and protect external changes', async ({
+  obsidian,
+  vault,
+}) => {
+  const settings = await openSettings(obsidian)
+  const edit = settings.getByRole('button', { name: 'Edit', exact: true })
+  const yaml = settings.getByRole('textbox', { name: 'YAML substitutions' })
+  const path = join(vault, 'snippets.yaml')
+  await edit.click()
+  await expect(yaml).toHaveValue(/btw: by the way/)
+  await yaml.fill('invalid trigger: expansion')
+  const create = settings.getByRole('button', { name: 'Create', exact: true })
+  await create.click()
+  await expect(yaml).toHaveAttribute('aria-invalid', 'true')
+  await yaml.fill('zzt: original phrase')
+  await create.click()
+  await expect(edit).toBeFocused()
+  expect(await readFile(path, 'utf8')).toBe('zzt: original phrase')
+  await edit.click()
+  await yaml.fill('zzt: my draft')
+  await writeFile(path, 'zzt: external change')
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(yaml).not.toBeEditable()
+  await expect(yaml).toHaveValue('zzt: my draft')
+  expect(await readFile(path, 'utf8')).toBe('zzt: external change')
+  await settings.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(edit).toBeFocused()
+})
+
 test('Opal settings save and restore preferences from the vault', async ({ obsidian, vault }) => {
   const settings = await openSettings(obsidian)
   await settings.getByRole('button', { name: 'Save to vault' }).click()
