@@ -53,6 +53,62 @@ test('Editing toolbar changes just the selected heading in the saved note', asyn
     .toBe(before.replace('\n## Observations\n', '\n### Observations\n'))
 })
 
+test('Focus filters live tasks beside a note and completes only the selected source', async ({
+  obsidian,
+  vault,
+}, testInfo) => {
+  const local = new Date()
+  const day = new Date(local.getTime() - local.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10)
+  const path = join(vault, 'Focus checks.md')
+  const before = [
+    `- [ ] Call the lab 📅 ${day}`,
+    '- [ ] Order supplies 📅 2099-01-01',
+    '- [ ] Follow up 📅 2000-01-01',
+    '- [x] Already done',
+    '- [-] Cancelled',
+  ].join('\n')
+  await writeFile(path, before)
+  const editor = await openFieldNotes(obsidian)
+  const ribbon = obsidian.locator('.workspace-ribbon [aria-label="Open Focus"]')
+  await ribbon.click()
+  const panel = obsidian.locator('.mod-right-split .opal-focus')
+  await expect(editor).toBeVisible()
+  await expect(panel.getByRole('checkbox', { name: 'Complete: Call the lab' })).toBeVisible()
+  await ribbon.click()
+  await expect(panel).toHaveCount(1)
+  await panel.getByRole('button', { name: /Upcoming/ }).click()
+  await expect(panel.getByRole('checkbox')).toHaveAccessibleName('Complete: Order supplies')
+  await panel.getByRole('button', { name: /Overdue/ }).click()
+  await expect(panel.getByRole('checkbox')).toHaveAccessibleName('Complete: Follow up')
+  const unplanned = panel.getByRole('button', { name: /Unplanned/ })
+  await unplanned.press('Enter')
+  await expect(panel.getByRole('checkbox')).toHaveCount(2)
+  await panel.screenshot({ path: testInfo.outputPath('focus.png') })
+  const box = (await panel.boundingBox())!
+  const handle = obsidian.locator('.mod-right-split > .workspace-leaf-resize-handle')
+  const grip = (await handle.boundingBox())!
+  await obsidian.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await obsidian.mouse.down()
+  await obsidian.mouse.move(grip.x - 150, grip.y + grip.height / 2, { steps: 5 })
+  await obsidian.mouse.up()
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(box.width)
+  await panel.screenshot({ path: testInfo.outputPath('focus-wide.png') })
+  await panel.getByRole('button', { name: /Photograph leaves/ }).click()
+  await expect(editor).toContainText('Photograph leaves')
+  const today = panel.getByRole('button', { name: /Today/ })
+  await today.click()
+  await panel.getByRole('checkbox').press('Space')
+  await expect(panel.getByText('No tasks in this group.')).toBeVisible()
+  await expect(today).toBeFocused()
+  await expect
+    .poll(() => readFile(path, 'utf8'))
+    .toBe(before.replace('- [ ] Call the lab 📅 ' + day, `- [x] Call the lab 📅 ${day} ✅ ${day}`))
+  await panel.getByRole('button', { name: 'Open Tasks & Calendar' }).click()
+  await expect(obsidian.locator('.op-dashboard')).toBeVisible()
+})
+
 test('portable dashboard updates the task source and both query results', async ({
   obsidian,
   vault,

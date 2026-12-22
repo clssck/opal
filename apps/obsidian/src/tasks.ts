@@ -26,11 +26,17 @@ import {
 import type { DataviewIndex } from './dataviewIndex'
 import { writeDataviewTask, writeNoteTask } from './dataviewTask'
 import { editableFile, hasVisibleSource, paneEditor } from './editor'
+import { mountFocus } from './focus'
 import { readingTasks, reconcileTaskEditors } from './taskNote'
 
-const TASKS_VIEW = 'opal-tasks'
-const TASKS_ICON = 'list-checks'
-const TASKS_TITLE = 'Tasks & Calendar'
+const dashboard = {
+  type: 'opal-tasks',
+  title: 'Tasks & Calendar',
+  icon: 'list-checks',
+  command: 'open-tasks',
+}
+const focus = { type: 'opal-focus', title: 'Focus', icon: 'target', command: 'open-focus' }
+const taskViews = [dashboard, focus]
 const NOTE_CHECKBOX = 'input.task-list-item-checkbox'
 
 // A vault can still have the original Tasks plugin installed. Do not have two
@@ -45,26 +51,17 @@ function hasDedicatedTasks(app: App) {
   )
 }
 
-class TasksView extends ItemView {
+abstract class TasksView extends ItemView {
   private opened = false
   private dispose?: () => void
 
   constructor(
     leaf: WorkspaceLeaf,
-    private readonly tasks: NativeTasks,
+    private readonly mount: (root: HTMLElement) => (() => void) | undefined,
   ) {
     super(leaf)
-    this.icon = TASKS_ICON
     this.navigation = false
     this.contentEl.tabIndex = -1
-  }
-
-  getViewType() {
-    return TASKS_VIEW
-  }
-
-  getDisplayText() {
-    return TASKS_TITLE
   }
 
   protected async onOpen() {
@@ -82,7 +79,7 @@ class TasksView extends ItemView {
     if (!this.opened) return
     this.dispose?.()
     this.contentEl.empty()
-    this.dispose = this.tasks.mount(this.contentEl)
+    this.dispose = this.mount(this.contentEl)
     if (!this.dispose)
       this.contentEl.createEl('p', {
         text: 'Enable Tasks & Calendar in Opal settings to use this view.',
@@ -96,12 +93,12 @@ export class NativeTasks {
   private readonly pending = new Set<string>()
   private readonly fences = new Map<MarkdownRenderChild, () => void>()
   private readonly reading = new Set<MarkdownRenderChild>()
-  private readonly ribbon: HTMLElement
+  private readonly ribbons: HTMLElement[] = []
   private running = true
   private ready = false
   private enabled = false
   private unsubscribe?: () => void
-  private opening?: Promise<void>
+  private readonly opening = new Set<string>()
   private storedSettings?: PlannerSettings
 
   constructor(
@@ -134,33 +131,62 @@ export class NativeTasks {
       },
       settings,
     )
-    plugin.registerView(TASKS_VIEW, (leaf) => new TasksView(leaf, this))
-    this.ribbon = plugin.addRibbonIcon(TASKS_ICON, `Open ${TASKS_TITLE}`, this.open)
-    this.ribbon.setAttribute('aria-label', `Open ${TASKS_TITLE}`)
-    if (!this.ribbon.matches('button, a[href]')) {
-      this.ribbon.setAttribute('role', 'button')
-      this.ribbon.tabIndex = 0
-      plugin.registerDomEvent(
-        this.ribbon,
-        'keydown',
-        (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return
-          event.preventDefault()
-          event.stopImmediatePropagation()
-          this.open()
-        },
-        true,
+    for (const panel of taskViews) {
+      // ItemView reads the view type during super(), before instance fields exist.
+      class PanelView extends TasksView {
+        getViewType() {
+          return panel.type
+        }
+        getDisplayText() {
+          return panel.title
+        }
+        getIcon() {
+          return panel.icon
+        }
+      }
+      plugin.registerView(
+        panel.type,
+        (leaf) =>
+          new PanelView(leaf, (root) => {
+            if (!this.active) return
+            if (panel === dashboard) return this.planner.mount(root)
+            return mountFocus(root, this.planner, {
+              dashboard: () => void this.open(dashboard),
+              source: (task) => void this.openSource(task),
+              complete: (task) => this.toggleNote(task, { marker: 'x' }),
+            })
+          }),
       )
+      const name = `Open ${panel.title}`
+      const open = () => void this.open(panel)
+      const ribbon = plugin.addRibbonIcon(panel.icon, name, open)
+      this.ribbons.push(ribbon)
+      ribbon.setAttribute('aria-label', name)
+      if (!ribbon.matches('button, a[href]')) {
+        ribbon.setAttribute('role', 'button')
+        ribbon.tabIndex = 0
+        plugin.registerDomEvent(
+          ribbon,
+          'keydown',
+          (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopImmediatePropagation()
+            open()
+          },
+          true,
+        )
+      }
+      plugin.addCommand({
+        id: panel.command,
+        name,
+        checkCallback: (checking) => {
+          if (!this.active) return false
+          if (!checking) open()
+          return true
+        },
+      })
     }
-    plugin.addCommand({
-      id: 'open-tasks',
-      name: `Open ${TASKS_TITLE}`,
-      checkCallback: (checking) => {
-        if (!this.active) return false
-        if (!checking) this.open()
-        return true
-      },
-    })
     this.registerNoteCommands()
     this.registerNoteCheckboxes()
 
@@ -230,7 +256,7 @@ export class NativeTasks {
       this.running = false
       for (const block of this.fences.keys()) block.unload()
       for (const section of this.reading) section.unload()
-      app.workspace.detachLeavesOfType(TASKS_VIEW)
+      for (const panel of taskViews) app.workspace.detachLeavesOfType(panel.type)
       this.planner.destroy()
     })
     app.workspace.onLayoutReady(() => {
@@ -254,59 +280,57 @@ export class NativeTasks {
   }
 
   setEnabled(enabled: boolean) {
-    this.ribbon.toggle(enabled)
+    for (const ribbon of this.ribbons) ribbon.toggle(enabled)
     if (this.enabled === enabled) return
     this.enabled = enabled
     this.planner.setEnabled(enabled)
     this.syncIndex()
     this.refreshFences()
-    for (const leaf of this.plugin.app.workspace.getLeavesOfType(TASKS_VIEW)) {
-      if (leaf.view instanceof TasksView) leaf.view.refresh()
+    for (const panel of taskViews) {
+      for (const leaf of this.plugin.app.workspace.getLeavesOfType(panel.type)) {
+        if (leaf.view instanceof TasksView) leaf.view.refresh()
+      }
     }
   }
 
-  mount(root: HTMLElement) {
-    if (this.active) return this.planner.mount(root)
-  }
-
   displaySettings(container: HTMLElement) {
-    new Setting(container).setName(TASKS_TITLE).setHeading()
+    new Setting(container).setName(dashboard.title).setHeading()
     const row = new Setting(container)
       .setName('Task statuses and saved filters')
       .setDesc('Configure custom checkbox states and save your task queries in the dashboard.')
     const button = new ButtonComponent(row.controlEl)
       .setButtonText('Open dashboard')
-      .onClick(this.open)
+      .onClick(() => this.open(dashboard))
     return (enabled: boolean) => {
       button.setDisabled(!enabled)
     }
   }
 
-  private readonly open = () => {
-    if (!this.active || this.opening) return
-    const { workspace } = this.plugin.app
-    const existing = workspace.getLeavesOfType(TASKS_VIEW)[0]
-    const leaf = existing ?? workspace.getLeaf('tab')
-    this.opening = (
-      existing ? Promise.resolve() : leaf.setViewState({ type: TASKS_VIEW, active: true })
-    )
-      .then(async () => {
-        if (!this.running) {
-          if (leaf.view.getViewType() === TASKS_VIEW) leaf.detach()
-          return
-        }
-        if (!this.active) return
-        await workspace.revealLeaf(leaf)
-        if (!this.active) return
-        workspace.setActiveLeaf(leaf, { focus: true })
-        if (leaf.view instanceof TasksView) leaf.view.contentEl.focus({ preventScroll: true })
-      })
-      .catch(() => {
-        if (this.active) new Notice(`Could not open ${TASKS_TITLE}.`)
-      })
-      .finally(() => {
-        this.opening = undefined
-      })
+  private async open(panel: typeof dashboard) {
+    const { type } = panel
+    if (!this.active || this.opening.has(type)) return
+    this.opening.add(type)
+    try {
+      const { workspace } = this.plugin.app
+      const existing = workspace.getLeavesOfType(type)[0]
+      const leaf =
+        existing ?? (panel === focus ? workspace.getRightLeaf(false) : workspace.getLeaf('tab'))
+      if (!leaf) throw new Error('Sidebar unavailable')
+      if (!existing) await leaf.setViewState({ type, active: true })
+      if (!this.running) {
+        if (leaf.view.getViewType() === type) leaf.detach()
+        return
+      }
+      if (!this.active) return
+      await workspace.revealLeaf(leaf)
+      if (!this.active) return
+      workspace.setActiveLeaf(leaf, { focus: true })
+      if (leaf.view instanceof TasksView) leaf.view.contentEl.focus({ preventScroll: true })
+    } catch {
+      if (this.active) new Notice(`Could not open ${panel.title}.`)
+    } finally {
+      this.opening.delete(type)
+    }
   }
 
   private async openSource(task: TaskItem) {

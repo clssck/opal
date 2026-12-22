@@ -141,7 +141,7 @@ function allowed(plugin: Plugin, id: string, file: host.TFile | null) {
 // Commands that can answer true in this host, by owning module.
 const observable: Partial<Record<ModuleId, string[]>> = {
   canvas: ['create-canvas', 'open-canvas'],
-  tasks: ['open-tasks'],
+  tasks: ['open-tasks', 'open-focus'],
   folders: [
     'new-project-folder',
     'new-note-from-template',
@@ -451,6 +451,7 @@ test('plugin unload closes the picker and keeps a disabled-by-unload plugin iner
   plugin.disable()
   expect(picker.isOpen).toBe(false)
   expect(allowed(plugin, 'open-tasks', f.note)).toBe(false)
+  expect(allowed(plugin, 'open-focus', f.note)).toBe(false)
   expect(allowed(plugin, 'new-project-folder', f.note)).toBe(false)
   expect(allowed(plugin, 'insert-toc', f.note)).toBe(false)
 })

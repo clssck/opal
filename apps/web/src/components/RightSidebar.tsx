@@ -1,5 +1,11 @@
 import { localDay } from '@opal/core/planner/model'
-import { focusGroups, isTaskDay, type TaskItem, type TaskPriority } from '@opal/core/tasks'
+import {
+  focusGroups,
+  relativeDue,
+  taskBreadcrumb,
+  type TaskItem,
+  type TaskPriority,
+} from '@opal/core/tasks'
 import {
   ChevronDown,
   ChevronUp,
@@ -182,7 +188,6 @@ const PRIORITY_ICONS: Partial<Record<TaskPriority, typeof ChevronUp>> = {
 
 // Locale formatters built once. The Focus panel only ever formats relative to
 // "today", so these are stateless and shared across rows.
-const RTF = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' })
 const MONTH_FMT = new Intl.DateTimeFormat('en-US', { month: 'long' })
 const WEEKDAY_FMT = new Intl.DateTimeFormat('en-US', { weekday: 'long' })
 
@@ -604,7 +609,7 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
         </span>
       </div>
       <div class='focus-task-meta'>
-        <span class='focus-crumb'>{breadcrumb(props.task.path)}</span>
+        <span class='focus-crumb'>{taskBreadcrumb(props.task.path)}</span>
       </div>
       <Show when={props.task.due || props.task.scheduled || props.task.start}>
         <div class='focus-dates'>
@@ -628,26 +633,6 @@ const FocusRow: Component<{ task: TaskItem; today: string }> = (props) => (
     </button>
   </div>
 )
-
-// "in 3 days" / "today" / "2 months ago". Both args are local YYYY-MM-DD; the
-// diff is computed in UTC to dodge DST drift, then bucketed into the widest unit.
-function relativeDue(due: string, today: string): string {
-  if (!isTaskDay(due)) return 'invalid date'
-  const [ay, am, ad] = due.split('-').map(Number)
-  const [by, bm, bd] = today.split('-').map(Number)
-  const days = Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / 86_400_000)
-  if (Math.abs(days) < 31) return RTF.format(days, 'day')
-  const months = Math.round(days / 30)
-  if (Math.abs(months) < 12) return RTF.format(months, 'month')
-  return RTF.format(Math.round(days / 365), 'year')
-}
-
-// "Folder › Note" (or just "Note" at the vault root), from a task's file path.
-function breadcrumb(path: string): string {
-  const parts = path.split('/')
-  const note = parts[parts.length - 1].replace(/\.md$/i, '')
-  return parts.length > 1 ? `${parts[parts.length - 2]} › ${note}` : note
-}
 
 // Renders a frontmatter value: arrays as chips, objects as compact JSON,
 // everything else as plain text.

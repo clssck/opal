@@ -3,6 +3,79 @@
 @import '@opal/core/planner.css';
 @import '@opal/core/template-ui.css';
 
+.opal-focus {
+  display: grid;
+  gap: var(--size-4-3);
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--font-ui-small);
+}
+
+.opal-focus time,
+.opal-focus small,
+.opal-focus [role='status'] {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin: 0;
+}
+
+.opal-focus-filters {
+  display: grid;
+  gap: var(--size-4-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.opal-focus button {
+  height: auto;
+  padding: var(--size-4-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.opal-focus-filters button {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.opal-focus button[aria-pressed='true'] {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--font-semibold);
+}
+
+.opal-focus-task {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-4-1);
+}
+
+.opal-focus-task input[type='checkbox'] {
+  flex: none;
+  margin: var(--size-4-3) 0 0;
+}
+
+.opal-focus-task button {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--size-2-1);
+  justify-items: start;
+  justify-content: stretch;
+  text-align: start;
+  background: transparent;
+  box-shadow: none;
+}
+
+.opal-focus-task button:hover {
+  background: var(--background-modifier-hover);
+}
+
+.opal-focus :is(button, input):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
 .opal-canvas-view {
   display: flex;
   flex-direction: column;

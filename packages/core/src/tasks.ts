@@ -444,6 +444,27 @@ export function cycleTaskLine(content: string, line: number, today: string): str
   return editSource(content, found, { marker: statusToChar(next) }, today, [])
 }
 
+let relativeTime: Intl.RelativeTimeFormat | undefined
+
+/** Both dates are local calendar days. Compare in UTC so DST cannot skew the difference. */
+export function relativeDue(due: string, today: string): string {
+  if (!isTaskDay(due)) return 'invalid date'
+  const [ay, am, ad] = due.split('-').map(Number)
+  const [by, bm, bd] = today.split('-').map(Number)
+  const days = Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / 86_400_000)
+  const format = (relativeTime ??= new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' }))
+  if (Math.abs(days) < 31) return format.format(days, 'day')
+  const months = Math.round(days / 30)
+  if (Math.abs(months) < 12) return format.format(months, 'month')
+  return format.format(Math.round(days / 365), 'year')
+}
+
+export function taskBreadcrumb(path: string): string {
+  const parts = path.split('/')
+  const note = parts[parts.length - 1].replace(/\.md$/i, '')
+  return parts.length > 1 ? `${parts[parts.length - 2]} › ${note}` : note
+}
+
 export interface FocusGroups {
   overdue: TaskItem[]
   today: TaskItem[]
