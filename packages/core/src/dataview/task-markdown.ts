@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import { markdownTarget } from '../metadata'
+import { isLocalLinkTarget, markdownTarget } from '../metadata'
 import { inferOutlink } from './values'
 import type { DvLink, DvTaskPart } from './types'
 import { Link } from './vendor/data-model/value'
@@ -44,17 +44,22 @@ export function taskParts(text: string, resolve: (link: Link) => DvLink): DvTask
         current.push({ tag: 'code', children: [token.content] })
         break
       case 'wiki': {
-        const [target, alias] = token.content.split('|', 2)
-        current.push(resolve(Link.infer(target.trim(), false, alias)))
+        const [path, alias] = token.content.split('|', 2)
+        const target = path.trim()
+        if (isLocalLinkTarget(target)) current.push(resolve(Link.infer(target, false, alias)))
+        else current.push(alias || target)
         break
       }
       case 'link_open': {
         const url = String(token.attrGet('href') ?? '')
         let label = ''
         while (++i < tokens.length && tokens[i].type !== 'link_close') label += tokens[i].content
-        if (/^(?:https?:\/\/|mailto:)/i.test(url)) current.push({ kind: 'external', url, label })
-        else if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(url)) current.push(label)
-        else current.push(resolve(inferOutlink(markdownTarget(url), label)))
+        if (/^(?:https?:\/\/|mailto:)/i.test(url) && URL.canParse(url)) {
+          current.push({ kind: 'external', url, label })
+        } else {
+          const target = markdownTarget(url)
+          current.push(isLocalLinkTarget(target) ? resolve(inferOutlink(target, label)) : label)
+        }
         break
       }
       case 'softbreak':

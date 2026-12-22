@@ -124,7 +124,10 @@ function collectTags(masked: string, tags: Set<string>, ordered?: string[]): voi
 
 const LINK_RE =
   /!?\[\[((?:\\.|[^\]\\\n])+)\]\]|!?\[((?:\\.|[^\]\\\n])*)\]\(\s*(<[^>\n]*>|(?:\\.|[^()\s\\]|\([^()\n]*\))+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)/gu
-const LINK_SCHEME = /^(?:[a-z][\w+.-]*:|[/\\]{2})/i
+// Classify the decoded destination, not just the spelling in Markdown.
+export function isLocalLinkTarget(target: string): boolean {
+  return !/^\s*(?:[a-z][\w+.-]*:|[/\\]{2})|\p{Cc}/iu.test(target)
+}
 
 // Outlinks are stored as link text. A literal hash in a Markdown destination
 // must stay distinct from a heading separator until Dataview builds the link.
@@ -152,7 +155,7 @@ function collectOutlinks(masked: string, out: Set<string>, item?: DvListItem): v
       if (item) display = m[2].replace(/\\([\\[\]])/g, '$1')
       target = markdownTarget(m[3].replace(/^<|>$/g, ''))
     }
-    if (!target || LINK_SCHEME.test(target)) continue
+    if (!target || !isLocalLinkTarget(target)) continue
     out.add(target)
     if (item) (item.outlinks ??= []).push({ target, display })
   }
@@ -447,13 +450,7 @@ export function dataviewNote(
 
 /** Candidate vault-relative paths, in lookup order. Never accepts a URL or escapes the vault. */
 export function localCsvPaths(source: string, origin: string): string[] {
-  if (
-    LINK_SCHEME.test(source) ||
-    source.includes('\\') ||
-    /\p{Cc}/u.test(source) ||
-    !/\.csv$/i.test(source)
-  )
-    return []
+  if (!isLocalLinkTarget(source) || source.includes('\\') || !/\.csv$/i.test(source)) return []
   function normalize(path: string): string | undefined {
     const parts: string[] = []
     for (const segment of path.split('/')) {
@@ -465,7 +462,9 @@ export function localCsvPaths(source: string, origin: string): string[] {
         parts.push(segment)
       }
     }
-    return parts.join('/')
+    // Removing a vault-root slash or parent segments can expose a drive or URL scheme.
+    const candidate = parts.join('/')
+    return isLocalLinkTarget(candidate) ? candidate : undefined
   }
   if (source.startsWith('/')) {
     const path = normalize(source)

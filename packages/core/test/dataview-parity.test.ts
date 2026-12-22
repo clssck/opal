@@ -264,6 +264,31 @@ describe('task source identity', () => {
     })
   })
 
+  it('keeps nonlocal task targets out of vault links after Markdown decoding', () => {
+    const note = parseDataviewPage(
+      'Plan.md',
+      '- [ ] [[file:/Docs|File]] [Remote](%2F%2Fexample.org) [Bad](https://) [Docs](https://example.org) [Local](My%20Note.md)',
+    )
+    expect(note.outlinks).toEqual(['My Note.md'])
+    expect(run('TASK', [note])).toMatchObject({
+      tasks: [
+        {
+          parts: [
+            'File',
+            ' ',
+            'Remote',
+            ' ',
+            'Bad',
+            ' ',
+            { kind: 'external', url: 'https://example.org', label: 'Docs' },
+            ' ',
+            { kind: 'link', path: 'My Note.md', label: 'Local' },
+          ],
+        },
+      ],
+    })
+  })
+
   it('indexes Markdown and wiki links on their own task, excluding code and comments', () => {
     const notes = [
       parseDataviewPage(
