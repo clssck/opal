@@ -1,0 +1,54 @@
+# Opal
+
+Opal is a community plugin for Obsidian. Query notes, plan tasks, calculate table formulas and draw diagrams without leaving your vault. [Opal Web](https://opal.kulcsly.uk/) is a separate browser editor for the same files. You don't need a web account or a running server to use the plugin.
+
+## Install in Obsidian
+
+Use Obsidian 1.8.7 or later. Back up your vault before trying a development build.
+
+1. Download `opal-obsidian` from a successful [main branch CI run](https://github.com/clssck/opal/actions/workflows/ci.yml?query=branch%3Amain) while signed in to GitHub, or build it below.
+2. Close Obsidian and extract the contents into `.obsidian/plugins/opal/` in your vault. `manifest.json`, `main.js` and `styles.css` should sit directly inside `opal/`.
+3. Reopen the vault and enable **Opal** under **Settings → Community plugins**. Choose the tools you want in **Settings → Opal**.
+
+## Try a task query
+
+Paste this into a Markdown note, then switch to Reading view:
+
+````markdown
+- [ ] Collect samples
+
+```opal-tasks
+not done
+description includes Collect samples
+```
+````
+
+Check the task in the results. Opal marks the original line complete, so it leaves the open-task list. To draw a board, run **Create Opal canvas** from the command palette. Boards use `.opalcanvas`, not Obsidian's native `.canvas` format.
+
+Use `opal-dataview` and `opal-tasks` to select Opal explicitly alongside Dataview or Tasks. The supported query languages are subsets; Opal doesn't run DataviewJS. See the [feature catalog](FEATURES.md) for formulas, templates, diagrams, shortcuts and differences between the plugin and Web.
+
+## Vault access and privacy
+
+- Opal reads vault files to index notes and suggest words. It caches metadata and suggestions in IndexedDB on this device. **Settings → Opal → Clear local index** clears this vault's cache.
+- Task edits change the source Markdown. Templates and Waypoint indexes can update files automatically when enabled. Shared preferences live in `opal-preferences.json` at the vault root and can sync with the vault.
+- For compatibility, Opal checks whether Dataview, Tasks and Waypoint are enabled, reads Waypoint's `data.json` for its marker, and can read file bookmarks for `file.starred`. These integrations use internal Obsidian interfaces and may change between versions.
+- The plugin doesn't send notes to Opal Web or collect telemetry. Mobile behavior hasn't been verified. Report problems with a minimal example in [Issues](https://github.com/clssck/opal/issues), not a copy of your vault.
+
+## Build from source
+
+From the repository root with Bun 1.5.0 and Node.js 24:
+
+```sh
+bun install --frozen-lockfile
+bun run build:obsidian
+```
+
+Copy the contents of `apps/obsidian/dist/` into the plugin directory above. `bun run build` builds both Web and the plugin. For a test with a disposable vault, follow the [manual test guide](MANUAL_TEST.md).
+
+## License and credits
+
+Opal's original code is [MIT licensed](LICENSE). Third-party code, fonts, icons and trademarks retain their own terms. Opal is independent of Obsidian and the projects and vendors represented in diagrams.
+
+- The query engine adapts parts of Michael Brenan's [Dataview](https://github.com/blacksmithgu/obsidian-dataview) under the [MIT license](packages/core/src/dataview/vendor/LICENSE.txt). See the [source and changes](packages/core/src/dataview/vendor/SOURCE.txt).
+- Table formulas use [Advanced Tables](https://github.com/tgrosinger/md-advanced-tables). The plugin bundle includes `table-licenses.txt` and the [Excalifont license](packages/canvas/render/fonts/OFL.txt).
+- See the [icon pack terms](assets/packs/LICENSES.md), [Apache 2.0](licenses/Apache-2.0.txt), [Lucide and Feather licenses](licenses/Lucide.txt), and the [web icon themes](apps/web/src/icons/themes) for asset credits and restrictions.

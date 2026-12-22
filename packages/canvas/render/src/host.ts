@@ -1,3 +1,4 @@
+import { workerFactory } from "#worker-factory";
 import type { Id } from "@opal/canvas-model";
 import type { RenderRequest, RenderStats, SceneDelta } from "./engine";
 import type { FromWorker, ToWorker } from "./protocol";
@@ -160,7 +161,8 @@ class WorkerHost implements StaticHost {
 
 /** Start a worker host; rejects when the worker cannot draw (caller falls back to `createMainHost`). */
 export async function createWorkerHost(cb: HostCallbacks): Promise<StaticHost> {
-	const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+	if (!workerFactory) return createMainHost(cb);
+	const worker = workerFactory();
 	const host = new WorkerHost(worker, cb);
 	try {
 		await host.start();

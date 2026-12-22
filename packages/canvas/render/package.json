@@ -7,6 +7,10 @@
     "./src/worker.ts"
   ],
   "imports": {
+    "#worker-factory": {
+      "opal-embedded": "./src/embeddedWorker.ts",
+      "default": "./src/browserWorker.ts"
+    },
     "#font-urls": {
       "opal-embedded": "./src/embeddedFonts.ts",
       "default": "./src/fontUrls.ts"

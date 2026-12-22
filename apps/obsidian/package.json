@@ -3,8 +3,8 @@
   "private": true,
   "type": "commonjs",
   "scripts": {
-    "bundle": "mkdir -p dist && cp manifest.json dist/ && cp ../../packages/canvas/render/fonts/OFL.txt dist/ && bun ../../packages/core/tableLicenses.ts && bun build src/main.ts styles.css --outdir=dist --entry-naming='[name].[ext]' --format=cjs --target=browser --conditions=opal-embedded --external=obsidian --external='@codemirror/*'",
-    "build": "bun check && bun run bundle --minify",
+    "bundle": "mkdir -p dist && cp ../../manifest.json ../../LICENSE dist/ && cp ../../packages/canvas/render/fonts/OFL.txt dist/ && bun ../../packages/core/tableLicenses.ts && bun build src/main.ts styles.css --outdir=dist --entry-naming='[name].[ext]' --format=cjs --target=browser --conditions=opal-embedded --external=obsidian --external='@codemirror/*'",
+    "build": "bun check && bun run bundle --minify --metafile=build-graph.local && bun scripts/appendNotices.ts",
     "dev": "bun run bundle --watch --development --sourcemap=inline",
     "typecheck": "bun check"
   },
