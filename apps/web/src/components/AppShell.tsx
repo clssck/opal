@@ -9,7 +9,7 @@ import {
 } from 'solid-js'
 import { warmShellChunks } from '../prefetch'
 import { LEFT_BOUNDS, pointerWidth, RESIZE_STEP, RIGHT_BOUNDS, widthFromKey } from '../resize'
-import { drawerToClose, NARROW_MAX } from '../responsive'
+import { NARROW_MAX } from '../responsive'
 import {
   dismissNotice,
   getTaskPlanner,
@@ -69,26 +69,11 @@ export const AppShell: Component = () => {
   const [leftPx, setLeftPx] = createSignal(() => state.leftWidth)
   const [rightPx, setRightPx] = createSignal(() => state.rightWidth)
 
-  // Overlay-drawer mode: at/below NARROW_MAX the sidebars float over the content
-  // behind a scrim instead of squeezing it. Detection is component-local.
-  const [narrow, setNarrow] = createSignal(false)
-  const drawerOpen = () => narrow() && (state.ui.left || state.ui.right)
-  const closeDrawers = () => {
-    if (state.ui.left) toggleLeft()
-    if (state.ui.right) toggleRight()
+  const [narrow, setNarrow] = createSignal(window.innerWidth <= NARROW_MAX)
+  const closeDrawer = () => {
+    if (state.ui.drawer === 'left') toggleLeft()
+    else if (state.ui.drawer === 'right') toggleRight()
   }
-
-  // Narrow overlay-drawer mode is single-open: opening one sidebar closes the
-  // other. The store toggles are independent, so enforce the invariant here off
-  // the responsive signal; wide mode keeps both sidebars open unchanged.
-  createEffect(
-    () => ({ left: state.ui.left, right: state.ui.right, narrow: narrow() }),
-    ({ left, right, narrow }, prev) => {
-      if (!narrow || !left || !right) return
-      if (drawerToClose(prev?.left ?? left, prev?.right ?? right) === 'left') toggleLeft()
-      else toggleRight()
-    },
-  )
 
   // Freeze the shell while committing the last changes before a PWA update.
   createEffect(
@@ -108,17 +93,15 @@ export const AppShell: Component = () => {
     // Warm the editor / command-overlay chunks now the shell is up (idle, best-effort).
     warmShellChunks()
 
-    const mq = window.matchMedia(`(max-width: ${NARROW_MAX}px)`)
-    const syncNarrow = (isNarrow: boolean) => {
-      setNarrow(isNarrow)
-      syncSidebarVisibilityForViewport(isNarrow)
+    const syncLayout = () => {
+      setNarrow(window.innerWidth <= NARROW_MAX)
+      syncSidebarVisibilityForViewport()
     }
-    syncNarrow(mq.matches)
-    const onNarrowChange = (e: MediaQueryListEvent) => syncNarrow(e.matches)
-    mq.addEventListener('change', onNarrowChange)
+    syncLayout()
+    window.addEventListener('resize', syncLayout)
 
     return () => {
-      mq.removeEventListener('change', onNarrowChange)
+      window.removeEventListener('resize', syncLayout)
       clearTimeout(leftCommit)
       clearTimeout(rightCommit)
     }
@@ -211,7 +194,7 @@ export const AppShell: Component = () => {
     scheduleCommit(side)
   }
   return (
-    <div class={{ 'opal-shell': true, 'is-narrow': narrow() }} ref={shellEl}>
+    <div class='opal-shell' data-drawer={state.ui.drawer ?? undefined} ref={shellEl}>
       <Topbar />
       <Show when={state.notice}>
         {(notice) => (
@@ -225,7 +208,7 @@ export const AppShell: Component = () => {
       </Show>
       <AppUpdateNotice />
       <div class='opal-body' ref={bodyEl}>
-        <Show when={state.ui.left}>
+        <Show when={state.ui.left || state.ui.drawer === 'left'}>
           <aside class='opal-left' id='opal-left-panel'>
             <Explorer />
           </aside>
@@ -249,7 +232,7 @@ export const AppShell: Component = () => {
         <Show when={state.ui.planner}>
           <PlannerWorkspace />
         </Show>
-        <Show when={state.ui.right}>
+        <Show when={state.ui.right || state.ui.drawer === 'right'}>
           <hr
             class='resize-handle'
             aria-orientation='vertical'
@@ -267,12 +250,12 @@ export const AppShell: Component = () => {
             <RightSidebar />
           </aside>
         </Show>
-        <Show when={drawerOpen()}>
+        <Show when={state.ui.drawer}>
           <button
             type='button'
             class='opal-scrim'
             aria-label='Close sidebar'
-            onClick={closeDrawers}
+            onClick={closeDrawer}
           />
         </Show>
       </div>

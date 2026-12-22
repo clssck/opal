@@ -285,7 +285,7 @@ export const DEFAULT_VAULT_SESSION_PREFERENCES: Readonly<VaultSessionPreferences
   expandedFolders: [],
   sidebar: {
     leftOpen: true,
-    rightOpen: true,
+    rightOpen: false,
     leftWidth: 280,
     rightWidth: 320,
   },

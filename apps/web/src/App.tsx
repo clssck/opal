@@ -5,7 +5,6 @@ import { buttonVariants } from './components/ui/buttonVariants'
 import { addCommand, commands, eventMatchesHotkey, parseHotkey } from './plugins/api'
 import { registerBuiltins } from './plugins/builtins'
 import { AppShell } from './prefetch'
-import { NARROW_MAX } from './responsive'
 import {
   activePath,
   activeTab,
@@ -97,13 +96,9 @@ function onKeyDown(e: KeyboardEvent): void {
     if (overlay) closeOverlays()
     else if (ui.settings) setSettingsOpen(false)
     else if (ui.planner) closeOverlays()
-    else if (
-      state.status !== 'gate' &&
-      (ui.left || ui.right) &&
-      window.matchMedia(`(max-width: ${NARROW_MAX}px)`).matches
-    ) {
-      if (ui.left) toggleLeft()
-      if (ui.right) toggleRight()
+    else if (state.status !== 'gate' && ui.drawer) {
+      if (ui.drawer === 'left') toggleLeft()
+      else toggleRight()
     } else return
     e.preventDefault()
     return

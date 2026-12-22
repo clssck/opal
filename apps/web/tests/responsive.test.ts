@@ -1,29 +1,35 @@
 import { describe, expect, it } from 'vitest'
-import { defaultSidebarOpen, drawerToClose, NARROW_MAX } from '../src/responsive'
+import { dockedSidebars, NARROW_MAX } from '../src/responsive'
 
-describe('defaultSidebarOpen', () => {
-  it('keeps sidebars closed at or below the narrow breakpoint (inclusive)', () => {
-    expect(defaultSidebarOpen(320)).toBe(false)
-    expect(defaultSidebarOpen(NARROW_MAX)).toBe(false)
+describe('sidebar docking', () => {
+  const sidebar = { leftOpen: true, rightOpen: true, leftWidth: 280, rightWidth: 320 }
+
+  it.each([
+    [320, false, false],
+    [NARROW_MAX, false, false],
+    [NARROW_MAX + 1, false, false],
+    [764, false, false],
+    [765, true, false],
+    [766, true, false],
+    [1089, true, false],
+    [1090, true, true],
+    [1091, true, true],
+  ] as const)('leaves room for the editor at %i px', (width, left, right) => {
+    expect(dockedSidebars(width, sidebar)).toEqual({ left, right })
   })
 
-  it('opens sidebars above the narrow breakpoint', () => {
-    expect(defaultSidebarOpen(NARROW_MAX + 1)).toBe(true)
-    expect(defaultSidebarOpen(1280)).toBe(true)
-  })
-})
-
-describe('drawerToClose', () => {
-  it('closes the previously-open drawer so the just-opened one wins', () => {
-    expect(drawerToClose(true, false)).toBe('left')
-    expect(drawerToClose(false, true)).toBe('right')
-  })
-
-  it('defaults to closing the right when both were already open', () => {
-    expect(drawerToClose(true, true)).toBe('right')
-  })
-
-  it('defaults to the right when neither drawer was open', () => {
-    expect(drawerToClose(false, false)).toBe('right')
+  it('only charges for preferred panels and accounts for custom widths', () => {
+    expect(dockedSidebars(805, { ...sidebar, leftOpen: false })).toEqual({
+      left: false,
+      right: true,
+    })
+    expect(dockedSidebars(900, { ...sidebar, leftWidth: 520 })).toEqual({
+      left: false,
+      right: true,
+    })
+    expect(dockedSidebars(1280, { ...sidebar, rightOpen: false })).toEqual({
+      left: true,
+      right: false,
+    })
   })
 })

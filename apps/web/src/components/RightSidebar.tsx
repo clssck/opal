@@ -47,11 +47,10 @@ import {
 import { createDebouncedDocument } from './debouncedDocument'
 import './RightSidebar.css'
 
-type Tab = RightTab | 'properties' | 'focus'
-type AsyncTab = Extract<Tab, 'backlinks' | 'tags' | 'focus'>
+type AsyncTab = Extract<RightTab, 'backlinks' | 'tags' | 'focus'>
 const NO_MOUNTED_TABS: ReadonlySet<AsyncTab> = new Set()
 
-function isAsyncTab(tab: Tab): tab is AsyncTab {
+function isAsyncTab(tab: RightTab): tab is AsyncTab {
   return tab === 'backlinks' || tab === 'tags' || tab === 'focus'
 }
 function sameBacklinks(previous: readonly Backlink[], next: readonly Backlink[]): boolean {
@@ -161,7 +160,7 @@ function sameProperties(
   return true
 }
 
-const TABS: { id: Tab; label: string; icon: typeof Link2 }[] = [
+const TABS: { id: RightTab; label: string; icon: typeof Link2 }[] = [
   { id: 'backlinks', label: 'Links', icon: Link2 },
   { id: 'outline', label: 'Outline', icon: ListTree },
   { id: 'tags', label: 'Tags', icon: Tags },
@@ -219,7 +218,8 @@ function createSidebarQuery<Key, Row>(
   equalRows: (previous: Row[], next: Row[]) => boolean,
   equalKey: (previous: Key, next: Key) => boolean = Object.is,
 ) {
-  const [rows, setRows] = createSignal<Row[]>()
+  // Undefined is loading; null is a failed query, never an empty result.
+  const [rows, setRows] = createSignal<Row[] | null>()
   let snapshot: { key: Key; value: Row[] } | undefined
   let loading = false
   let target: Key | null = null
@@ -236,7 +236,8 @@ function createSidebarQuery<Key, Row>(
   const fetchKey = (key: Key): void => {
     const request = query(key)
     if (!request) {
-      setRows([])
+      // Metadata is not ready yet: still loading, not a failure.
+      setRows(undefined)
       return
     }
     if (Array.isArray(request)) {
@@ -250,7 +251,7 @@ function createSidebarQuery<Key, Row>(
       if (target === null) return
       if (equalKey(key, target)) {
         if (fresh) apply(key, fresh)
-        else setRows([])
+        else setRows(null)
       } else if (!snapshot || !equalKey(snapshot.key, target)) {
         fetchKey(target)
       }
@@ -265,6 +266,7 @@ function createSidebarQuery<Key, Row>(
       setRows(snapshot.value)
       return
     }
+    if (untrack(rows) === null) setRows(undefined)
     if (!loading) fetchKey(key)
   })
   return { rows, apply }
@@ -272,7 +274,7 @@ function createSidebarQuery<Key, Row>(
 
 const SIDEBAR_TABS_ID = 'right-sidebar-tabs'
 
-const SidebarPanel: ParentComponent<{ id: Tab; activeTab: Tab }> = (props) => (
+const SidebarPanel: ParentComponent<{ id: RightTab; activeTab: RightTab }> = (props) => (
   <div
     class={props.id === 'focus' ? 'focus' : 'rsb-panel'}
     role='tabpanel'
@@ -286,17 +288,16 @@ const SidebarPanel: ParentComponent<{ id: Tab; activeTab: Tab }> = (props) => (
 )
 
 export const RightSidebar: Component = () => {
-  // Properties and Focus are local overrides of the three persisted tabs.
-  const [tab, setTab] = createSignal<Tab>(() => state.ui.rightTab)
+  const [tab, setTab] = createSignal<RightTab>(() => state.ui.rightTab)
   const mountedAsyncTabs = createMemo<ReadonlySet<AsyncTab>>((prev) => {
     const mounted = prev ?? NO_MOUNTED_TABS
     const id = tab()
     return isAsyncTab(id) && !mounted.has(id) ? new Set(mounted).add(id) : mounted
   })
 
-  const select = (id: Tab): void => {
+  const select = (id: RightTab): void => {
     setTab(id)
-    if (id !== 'properties' && id !== 'focus') setRightTab(id)
+    setRightTab(id)
   }
 
   const { path: docPath, content: docContent } = createDebouncedDocument()
@@ -325,7 +326,7 @@ export const RightSidebar: Component = () => {
   const path = createMemo(() => activePath())
   const { rows: backlinks, apply: applyBacklinks } = createSidebarQuery(
     () => (tab() === 'backlinks' ? ([path(), state.indexVersion] as const) : null),
-    ([notePath]) => (notePath ? (getMetadata()?.backlinks(notePath) ?? []) : []),
+    ([notePath]) => (notePath ? getMetadata()?.backlinks(notePath) : []),
     sameBacklinks,
     ([beforePath, beforeVersion], [afterPath, afterVersion]) =>
       beforePath === afterPath && beforeVersion === afterVersion,
@@ -390,6 +391,12 @@ export const RightSidebar: Component = () => {
     'today' | 'upcoming' | 'overdue' | 'unplanned'
   >('today')
   const selectedTasks = createMemo(() => groups()[focusFilter()])
+  const emptyTasks = {
+    today: 'No tasks for today. Check Upcoming or schedule a task for today.',
+    upcoming: 'No upcoming tasks. Give a task a future due date.',
+    overdue: 'No overdue tasks. Check Today for your next task.',
+    unplanned: 'No unplanned tasks. Add a checkbox without a date in a note.',
+  }
   const dateHeading = createMemo(() => {
     const [y, m, d] = today().split('-').map(Number)
     const date = new Date(y, m - 1, d)
@@ -410,7 +417,7 @@ export const RightSidebar: Component = () => {
         <Tabs
           id={SIDEBAR_TABS_ID}
           value={tab()}
-          onValueChange={({ value }) => select(value as Tab)}
+          onValueChange={({ value }) => select(value as RightTab)}
         >
           <TabsList class='w-full' aria-label='Right sidebar'>
             {TABS.map(({ id, label, icon: Icon }) => (
@@ -426,7 +433,18 @@ export const RightSidebar: Component = () => {
         <SidebarPanel id='backlinks' activeTab={tab()}>
           <Show when={mountedAsyncTabs().has('backlinks')}>
             <Show when={backlinks() !== undefined} fallback={<p class='rsb-empty'>Loading…</p>}>
-              <For each={backlinks() ?? []} fallback={<p class='rsb-empty'>No backlinks</p>}>
+              <For
+                each={backlinks() ?? []}
+                fallback={
+                  <p class='rsb-empty'>
+                    {!path()
+                      ? 'Open a note to see its backlinks.'
+                      : backlinks() === null
+                        ? 'Could not load backlinks. Reopen Links to retry.'
+                        : 'No backlinks. Link to this note from another note using [[double brackets]].'}
+                  </p>
+                }
+              >
                 {(b) => (
                   <button type='button' class='rsb-item' onClick={() => void openFile(b.from)}>
                     <div class='rsb-item-title'>{b.title}</div>
@@ -442,7 +460,16 @@ export const RightSidebar: Component = () => {
 
         <SidebarPanel id='outline' activeTab={tab()}>
           <Show when={tab() === 'outline'}>
-            <For each={headings()} fallback={<p class='rsb-empty'>No headings</p>}>
+            <For
+              each={headings()}
+              fallback={
+                <p class='rsb-empty'>
+                  {docPath()
+                    ? 'No headings. Start a line with # and a space to add a heading.'
+                    : 'Open a note to see its outline.'}
+                </p>
+              }
+            >
               {(h) => (
                 <button
                   type='button'
@@ -471,7 +498,16 @@ export const RightSidebar: Component = () => {
         <SidebarPanel id='tags' activeTab={tab()}>
           <Show when={mountedAsyncTabs().has('tags')}>
             <Show when={tags() !== undefined} fallback={<p class='rsb-empty'>Loading…</p>}>
-              <For each={tags() ?? []} fallback={<p class='rsb-empty'>No tags</p>}>
+              <For
+                each={tags() ?? []}
+                fallback={
+                  <p class='rsb-empty'>
+                    {tags() === null
+                      ? 'Could not load tags. Reopen Tags to retry.'
+                      : 'No tags. Type #project in a note to create a tag.'}
+                  </p>
+                }
+              >
                 {(t) => (
                   <button
                     type='button'
@@ -490,7 +526,16 @@ export const RightSidebar: Component = () => {
 
         <SidebarPanel id='properties' activeTab={tab()}>
           <Show when={tab() === 'properties'}>
-            <For each={properties()} fallback={<p class='rsb-empty'>No properties</p>}>
+            <For
+              each={properties()}
+              fallback={
+                <p class='rsb-empty'>
+                  {docPath()
+                    ? 'No properties. Add a field like status: draft between two --- lines at the top of this note.'
+                    : 'Open a note to see its properties.'}
+                </p>
+              }
+            >
               {([key, value]) => (
                 <div class='rsb-prop'>
                   <div class='rsb-prop-key'>{key}</div>
@@ -549,7 +594,16 @@ export const RightSidebar: Component = () => {
 
             <Show when={!planned()?.error} fallback={<p class='rsb-empty'>{planned()?.error}</p>}>
               <Show when={tasks() !== undefined} fallback={<p class='rsb-empty'>Loading…</p>}>
-                <For each={selectedTasks()} fallback={<p class='rsb-empty'>Nothing here.</p>}>
+                <For
+                  each={selectedTasks()}
+                  fallback={
+                    <p class='rsb-empty'>
+                      {tasks() === null
+                        ? 'Could not load tasks. Reopen Focus to retry.'
+                        : emptyTasks[focusFilter()]}
+                    </p>
+                  }
+                >
                   {(task) => <FocusRow task={task} today={today()} />}
                 </For>
               </Show>

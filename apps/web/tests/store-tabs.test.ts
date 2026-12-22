@@ -328,6 +328,7 @@ import {
   setDocContent,
   setLeftWidth,
   setMode,
+  setRightTab,
   setRightWidth,
   setSetting,
   setTaskStatusAt,
@@ -335,6 +336,7 @@ import {
   splitPane,
   state,
   switchToDemoVault,
+  syncSidebarVisibilityForViewport,
   toggleDataviewTask,
   toggleFolder,
   toggleLeft,
@@ -2784,11 +2786,47 @@ describe('persisted workspace continuity store', () => {
     persistence.saveError = null
   })
 
+  it('opens Today by default and keeps transient drawers out of the saved layout', async () => {
+    await emptyVault('today-panel')
+    expect(state.ui).toMatchObject({ left: true, right: false, drawer: null })
+    toggleRight()
+    expect(state.ui).toMatchObject({ right: true, rightTab: 'focus' })
+    setRightTab('tags')
+    expect(state.ui.rightTab).toBe('tags')
+    toggleRight()
+    toggleRight()
+    expect(state.ui).toMatchObject({ right: true, rightTab: 'focus' })
+
+    const width = window.innerWidth
+    try {
+      window.innerWidth = 900
+      syncSidebarVisibilityForViewport()
+      expect(state.ui).toMatchObject({ left: true, right: false, drawer: null })
+      toggleRight()
+      expect(state.ui).toMatchObject({ left: true, drawer: 'right', rightTab: 'focus' })
+      toggleRight()
+      expect(state.ui.drawer).toBeNull()
+      window.innerWidth = 641
+      syncSidebarVisibilityForViewport()
+      expect(state.ui).toMatchObject({ left: false, right: false, drawer: null })
+      toggleLeft()
+      expect(state.ui.drawer).toBe('left')
+      toggleRight()
+      expect(state.ui.drawer).toBe('right')
+      expect(state.session?.preferences.sidebar).toMatchObject({ leftOpen: true, rightOpen: true })
+    } finally {
+      window.innerWidth = width
+      syncSidebarVisibilityForViewport()
+    }
+    expect(state.ui).toMatchObject({ left: true, right: true, drawer: null })
+  })
+
   it('restores distinct canonical explorer, sidebar, and view preferences per vault', async () => {
     const vaultA = await emptyVault('preferences-a')
     toggleFolder('Area/Child')
     toggleFolder('Area')
     toggleLeft()
+    toggleRight()
     setLeftWidth(220)
     setRightWidth(500)
     setMode('source')
@@ -2796,7 +2834,6 @@ describe('persisted workspace continuity store', () => {
 
     const vaultB = await emptyVault('preferences-b')
     toggleFolder('Projects')
-    toggleRight()
     setLeftWidth(480)
     setRightWidth(240)
     setMode('read')

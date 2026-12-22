@@ -9,7 +9,13 @@ const workspace = vi.hoisted(() => {
   const closed = { palette: false, switcher: false, graph: false, search: false, planner: false }
   const state = {
     status: 'ready',
-    ui: { ...closed, settings: false, left: false, right: false },
+    ui: {
+      ...closed,
+      settings: false,
+      left: false,
+      right: false,
+      drawer: null as 'left' | 'right' | null,
+    },
     creator: null as { kind: string; folder: string } | null,
   }
   return {
@@ -26,10 +32,12 @@ const workspace = vi.hoisted(() => {
         state.ui.settings = open
       },
       toggleLeft: () => {
-        state.ui.left = !state.ui.left
+        if (state.ui.drawer === 'left') state.ui.drawer = null
+        else state.ui.left = !state.ui.left
       },
       toggleRight: () => {
-        state.ui.right = !state.ui.right
+        if (state.ui.drawer === 'right') state.ui.drawer = null
+        else state.ui.right = !state.ui.right
       },
       setOverlay: (key: keyof typeof closed, open: boolean) => {
         Object.assign(state.ui, closed, { [key]: open })
@@ -67,7 +75,7 @@ let dispose: () => void
 beforeEach(() => {
   vi.clearAllMocks()
   actions.closeOverlays()
-  Object.assign(state.ui, { settings: false, left: false, right: false })
+  Object.assign(state.ui, { settings: false, left: false, right: false, drawer: null })
   workspace.tab = { id: 'tab-1' }
   root = document.createElement('main')
   editor = document.createElement('div')
@@ -195,26 +203,24 @@ describe('Web global keyboard routing', () => {
   )
 
   it('dismisses creator, settings, and a narrow drawer in separate steps', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }))
-    actions.toggleLeft()
+    state.ui.drawer = 'left'
     actions.setSettingsOpen(true)
     actions.openCreator('note', 'Projects')
 
     press('Escape')
     expect(state.creator).toBeNull()
     expect(state.ui.settings).toBe(true)
-    expect(state.ui.left).toBe(true)
+    expect(state.ui.drawer).toBe('left')
 
     press('Escape')
     expect(state.ui.settings).toBe(false)
-    expect(state.ui.left).toBe(true)
+    expect(state.ui.drawer).toBe('left')
 
     press('Escape')
-    expect(state.ui.left).toBe(false)
+    expect(state.ui.drawer).toBeNull()
   })
 
   it('dismisses floating settings before the planner and leaves wide sidebars open', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: false }))
     actions.toggleRight()
     actions.setOverlay('planner', true)
     actions.setSettingsOpen(true)

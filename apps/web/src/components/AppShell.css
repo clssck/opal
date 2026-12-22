@@ -124,7 +124,7 @@
   display: grid;
   place-items: center;
   text-align: center;
-  color: var(--text-faint);
+  color: var(--text-muted);
   padding: 24px;
 }
 
@@ -144,17 +144,13 @@ kbd {
   color: var(--text-muted);
 }
 
-/* ---- Narrow viewport: sidebars become overlay drawers -------------------
-   At/below the narrow breakpoint (NARROW_MAX in src/responsive.ts) the panels
-   float over the content behind a scrim instead of squeezing it. Separators are
-   hidden; the topbar toggles plus scrim/Escape drive the drawers. The wide
-   desktop layout above is untouched. */
-.opal-shell.is-narrow .opal-body {
+/* Only the panel that could not dock floats above the workspace. */
+.opal-shell[data-drawer] .opal-body {
   position: relative;
 }
 
-.opal-shell.is-narrow .opal-left,
-.opal-shell.is-narrow .opal-right {
+.opal-shell[data-drawer='left'] .opal-left,
+.opal-shell[data-drawer='right'] .opal-right {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -163,17 +159,18 @@ kbd {
   box-shadow: var(--shadow-lg);
 }
 
-.opal-shell.is-narrow .opal-left {
+.opal-shell[data-drawer='left'] .opal-left {
   left: 0;
   animation: opal-drawer-left var(--dur) var(--ease-out);
 }
 
-.opal-shell.is-narrow .opal-right {
+.opal-shell[data-drawer='right'] .opal-right {
   right: 0;
   animation: opal-drawer-right var(--dur) var(--ease-out);
 }
 
-.opal-shell.is-narrow .resize-handle {
+.opal-shell[data-drawer='left'] .resize-handle[aria-controls='opal-left-panel'],
+.opal-shell[data-drawer='right'] .resize-handle[aria-controls='opal-right-panel'] {
   display: none;
 }
 

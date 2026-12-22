@@ -421,7 +421,7 @@ const EmptyState: Component = () => (
     <div>
       <h2>No file open</h2>
       <p>
-        Pick a file on the left, or press <kbd>Ctrl/⌘</kbd> + <kbd>O</kbd>.
+        Open a file from the explorer or press <kbd>Ctrl/⌘</kbd> + <kbd>O</kbd>.
       </p>
     </div>
   </div>

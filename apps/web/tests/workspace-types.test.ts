@@ -24,7 +24,7 @@ describe('vault session boundary', () => {
         expandedFolders: [],
         sidebar: {
           leftOpen: true,
-          rightOpen: true,
+          rightOpen: false,
           leftWidth: 280,
           rightWidth: 320,
         },
@@ -145,7 +145,7 @@ describe('vault session boundary', () => {
       expandedFolders: [],
       sidebar: {
         leftOpen: true,
-        rightOpen: true,
+        rightOpen: false,
         leftWidth: 280,
         rightWidth: 320,
       },

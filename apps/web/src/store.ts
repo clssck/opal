@@ -75,7 +75,7 @@ import { resolveLink } from './metadata/resolve'
 import type { IndexProgress } from './metadata/types'
 import { activeEditor } from './plugins/editor'
 import type { InstalledServiceWorkerUpdate } from './pwa/runtime'
-import { defaultSidebarOpen } from './responsive'
+import { dockedSidebars } from './responsive'
 import {
   DEFAULT_SETTINGS,
   type OpalSettings,
@@ -145,6 +145,7 @@ import {
   cloneSessionPreferences,
   type CrashDraft,
   createEmptyVaultSession,
+  DEFAULT_VAULT_SESSION_PREFERENCES,
   type DocumentSession,
   MAIN_PANE_GROUP_ID,
   type PaneGroup,
@@ -156,7 +157,7 @@ import {
 } from './workspace/types'
 
 export type ViewMode = 'source' | 'live' | 'read'
-export type RightTab = 'backlinks' | 'outline' | 'tags'
+export type RightTab = 'backlinks' | 'outline' | 'tags' | 'properties' | 'focus'
 const MODE_STORAGE_KEY = 'opal-mode'
 const LEFT_WIDTH_KEY = 'opal-left-w'
 const RIGHT_WIDTH_KEY = 'opal-right-w'
@@ -176,6 +177,7 @@ export interface MetadataHealth {
 export interface UiState {
   left: boolean
   right: boolean
+  drawer: 'left' | 'right' | null
   rightTab: RightTab
   palette: boolean | 'tables'
   switcher: boolean
@@ -306,9 +308,9 @@ let workspace: Workspace = {
   leftWidth: loadLeftWidth(),
   rightWidth: loadRightWidth(),
   ui: {
-    left: defaultSidebarOpen(window.innerWidth),
-    right: defaultSidebarOpen(window.innerWidth),
-    rightTab: 'backlinks',
+    ...dockedSidebars(window.innerWidth, DEFAULT_VAULT_SESSION_PREFERENCES.sidebar),
+    drawer: null,
+    rightTab: 'focus',
     ...closedOverlays,
     settings: false,
   },
@@ -1789,14 +1791,14 @@ async function restoreWorkspace(next: VaultAdapter, generation: number): Promise
   const session = restored ?? createEmptyVaultSession(next.vaultId)
   const preferences = session.preferences
   createPlanner(next, generation, preferences.planner)
-  const showPersistedSidebars = defaultSidebarOpen(window.innerWidth)
   updateWorkspace({
     session,
     expanded: expandedFolderRecord(preferences.expandedFolders),
     ui: {
       ...workspace.ui,
-      left: showPersistedSidebars && preferences.sidebar.leftOpen,
-      right: showPersistedSidebars && preferences.sidebar.rightOpen,
+      ...dockedSidebars(window.innerWidth, preferences.sidebar),
+      drawer: null,
+      rightTab: 'focus',
     },
     leftWidth: preferences.sidebar.leftWidth,
     rightWidth: preferences.sidebar.rightWidth,
@@ -3462,35 +3464,42 @@ export function cycleMode(): void {
   setMode(order[(order.indexOf(state.mode) + 1) % order.length])
 }
 
-// Crossing the narrow breakpoint changes only current visibility. Explicit
-// drawer toggles below remain user preferences and persist normally.
-export function syncSidebarVisibilityForViewport(narrow: boolean): void {
-  const preferred = workspace.session?.preferences.sidebar
+export function syncSidebarVisibilityForViewport(): void {
+  const { ui, session } = workspace
+  if (!session) return
+  const { left, right } = dockedSidebars(window.innerWidth, session.preferences.sidebar)
+  if (left === ui.left && right === ui.right) return
   updateWorkspace({
-    ui: {
-      ...workspace.ui,
-      left: narrow ? false : (preferred?.leftOpen ?? true),
-      right: narrow ? false : (preferred?.rightOpen ?? true),
-    },
+    ui: { ...ui, left, right, drawer: null, rightTab: right && ui.right ? ui.rightTab : 'focus' },
   })
 }
 
+function toggleSidebar(side: 'left' | 'right'): void {
+  const { ui, session } = workspace
+  const preferred = session?.preferences.sidebar ?? DEFAULT_VAULT_SESSION_PREFERENCES.sidebar
+  const opening = !ui[side] && ui.drawer !== side
+  const sidebar = { ...preferred, [`${side}Open`]: opening }
+  const docked = dockedSidebars(window.innerWidth, sidebar)
+  const temporary = ui.drawer === side || (opening && !docked[side])
+  const drawer = temporary && opening ? side : null
+  const visible = temporary ? dockedSidebars(window.innerWidth, preferred) : docked
+  updateWorkspace({
+    ui: {
+      ...ui,
+      ...visible,
+      drawer,
+      rightTab: side === 'right' || !visible.right ? 'focus' : ui.rightTab,
+    },
+  })
+  if (!temporary) updateSessionPreferences((preferences) => ({ ...preferences, sidebar }))
+}
+
 export function toggleLeft(): void {
-  const leftOpen = !workspace.ui.left
-  updateWorkspace({ ui: { ...workspace.ui, left: leftOpen } })
-  updateSessionPreferences((preferences) => ({
-    ...preferences,
-    sidebar: { ...preferences.sidebar, leftOpen },
-  }))
+  toggleSidebar('left')
 }
 
 export function toggleRight(): void {
-  const rightOpen = !workspace.ui.right
-  updateWorkspace({ ui: { ...workspace.ui, right: rightOpen } })
-  updateSessionPreferences((preferences) => ({
-    ...preferences,
-    sidebar: { ...preferences.sidebar, rightOpen },
-  }))
+  toggleSidebar('right')
 }
 
 export function setSidebarWidthVar(side: 'left' | 'right', px: number): number {
@@ -3508,6 +3517,7 @@ export function setLeftWidth(px: number): void {
     ...preferences,
     sidebar: { ...preferences.sidebar, leftWidth: clamped },
   }))
+  syncSidebarVisibilityForViewport()
   try {
     localStorage.setItem(LEFT_WIDTH_KEY, String(clamped))
   } catch {
@@ -3523,6 +3533,7 @@ export function setRightWidth(px: number): void {
     ...preferences,
     sidebar: { ...preferences.sidebar, rightWidth: clamped },
   }))
+  syncSidebarVisibilityForViewport()
   try {
     localStorage.setItem(RIGHT_WIDTH_KEY, String(clamped))
   } catch {
@@ -3531,11 +3542,8 @@ export function setRightWidth(px: number): void {
 }
 
 export function setRightTab(tab: RightTab): void {
-  updateWorkspace({ ui: { ...workspace.ui, rightTab: tab, right: true } })
-  updateSessionPreferences((preferences) => ({
-    ...preferences,
-    sidebar: { ...preferences.sidebar, rightOpen: true },
-  }))
+  if (!workspace.ui.right && workspace.ui.drawer !== 'right') toggleRight()
+  updateWorkspace({ ui: { ...workspace.ui, rightTab: tab } })
 }
 
 export function toggleFolder(path: string): void {

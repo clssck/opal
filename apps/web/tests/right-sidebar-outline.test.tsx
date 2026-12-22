@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** @jsxImportSource @solidjs/web */
 
-import { readPlannerSettings, type PlannerState } from '@opal/core/planner/model'
+import { localDay, readPlannerSettings, type PlannerState } from '@opal/core/planner/model'
 import { parseTasks } from '@opal/core/tasks'
 import { render } from '@solidjs/web'
 import { type Component, createSignal, createStore, flush } from 'solid-js'
@@ -13,7 +13,7 @@ const [mockState, setMockState] = createStore({
   indexVersion: 1,
   index: { done: true },
   settings: { modules: { tasks: false } },
-  ui: { rightTab: 'backlinks' as 'backlinks' | 'outline' | 'tags' },
+  ui: { rightTab: 'backlinks' as 'backlinks' | 'outline' | 'tags' | 'properties' | 'focus' },
 })
 const [activeDoc, setActiveDoc] = createSignal({ path: 'Note.md', content: '# One\n\nbody' })
 const [plannerSnapshot, setPlannerSnapshot] = createSignal<PlannerState>()
@@ -86,6 +86,74 @@ describe('RightSidebar Focus', () => {
         draft.settings.modules.tasks = false
       })
       setPlannerSnapshot(undefined)
+    }
+  })
+})
+
+describe('RightSidebar opening', () => {
+  const taskTexts = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll('.focus-task-text'), (row) => row.textContent)
+
+  it('lists only today’s tasks on every open, even with the Tasks module off', async () => {
+    vi.mocked(metadata.tasks).mockResolvedValue(
+      parseTasks(
+        'Plan.md',
+        `- [ ] Late 📅 2000-01-01\n- [ ] Now 📅 ${localDay()}\n- [ ] Later 📅 2999-01-01\n- [ ] Someday`,
+      ),
+    )
+    setMockState((draft) => {
+      draft.ui.rightTab = 'focus'
+    })
+    const root = document.createElement('div')
+    document.body.append(root)
+    let dispose = render(() => <RightSidebar />, root)
+    try {
+      flush()
+      await vi.waitFor(() => expect(taskTexts(root)).toEqual(['Now']))
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.focus-card'))
+        .find((card) => card.textContent?.includes('Overdue'))!
+        .click()
+      flush()
+      expect(taskTexts(root)).toEqual(['Late'])
+
+      dispose()
+      dispose = render(() => <RightSidebar />, root)
+      flush()
+      await vi.waitFor(() => expect(taskTexts(root)).toEqual(['Now']))
+    } finally {
+      dispose()
+      root.remove()
+      vi.mocked(metadata.tasks).mockResolvedValue([])
+      setMockState((draft) => {
+        draft.ui.rightTab = 'backlinks'
+      })
+    }
+  })
+
+  it('reports a failed query as an error, not as empty, and retries on reopening the tab', async () => {
+    vi.mocked(metadata.tags).mockRejectedValueOnce(new Error('worker failed'))
+    setMockState((draft) => {
+      draft.ui.rightTab = 'tags'
+    })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <RightSidebar />, root)
+    try {
+      flush()
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load tags'))
+      expect(root.textContent).not.toContain('No tags')
+      root.querySelector<HTMLButtonElement>('[aria-label="Links"]')!.click()
+      flush()
+      root.querySelector<HTMLButtonElement>('[aria-label="Tags"]')!.click()
+      flush()
+      await vi.waitFor(() => expect(root.textContent).toContain('No tags'))
+      expect(root.textContent).not.toContain('Could not load tags')
+    } finally {
+      dispose()
+      root.remove()
+      setMockState((draft) => {
+        draft.ui.rightTab = 'backlinks'
+      })
     }
   })
 })

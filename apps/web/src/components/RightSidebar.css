@@ -23,7 +23,9 @@
 }
 
 .rsb-empty {
-  color: var(--text-faint);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
   font-size: 13px;
   padding: 16px 12px;
   text-align: center;
@@ -63,6 +65,7 @@
 
 /* Outline */
 .rsb-h {
+  min-height: 28px;
   display: block;
   width: 100%;
   text-align: left;
@@ -94,6 +97,7 @@
 
 /* Tags */
 .rsb-tag {
+  min-height: 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -206,12 +210,13 @@
 }
 
 .focus-planner {
+  min-height: 28px;
   align-self: flex-start;
   padding: 2px 0;
   border: none;
   background: none;
   color: var(--accent);
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -262,11 +267,11 @@
 }
 
 .focus-card-l {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .focus-card.alert {
@@ -290,11 +295,11 @@
 }
 
 .focus-section-label {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--text-faint);
+  color: var(--text-muted);
   padding: 0 6px 2px;
 }
 
@@ -371,7 +376,7 @@
 }
 
 .focus-prio-icon.prio-lowest {
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .focus-task-text {
@@ -389,7 +394,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 2px 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -398,13 +403,13 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
 .focus-crumb {
   min-width: 0;
-  color: var(--text-faint);
+  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
