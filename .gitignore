@@ -6,4 +6,5 @@ dist-ssr
 .vite
 *.tsbuildinfo
 .cache/asset-sources/
+apps/obsidian/.cache/brands.css
 tools/e2e/test-results/

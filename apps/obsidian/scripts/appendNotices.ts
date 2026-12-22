@@ -49,3 +49,9 @@ for (const [label, notice] of [...notices].sort(([a], [b]) => (a < b ? -1 : a > 
   const text = notice.replaceAll('*/', '* /')
   await appendFile('dist/main.js', `\n/*! ${label}\n${text}\n*/\n`)
 }
+
+// Obsidian Sync Standard applies its file limit to each installed asset.
+for (const file of ['main.js', 'styles.css']) {
+  const size = Bun.file(`dist/${file}`).size
+  if (size > 5_000_000) throw new Error(`${file} (${size} bytes) exceeds the 5 MB sync limit`)
+}

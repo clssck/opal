@@ -7,10 +7,17 @@
     "./file": "./src/file.ts",
     "./styles.css": "./src/styles.css"
   },
+  "imports": {
+    "#brand-icons": {
+      "opal-embedded": "./src/embeddedBrands.ts",
+      "default": "./src/brands.ts"
+    }
+  },
   "scripts": {
     "generate:icons": "bun scripts/generate-icons.ts"
   },
   "dependencies": {
+    "@noble/hashes": "2.5.1",
     "@opal/canvas-assets": "workspace:*",
     "@opal/canvas-editor": "workspace:*",
     "@opal/canvas-formats": "workspace:*",

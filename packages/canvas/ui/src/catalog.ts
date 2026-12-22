@@ -1,5 +1,6 @@
 import type { ChunkIcon, SearchRow } from "@opal/canvas-assets";
 import { inflateSync, strFromU8 } from "fflate";
+import { getBrandChunk } from "#brand-icons";
 import { chunks, search } from "./icons.generated";
 
 export { credits, packs, trademarks } from "./icons.generated";
@@ -27,7 +28,7 @@ export function getIcon(key: string): CatalogIcon {
 	if (chunk) {
 		cache.delete(chunkKey);
 	} else {
-		chunk = decode<CatalogChunk>(chunks[chunkKey]!);
+		chunk = decode<CatalogChunk>(chunks[chunkKey] ?? getBrandChunk(chunkKey));
 		if (cache.size === CACHE_SIZE) cache.delete(cache.keys().next().value!);
 	}
 	cache.set(chunkKey, chunk);

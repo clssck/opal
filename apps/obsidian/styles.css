@@ -2,6 +2,7 @@
 @import '@opal/core/dataview/calendar.css';
 @import '@opal/core/planner.css';
 @import '@opal/core/template-ui.css';
+@import './.cache/brands.css';
 
 .opal-focus {
   display: grid;
