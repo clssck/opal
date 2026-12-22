@@ -258,8 +258,9 @@ export class Dataview {
     plugin.register(() => {
       this.running = false
       this.setEnabled(false)
-      this.blocks.clear()
-      this.reading.clear()
+      // Markdown contexts can outlive the plugin and keep their DOM listeners.
+      for (const block of this.blocks) block.unload()
+      for (const part of this.reading) part.unload()
       this.live.clear()
     })
     app.workspace.onLayoutReady(() => {

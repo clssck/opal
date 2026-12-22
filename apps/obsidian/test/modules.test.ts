@@ -49,6 +49,7 @@ function fixture() {
   const created: string[] = []
   const creates: Array<(file: host.TFile) => void> = []
   const layoutReady: Array<() => void> = []
+  const windows = new Map<string, (win: { doc: EventTarget }) => void>()
   let optionUpdates = 0
   let toolbarPane: host.MarkdownView | null = null
   const leaf: Leaf = {
@@ -73,7 +74,10 @@ function fixture() {
       },
     },
     workspace: {
-      on: () => ({}),
+      on: (name: string, handler: (win: { doc: EventTarget }) => void) => {
+        if (name === 'window-open' || name === 'window-close') windows.set(name, handler)
+        return {}
+      },
       onLayoutReady: (callback: () => void) => layoutReady.push(callback),
       getLeavesOfType: () => [],
       detachLeavesOfType: () => undefined,
@@ -96,6 +100,7 @@ function fixture() {
     created,
     creates,
     layoutReady,
+    windows,
     optionUpdates: () => optionUpdates,
     focusableToolbar() {
       const pane = new host.MarkdownView() as host.MarkdownView & Record<string, unknown>
@@ -379,6 +384,49 @@ test('opal-tasks stays native beside the Tasks plugin while tasks yields, and bo
   toggle('tasks', false)
   expect(showsSource(alongside.el, source)).toBe(false)
   query.mockRestore()
+})
+
+test('Dataview releases mounted render children even when disabled before plugin unload', async () => {
+  const { plugin, toggle } = await load()
+  toggle('dataview', false)
+  const closed = mountFence(plugin, 'dataview', 'LIST')
+  const open = mountFence(plugin, 'opal-dataview', 'TABLE file.name')
+  const released: string[] = []
+  closed.block.register(() => released.push('closed'))
+  open.block.register(() => released.push('open'))
+  closed.block.unload()
+  expect(released).toEqual(['closed'])
+  plugin.onunload()
+  plugin.disable()
+  expect(released).toEqual(['closed', 'open'])
+  expect(showsSource(open.el, 'TABLE file.name')).toBe(true)
+})
+
+test('folder click listeners are released per popout and on plugin unload', async () => {
+  const { f, plugin, toggle } = await load()
+  const popout = () => {
+    const doc = new EventTarget()
+    const listeners = new Set<EventListenerOrEventListenerObject>()
+    doc.addEventListener = (_, handler) => {
+      if (handler) listeners.add(handler)
+    }
+    doc.removeEventListener = (_, handler) => {
+      if (handler) listeners.delete(handler)
+    }
+    f.windows.get('window-open')!({ doc })
+    return { doc, listeners }
+  }
+  const first = popout()
+  const second = popout()
+  expect(first.listeners.size).toBe(1)
+  toggle('folders', false)
+  f.windows.get('window-close')!(first)
+  toggle('folders', true)
+  expect(first.listeners.size).toBe(0)
+  expect(second.listeners.size).toBe(1)
+  plugin.onunload()
+  plugin.disable()
+  expect(second.listeners.size).toBe(0)
 })
 
 test('toc fences are registered and fall back to source with the module', async () => {

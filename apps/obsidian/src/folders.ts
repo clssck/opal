@@ -86,14 +86,22 @@ export class NativeFolders {
       event.stopPropagation()
       this.run('Could not open the folder note.', (signal) => this.open(note, signal))
     }
-    const explorerDocs = new WeakSet<Document>()
+    // A plugin-level registerDomEvent cleanup would retain every closed popout.
+    const explorerDocs = new Set<Document>()
     const watchExplorer = (doc: Document) => {
       if (explorerDocs.has(doc)) return
       explorerDocs.add(doc)
-      plugin.registerDomEvent(doc, 'click', click, true)
+      doc.addEventListener('click', click, true)
+    }
+    const unwatchExplorer = (doc: Document) => {
+      if (explorerDocs.delete(doc)) doc.removeEventListener('click', click, true)
     }
     watchExplorer(document)
-    plugin.registerEvent(workspace.on('window-open', (_window, win) => watchExplorer(win.document)))
+    plugin.registerEvent(workspace.on('window-open', ({ doc }) => watchExplorer(doc)))
+    plugin.registerEvent(workspace.on('window-close', ({ doc }) => unwatchExplorer(doc)))
+    plugin.register(() => {
+      for (const doc of explorerDocs) unwatchExplorer(doc)
+    })
     plugin.registerEvent(
       workspace.on('file-menu', (menu, folder) => {
         if (!this.enabled || !(folder instanceof TFolder)) return

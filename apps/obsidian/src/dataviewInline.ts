@@ -284,20 +284,25 @@ class InlineWidget extends WidgetType {
     const host = view.dom.ownerDocument.createElement('span')
     host.className = 'opal-dataview-live-inline'
     this.updateDOM(host)
+    // The host survives updateDOM; don't pin the first widget's pages in its listeners.
+    const {
+      app,
+      span: { from },
+    } = this
     host.addEventListener('mousedown', (event) => event.stopPropagation())
     host.addEventListener('click', (event) => {
       const target = event.target as Element | null
       if (target?.closest('a')) {
-        openDataviewLink(this.app, host, event)
+        openDataviewLink(app, host, event)
         event.stopPropagation()
       } else if (target?.closest('.opal-dataview-embed-body')) {
         event.stopPropagation()
       } else {
-        view.dispatch({ selection: { anchor: this.span.from + 1 } })
+        view.dispatch({ selection: { anchor: from + 1 } })
         view.focus()
       }
     })
-    host.addEventListener('auxclick', (event) => openDataviewLink(this.app, host, event))
+    host.addEventListener('auxclick', (event) => openDataviewLink(app, host, event))
     return host
   }
 
