@@ -49,6 +49,28 @@ test('folder context menu returns focus to the renamed folder after sorting', as
   await expect(page.getByRole('treeitem', { name: /\bAssets$/ })).toBeFocused()
 })
 
+test('closing with pending edits warns, and cancelling lets autosave finish', async ({ page }) => {
+  const note = page.getByRole('treeitem', { name: 'Dataview', exact: true })
+  await note.click()
+  const editor = page.locator('.editor-cm').getByRole('textbox')
+  await editor.getByText(/Edit the rating or author/).click()
+  const marker = 'Keep this pending edit'
+  await page.keyboard.insertText(marker)
+  const prompt = page.waitForEvent('dialog', { timeout: 5000 })
+  await page.close({ runBeforeUnload: true })
+  const dialog = await prompt
+  expect(dialog.type()).toBe('beforeunload')
+  await dialog.dismiss()
+  await expect(editor).toContainText(marker)
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+
+  // With no listener Playwright dismisses a second prompt, blocking reload.
+  await page.reload()
+  await page.getByRole('button', { name: 'Open demo vault', exact: true }).click()
+  await note.click()
+  await expect(editor).toContainText(marker)
+})
+
 test('a saved note is searchable by its body and survives reopening the demo vault', async ({
   page,
 }) => {

@@ -44,6 +44,7 @@ const workspace = vi.hoisted(() => {
       reopenClosedTab: vi.fn(),
       cycleMode: vi.fn(),
       flushPendingSave: vi.fn(),
+      installUnsavedChangesGuard: () => () => {},
       openSnippetsFile: vi.fn(),
     },
   }

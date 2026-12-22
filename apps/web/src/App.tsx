@@ -14,6 +14,7 @@ import {
   cycleMode,
   cycleWorkspaceTab,
   flushPendingSave,
+  installUnsavedChangesGuard,
   openCreator,
   openSnippetsFile,
   parentPath,
@@ -32,7 +33,9 @@ const App: Component = () => {
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('blur', flushPendingSave)
     document.addEventListener('visibilitychange', onVisibility)
+    const removeUnsavedChangesGuard = installUnsavedChangesGuard()
     return () => {
+      removeUnsavedChangesGuard()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('blur', flushPendingSave)
       document.removeEventListener('visibilitychange', onVisibility)

@@ -1977,11 +1977,18 @@ async function hydrateDocument(path: string): Promise<void> {
   const current = documentForPath(path)
   if (!currentAdapter || !session || !current) return
   const generation = sessionGeneration
-  const revision = current.revision
-  const isStale = (): boolean =>
-    generation !== sessionGeneration ||
-    adapter !== currentAdapter ||
-    documentForPath(path)?.revision !== revision
+  const { revision, savedRevision } = current
+  // A save finishing during the read leaves the revision alone but makes the
+  // disk text we read obsolete, so the saved revision has to match too.
+  const isStale = (): boolean => {
+    const latest = documentForPath(path)
+    return (
+      generation !== sessionGeneration ||
+      adapter !== currentAdapter ||
+      latest?.revision !== revision ||
+      latest.savedRevision !== savedRevision
+    )
+  }
   const stat = await currentAdapter.stat(path)
   if (isStale()) return
   if (isImagePath(path)) {
@@ -2432,6 +2439,19 @@ export function flushPendingSave(): void {
   }
 }
 
+// Ask the browser to confirm leaving while any note is not on disk yet: waiting
+// for autosave, being written, rejected, or in conflict.
+export function installUnsavedChangesGuard(): () => void {
+  const guard = (event: BeforeUnloadEvent): void => {
+    const documents = Object.values(workspace.session?.workspace.documents ?? {})
+    if (documents.every((document) => document.revision === document.savedRevision)) return
+    event.preventDefault()
+    event.returnValue = true // Chrome and Edge before 119 ignore preventDefault()
+  }
+  window.addEventListener('beforeunload', guard)
+  return () => window.removeEventListener('beforeunload', guard)
+}
+
 export async function flushPendingSaveAsync(): Promise<boolean> {
   for (const timer of saveTimers.values()) window.clearTimeout(timer)
   saveTimers.clear()
@@ -2696,17 +2716,12 @@ export async function overwriteConflict(path: string | null = activePath()): Pro
       : await currentAdapter.create(path, content)
     if (generation !== sessionGeneration || !state.session || !documentForPath(path)) return
     updateMetadata(path, content, stat)
-    let next = removeDraft(state.session, path, revision)
-    next = cloneSession(next)
-    next.workspace.documents[path].baseStat = stat
-    next.workspace.documents[path].savedRevision = Math.max(
-      next.workspace.documents[path].savedRevision,
-      revision,
-    )
-    next.workspace.documents[path].conflict = null
-    replaceSession(next, false)
+    await commitSavedRevision(path, revision, content, stat)
+    if (generation !== sessionGeneration) return
     if (!canvas) refreshOpenedWaypoint(path, content)
-    await flushSessionPersistence().catch(reportBackgroundPersistenceFailure)
+    // Autosave of anything typed meanwhile was refused while the conflict stood.
+    const latest = documentForPath(path)
+    if (latest && latest.revision !== latest.savedRevision) scheduleSave(path)
   } catch (error) {
     if (error instanceof ConflictError || error instanceof ExistsError) {
       await recordSaveConflict(currentAdapter, path, generation)

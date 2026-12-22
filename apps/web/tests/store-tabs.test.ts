@@ -295,8 +295,10 @@ import {
   deleteEntry,
   documentForPath,
   flushPendingDrafts,
+  flushPendingSave,
   flushPendingSaveAsync,
   flushSessionPersistence,
+  installUnsavedChangesGuard,
   forgetVaultOnThisDevice,
   freezeEditorMutations,
   getMetadata,
@@ -1393,6 +1395,123 @@ describe('persisted workspace continuity store', () => {
     await openVault(adapter)
     expect(activeDocument()).toMatchObject({ content: 'second', conflict: null })
     expect(adapter.files.get('note.md')?.content).toBe('first')
+  })
+
+  it('ignores a tab refresh that read the old disk text before a save completed', async () => {
+    const adapter = await emptyVault('refresh-save')
+    const path = 'note.md'
+    const old = { content: 'disk', stat: { ...statFor('disk', 1), textDigest: 'original' } }
+    adapter.files.set(path, old)
+    adapter.files.set('other.md', { content: 'other', stat: statFor('other', 1) })
+    await openFile(path)
+    setDocContent(path, 'saved edit')
+    await openFile('other.md')
+    adapter.deferredReadPaths.add(path)
+    const switching = openFile(path)
+    await vi.waitFor(() => expect(adapter.pendingReads.get(path)).toHaveLength(1))
+    expect(await save(path)).toBe(true)
+    adapter.pendingReads.get(path)?.shift()?.resolve(old)
+    expect(await switching).toBe(true)
+    expect(activeDocument()).toMatchObject({
+      content: 'saved edit',
+      baseStat: adapter.files.get(path)?.stat,
+      conflict: null,
+    })
+  })
+
+  it('recovers edits made during Keep mine against the newly written disk version', async () => {
+    const adapter = await emptyVault('overwrite-crash')
+    const path = 'note.md'
+    adapter.files.set(path, { content: 'disk', stat: statFor('disk', 1) })
+    await openFile(path)
+    setDocContent(path, 'mine')
+    adapter.files.set(path, { content: 'external', stat: statFor('external', 2) })
+    await openFile(path)
+    expect(activeDocument()?.conflict?.kind).toBe('external-change')
+    adapter.deferNextWrite()
+    const saving = overwriteConflict(path)
+    await adapter.writeStarted
+    setDocContent(path, 'newer edit')
+    await flushPendingDrafts()
+    adapter.resolveWrite(statFor('mine', 3))
+    await saving
+    await openVault(adapter)
+    expect(activeDocument()).toMatchObject({ content: 'newer edit', conflict: null })
+    expect(adapter.files.get(path)?.content).toBe('mine')
+  })
+
+  it('resumes autosave for edits typed while Keep mine was still writing', async () => {
+    const adapter = await emptyVault('overwrite-autosave')
+    const path = 'note.md'
+    adapter.files.set(path, { content: 'disk', stat: statFor('disk', 1) })
+    await openFile(path)
+    setDocContent(path, 'mine')
+    adapter.files.set(path, { content: 'external', stat: statFor('external', 2) })
+    await openFile(path)
+    adapter.deferNextWrite()
+    const saving = overwriteConflict(path)
+    await adapter.writeStarted
+    setDocContent(path, 'newer edit')
+    // The autosave timer fires while the conflict is still unresolved.
+    flushPendingSave()
+    adapter.resolveWrite(statFor('mine', 3))
+    await saving
+    await vi.waitFor(() => expect(adapter.files.get(path)?.content).toBe('newer edit'), {
+      timeout: 3000,
+    })
+  })
+
+  it('asks before leaving only while a note has not reached disk', async () => {
+    const adapter = await emptyVault('unload-guard')
+    const path = 'note.md'
+    adapter.files.set(path, { content: 'disk', stat: statFor('disk', 1) })
+    await openFile(path)
+    const remove = installUnsavedChangesGuard()
+    // `window` is a stub here, so drive the registered listener directly.
+    const [, guard] = vi
+      .mocked(window.addEventListener)
+      .mock.calls.findLast(([type]) => type === 'beforeunload')!
+    const leaveIsBlocked = (): boolean => {
+      const preventDefault = vi.fn()
+      ;(guard as (event: unknown) => void)({ preventDefault })
+      return preventDefault.mock.calls.length > 0
+    }
+
+    expect(leaveIsBlocked()).toBe(false)
+    setDocContent(path, 'edit')
+    expect(leaveIsBlocked()).toBe(true)
+
+    adapter.deferNextWrite()
+    const failing = save(path)
+    await adapter.writeStarted
+    expect(leaveIsBlocked()).toBe(true)
+    adapter.pendingWrite?.reject(new DOMException('Disconnected', 'NotReadableError'))
+    adapter.pendingWrite = null
+    expect(await failing).toBe(false)
+    expect(leaveIsBlocked()).toBe(true)
+
+    expect(await save(path)).toBe(true)
+    expect(leaveIsBlocked()).toBe(false)
+
+    remove()
+    expect(window.removeEventListener).toHaveBeenCalledWith('beforeunload', guard)
+  })
+
+  it('can retry a failed write after closing and reopening the edited tab', async () => {
+    const adapter = await emptyVault('closed-retry')
+    const path = 'note.md'
+    adapter.files.set(path, { content: 'disk', stat: statFor('disk', 1) })
+    await openFile(path)
+    setDocContent(path, 'unsaved')
+    await closeTab(activeTab()!.id)
+    adapter.writeError = new DOMException('Disconnected', 'NotReadableError')
+    expect(await flushPendingSaveAsync()).toBe(false)
+    expect(adapter.files.get(path)?.content).toBe('disk')
+    expect(await reopenClosedTab()).toBe(true)
+    expect(activeDocument()?.content).toBe('unsaved')
+    adapter.writeError = null
+    expect(await save(path)).toBe(true)
+    expect(adapter.files.get(path)?.content).toBe('unsaved')
   })
 
   it('does not retry a rejected write just because two flushes overlapped', async () => {
