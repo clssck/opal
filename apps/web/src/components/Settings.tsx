@@ -4,7 +4,7 @@ import { PREFERENCES_HELP } from '@opal/core/preferences'
 import { confirmPreferences } from '@opal/core/preferences-ui'
 import type { JSX } from '@solidjs/web'
 import { type Component, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js'
-import { X } from '~/icons/lucide'
+import { Check, X } from '~/icons/lucide'
 import { Button } from '~/components/ui/button'
 import { overlayFocusTracker } from '~/components/ui/overlayFocus'
 import { Slider } from '~/components/ui/slider'
@@ -522,10 +522,7 @@ export const Settings: Component = () => {
                   {(f) => (
                     <button
                       type='button'
-                      class={[
-                        'settings-swatch settings-swatch-flavor',
-                        { active: state.flavor === f.id },
-                      ]}
+                      class='settings-swatch settings-swatch-flavor'
                       title={f.label}
                       aria-pressed={state.flavor === f.id ? 'true' : 'false'}
                       style={{
@@ -534,10 +531,19 @@ export const Settings: Component = () => {
                       }}
                       onClick={() => setFlavor(f.id)}
                     >
-                      <span
-                        class='settings-swatch-dot'
-                        style={{ background: PALETTES[f.id].mauve }}
-                      />
+                      <Show
+                        when={state.flavor === f.id}
+                        fallback={
+                          <span
+                            class='settings-swatch-dot'
+                            style={{ background: PALETTES[f.id].mauve }}
+                          />
+                        }
+                      >
+                        <span class='settings-swatch-check' aria-hidden='true'>
+                          <Check size={14} />
+                        </span>
+                      </Show>
                     </button>
                   )}
                 </For>
@@ -551,15 +557,18 @@ export const Settings: Component = () => {
                   {(a) => (
                     <button
                       type='button'
-                      class={[
-                        'settings-swatch settings-swatch-accent',
-                        { active: state.settings.accent === a },
-                      ]}
+                      class='settings-swatch settings-swatch-accent'
                       title={a}
                       aria-pressed={state.settings.accent === a ? 'true' : 'false'}
                       style={{ background: a === 'default' ? 'var(--accent)' : `var(--ctp-${a})` }}
                       onClick={() => setSetting('accent', a)}
-                    />
+                    >
+                      <Show when={state.settings.accent === a}>
+                        <span class='settings-swatch-check' aria-hidden='true'>
+                          <Check size={14} />
+                        </span>
+                      </Show>
+                    </button>
                   )}
                 </For>
               </div>
