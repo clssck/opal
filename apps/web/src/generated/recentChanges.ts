@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
-    summary: 'Initialize the Canvas editor on first mount',
+    summary: 'Keep grouped settings compatible with 1.8.7',
     pullRequest: null,
   },
   {
-    summary: 'Resume indexing as soon as a write batch frees capacity',
+    summary: 'Resolve Obsidian directory source checks across Opal',
     pullRequest: null,
   },
   {
-    summary: 'Watch cache invalidations throughout startup and storage outages',
+    summary: 'Keep offline icon packs within Sync limits and patch dependencies',
     pullRequest: null,
   },
 ]
