@@ -1,4 +1,4 @@
-import { mountCanvas, type CanvasView } from '@opal/canvas-ui'
+import type { CanvasView } from '@opal/canvas-ui'
 import { CANVAS_EXTENSION, isCanvasPath } from '@opal/core/modules'
 import { type App, EditableFileView, Modal, Notice, type TFile, type WorkspaceLeaf } from 'obsidian'
 import { createUniqueFile, vaultActions } from './vault'
@@ -157,6 +157,9 @@ class CanvasSession {
       this.content.empty()
       this.saved = this.draft = source
       const { file } = this
+      // Obsidian loads a single CommonJS bundle. Initialize the editor only
+      // on first mount, without fetching a chunk or yielding a stale session.
+      const { mountCanvas }: typeof import('@opal/canvas-ui') = require('@opal/canvas-ui')
       this.editor = mountCanvas(this.content, {
         ...vaultActions(this.app, file),
         source,
