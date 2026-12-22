@@ -254,7 +254,7 @@
 }
 
 .focus-card.active {
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
@@ -271,7 +271,7 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 .focus-card.alert {
@@ -281,7 +281,7 @@
 
 .focus-card.alert .focus-card-n,
 .focus-card.alert .focus-card-l {
-  color: var(--red);
+  color: color-mix(in srgb, var(--red) 50%, var(--text));
 }
 
 .focus-section {

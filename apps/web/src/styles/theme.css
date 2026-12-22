@@ -34,6 +34,9 @@ html[data-flavor='neutral'] {
 }
 
 html[data-flavor='latte'] {
+  /* The lighter subtext slot falls below 4.5:1 on Latte's base and sidebar. */
+  --text-muted: var(--ctp-subtext1);
+  --surface-hover: color-mix(in srgb, var(--ctp-surface1) 50%, var(--ctp-surface0));
   --ctp-rosewater: #dc8a78;
   --ctp-flamingo: #dd7878;
   --ctp-pink: #ea76cb;
