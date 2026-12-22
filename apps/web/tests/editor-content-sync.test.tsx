@@ -5,7 +5,7 @@ import { undo } from '@codemirror/commands'
 import { EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { render } from '@solidjs/web'
-import { type Component, createSignal, createStore, flush } from 'solid-js'
+import { type Component, createSignal, createStore, flush, Loading } from 'solid-js'
 import { afterAll, assert, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentSession, WorkspaceTab } from '../src/workspace/types'
 
@@ -58,6 +58,7 @@ const activeTab = (groupId: string): WorkspaceTab | null => {
 const activeDocument = (groupId: string): DocumentSession | null =>
   activeTab(groupId) ? mockDocument() : null
 let EditorPane: Component<{ group?: string }>
+let PaneLayout: Component<{ narrow: () => boolean }>
 let acceptContentWrites = true
 
 function publishDocument(documentPath: string, nextContent: string): void {
@@ -96,6 +97,7 @@ function publishDocument(documentPath: string, nextContent: string): void {
 beforeAll(async () => {
   vi.doMock('../src/store', () => ({
     activeDocument,
+    paneTabs: () => mockState.session.workspace.groups[0].tabs,
     activePath: (groupId: string) => activeTab(groupId)?.path ?? null,
     activeTab,
     applyManualMerge: vi.fn(),
@@ -124,6 +126,7 @@ beforeAll(async () => {
   }))
   // Dynamic import is required so the non-hoisted store mock owns the component boundary.
   ;({ EditorPane } = await import('../src/components/EditorPane'))
+  ;({ PaneLayout } = await import('../src/components/PaneLayout'))
 })
 
 beforeEach(() => {
@@ -161,6 +164,41 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.doUnmock('../src/store')
+})
+
+it('keeps focus and undo history in the same editor across narrow and wide layouts', async () => {
+  const [narrow, setNarrow] = createSignal(false)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <Loading fallback={null}>
+        <PaneLayout narrow={narrow} />
+      </Loading>
+    ),
+    root,
+  )
+  try {
+    await vi.waitFor(() => expect(root.querySelector('.cm-content')).not.toBeNull())
+    const editor = root.querySelector<HTMLElement>('.cm-content')!
+    const view = EditorView.findFromDOM(editor)!
+    view.dispatch({ changes: { from: 0, insert: 'Keep this edit' }, selection: { anchor: 4 } })
+    flush()
+    editor.focus()
+    for (const compact of [true, false]) {
+      setNarrow(compact)
+      flush()
+      expect(root.querySelector('.opal-panes')?.classList.contains('is-narrow')).toBe(compact)
+      expect(document.activeElement).toBe(editor)
+      expect(view.state.selection.main.anchor).toBe(4)
+    }
+    editor.blur()
+    expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(content)
+  } finally {
+    dispose()
+    root.remove()
+  }
 })
 
 describe('EditorPane formatting toolbar', () => {

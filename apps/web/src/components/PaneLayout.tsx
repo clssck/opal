@@ -79,26 +79,16 @@ const CanvasPane = lazy(() => canvasPaneLoader().then((m) => ({ default: m.Canva
 const PANE_MIN = Math.round(MIN_PANE_SPLIT_RATIO * 100)
 const PANE_MAX = Math.round(MAX_PANE_SPLIT_RATIO * 100)
 
-// Renders the persisted recursive pane layout. A leaf owns a group-scoped tab
-// strip + editor/reading content; a split owns two children and an accessible
-// separator that commits its ratio through resizePaneSplit. On narrow viewports
-// only the active pane renders (separators hidden) with a switcher exposing the
-// hidden groups. All shell chrome (sidebars, notices, overlays) stays in AppShell.
+// Keep the same pane tree at every width. Remounting a leaf on resize would
+// discard its editor's undo history, focus, selection and viewport.
 export const PaneLayout: Component<{ narrow: () => boolean }> = (props) => {
   return (
     <div class={['opal-panes', { 'is-narrow': props.narrow() }]}>
       <Show when={state.session} fallback={<EmptyState />}>
-        <Show
-          when={props.narrow()}
-          fallback={<LayoutNode node={() => state.session?.workspace.layout} />}
-        >
-          <Show when={(state.session?.workspace.groups.length ?? 0) > 1}>
-            <PaneSwitcher />
-          </Show>
-          <Show when={state.activePaneId} keyed>
-            {(groupId) => <PaneLeaf groupId={groupId} />}
-          </Show>
+        <Show when={props.narrow() && (state.session?.workspace.groups.length ?? 0) > 1}>
+          <PaneSwitcher />
         </Show>
+        <LayoutNode node={() => state.session?.workspace.layout} />
       </Show>
     </div>
   )
@@ -392,7 +382,7 @@ const PaneControls: Component<{ groupId: string }> = (props) => {
   )
 }
 
-// Narrow-viewport switcher: only one pane renders at a time, so this keeps every
+// Narrow-viewport switcher: only one pane is visible at a time, so this keeps every
 // group reachable. Labels prefer the pane's active note; empty panes fall back to
 // an ordinal.
 const PaneSwitcher: Component = () => {

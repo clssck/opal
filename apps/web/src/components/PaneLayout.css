@@ -2,7 +2,7 @@
    (`.opal-pane`) stacks its tab bar + controls over group-scoped editor/reading
    content; a split (`.opal-split`) lays two children along one axis with a
    pointer- and keyboard-operable separator. On narrow viewports only the active
-   pane renders, preceded by `.opal-pane-switcher` (the sidebar drawers live in
+   pane is visible, preceded by `.opal-pane-switcher` (the sidebar drawers live in
    AppShell.css). */
 
 .opal-panes {
@@ -109,7 +109,7 @@
 
 /* Frame the active pane only when more than one is on screen — a lone pane needs
    no focus affordance. */
-.opal-panes:has(.opal-split) .opal-pane.is-active-pane::after {
+.opal-panes:not(.is-narrow):has(.opal-split) .opal-pane.is-active-pane::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -187,6 +187,17 @@
 }
 
 /* ---- Narrow pane switcher --------------------------------------------- */
+.opal-panes.is-narrow .opal-split-separator,
+.opal-panes.is-narrow .opal-split-child:not(:has(.opal-pane.is-active-pane)) {
+  display: none;
+}
+
+/* A split's persisted flex ratio is less than one. Fill the space vacated
+   by the hidden sibling, including in each ancestor of a nested split. */
+.opal-panes.is-narrow .opal-split-child {
+  flex-grow: 1 !important;
+}
+
 .opal-pane-switcher {
   flex: 0 0 auto;
   display: flex;
