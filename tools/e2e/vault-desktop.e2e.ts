@@ -131,7 +131,7 @@ function observeReads(database: string) {
       const read = vault.cachedRead.bind(vault)
       state.opalNoteReads = new Set<string>()
       vault.cachedRead = (file) => {
-        if (file.path.startsWith('notes/') && new Error().stack?.includes('plugin:opal:')) {
+        if (file.path.startsWith('notes/') && new Error().stack?.includes('plugin:opal-tools:')) {
           state.opalNoteReads.add(file.path)
         }
         return read(file)
@@ -386,7 +386,7 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
     await open(notes[1].path)
     await obsidian.evaluate(() => {
       const { app } = window as unknown as DesktopWindow
-      return app.plugins.disablePlugin('opal')
+      return app.plugins.disablePlugin('opal-tools')
     })
     const changed = notes[0]
     const rank = String(count + 1000 + rounds)
@@ -404,7 +404,7 @@ test('native vault stays correct and responsive on a large synthetic vault', asy
     await obsidian.evaluate(() => {
       const { app, opalNoteReads } = window as unknown as DesktopWindow
       opalNoteReads.clear()
-      return app.plugins.enablePlugin('opal')
+      return app.plugins.enablePlugin('opal-tools')
     })
     const offlineRanks = [rank, ...ranks.filter((r) => r !== '0' && r !== String(count - 1))]
     const reopenStart = Date.now()

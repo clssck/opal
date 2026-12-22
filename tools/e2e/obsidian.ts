@@ -19,7 +19,7 @@ export type Startup = { vaultMs: number; pluginMs: number }
 
 async function seed(root: string, vault: string, custom?: DesktopSeed) {
   const settings = join(vault, '.obsidian')
-  const plugin = join(settings, 'plugins', 'opal')
+  const plugin = join(settings, 'plugins', 'opal-tools')
   await mkdir(plugin, { recursive: true })
   await mkdir(join(root, 'profile'))
   for (const file of ['manifest.json', 'main.js', 'styles.css', 'OFL.txt', 'table-licenses.txt']) {
@@ -32,7 +32,7 @@ async function seed(root: string, vault: string, custom?: DesktopSeed) {
       vaults: { ba5eba11ba5eba15: { path: vault, ts: Date.now(), open: true } },
     }),
   )
-  await writeFile(join(settings, 'community-plugins.json'), '["opal"]')
+  await writeFile(join(settings, 'community-plugins.json'), '["opal-tools"]')
   await writeFile(
     join(settings, 'app.json'),
     JSON.stringify({ defaultViewMode: 'source', livePreview: true }),

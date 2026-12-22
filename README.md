@@ -6,8 +6,10 @@ Opal is a community plugin for Obsidian. Query notes, plan tasks, calculate tabl
 
 Use Obsidian 1.8.7 or later. Back up your vault before trying a development build.
 
-1. Download `opal-obsidian` from a successful [main branch CI run](https://github.com/clssck/opal/actions/workflows/ci.yml?query=branch%3Amain) while signed in to GitHub, or build it below.
-2. Close Obsidian and extract the contents into `.obsidian/plugins/opal/` in your vault. `manifest.json`, `main.js` and `styles.css` should sit directly inside `opal/`.
+**Upgrading from 0.2.0:** Close Obsidian and check that `.obsidian/plugins/opal/manifest.json` names Opal by clssck, not Operation Vault. Rename only that Opal folder to `opal-tools` if the destination does not exist. Keep `data.json` to preserve settings, then replace the three plugin files and re-enable Opal.
+
+1. Download `manifest.json`, `main.js` and `styles.css` from the [latest release](https://github.com/clssck/opal/releases/latest), or build them below.
+2. Close Obsidian and place the three files directly inside `.obsidian/plugins/opal-tools/` in your vault.
 3. Reopen the vault and enable **Opal** under **Settings → Community plugins**. Choose the tools you want in **Settings → Opal**.
 
 ## Try a task query

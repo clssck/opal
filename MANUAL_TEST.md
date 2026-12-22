@@ -4,7 +4,7 @@ Allow about 15 minutes after setup. Use a **new, unsynced folder** and a fresh C
 
 ## Setup
 
-From the Opal repo with dependencies installed, run `bun run build:obsidian`. Open the empty folder as a vault in Obsidian desktop, close it, then copy the contents of `apps/obsidian/dist/` into **that vault’s** `.obsidian/plugins/opal/`. When you return to Obsidian, enable Opal under **Settings → Community plugins**.
+From the Opal repo with dependencies installed, run `bun run build:obsidian`. Open the empty folder as a vault in Obsidian desktop, close it, then copy the contents of `apps/obsidian/dist/` into **that vault’s** `.obsidian/plugins/opal-tools/`. When you return to Obsidian, enable Opal under **Settings → Community plugins**.
 
 Run `bun run dev --host 127.0.0.1`, open the printed local URL and choose **Open vault…**. Select the same folder, not the demo. Create `Survey.md` and paste this in Source view:
 
