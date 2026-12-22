@@ -56,21 +56,23 @@ export function canvasToolbar(bar: HTMLElement, label: string, fallback: HTMLEle
 	return sync;
 }
 
-/**
- * On compact boards `menu` leaves the toolbar row and opens from `trigger`; on wide
- * boards its buttons stay inline as ordinary toolbar buttons.
- */
-export function toolOverflow(root: HTMLElement, menu: HTMLElement, trigger: HTMLButtonElement, relayout: () => void) {
+/** The same menu is available at every board width, including split panes. */
+export function toolOverflow(root: HTMLElement, menu: HTMLElement, trigger: HTMLButtonElement) {
 	const doc = root.ownerDocument;
-	let compact = false;
 	menu.id = `oc-overflow-${++menus}`;
+	menu.hidden = true;
+	menu.setAttribute("role", "menu");
+	menu.setAttribute("aria-label", trigger.title);
+	for (const button of menu.querySelectorAll("button")) {
+		button.setAttribute("role", "menuitem");
+		button.tabIndex = -1;
+	}
 	trigger.setAttribute("aria-haspopup", "menu");
 	trigger.setAttribute("aria-controls", menu.id);
 	trigger.setAttribute("aria-expanded", "false");
-	trigger.hidden = true;
 	const items = () => [...menu.querySelectorAll("button")].filter((button) => !button.disabled);
 	function open(last = false) {
-		if (!compact || trigger.disabled) return;
+		if (trigger.disabled) return;
 		menu.hidden = false;
 		trigger.setAttribute("aria-expanded", "true");
 		// Scroll inside a short board rather than spill past its bottom edge.
@@ -81,37 +83,10 @@ export function toolOverflow(root: HTMLElement, menu: HTMLElement, trigger: HTML
 			?.focus({ preventScroll: true });
 	}
 	function close() {
-		if (!compact || menu.hidden) return;
+		if (menu.hidden) return;
 		if (menu.contains(doc.activeElement)) trigger.focus({ preventScroll: true });
 		menu.hidden = true;
 		trigger.setAttribute("aria-expanded", "false");
-	}
-	function setCompact(value: boolean) {
-		if (value === compact) return;
-		const focused = doc.activeElement;
-		close();
-		compact = value;
-		root.toggleAttribute("data-compact", value);
-		for (const button of menu.querySelectorAll("button")) {
-			if (value) {
-				button.setAttribute("role", "menuitem");
-				button.tabIndex = -1;
-			} else button.removeAttribute("role");
-		}
-		if (value) {
-			menu.setAttribute("role", "menu");
-			menu.setAttribute("aria-label", trigger.title);
-		} else {
-			menu.removeAttribute("role");
-			menu.removeAttribute("aria-label");
-			menu.style.maxHeight = "";
-		}
-		menu.hidden = value;
-		trigger.hidden = !value;
-		const inMenu = items().find((button) => button === focused);
-		if (inMenu) (value ? trigger : inMenu).focus({ preventScroll: true });
-		else if (!value && focused === trigger) items()[0]?.focus({ preventScroll: true });
-		relayout();
 	}
 	trigger.addEventListener("keydown", (event) => {
 		if (!isToolbarKey(event)) return;
@@ -121,7 +96,6 @@ export function toolOverflow(root: HTMLElement, menu: HTMLElement, trigger: HTML
 		}
 	});
 	menu.addEventListener("keydown", (event) => {
-		if (!compact) return;
 		// Focus returns to the trigger first, so Tab continues from the toolbar.
 		if (event.key === "Tab") return close();
 		if (!isToolbarKey(event)) return;
@@ -159,10 +133,8 @@ export function toolOverflow(root: HTMLElement, menu: HTMLElement, trigger: HTML
 		true,
 	);
 	return {
-		setCompact,
 		close,
-		toggle: () => (compact && !menu.hidden ? close() : open()),
-		/** The control a user can see for `button`: the trigger while it is tucked in the menu. */
-		visibleTrigger: (button: HTMLButtonElement) => (compact && menu.contains(button) ? trigger : button),
+		toggle: () => (menu.hidden ? open() : close()),
+		visibleTrigger: (button: HTMLButtonElement) => (menu.contains(button) ? trigger : button),
 	};
 }

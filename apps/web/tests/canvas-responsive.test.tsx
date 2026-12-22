@@ -50,6 +50,22 @@ it('keeps canvas edits undoable across responsive changes without taking focus',
     const stage = () => root.querySelector<HTMLElement>('[role="application"]')
     await vi.waitFor(() => expect(stage()).toBeTruthy(), { timeout: 5000 })
     const target = stage()!
+    const more = root.querySelector<HTMLButtonElement>('button[title="More tools"]')!
+    const menu = root.querySelector<HTMLElement>('.opal-canvas [role="menu"]')!
+    const icons = menu.querySelector<HTMLButtonElement>('button[title="Icons"]')!
+    expect(menu.hidden).toBe(true)
+    more.focus()
+    more.click()
+    expect(document.activeElement).toBe(icons)
+    expect(menu.hidden).toBe(false)
+    setNarrow(true)
+    flush()
+    expect(document.activeElement).toBe(icons)
+    icons.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(document.activeElement).toBe(more)
+    expect(menu.hidden).toBe(true)
+    setNarrow(false)
+    flush()
     target.focus()
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/plain', 'Plan the launch')

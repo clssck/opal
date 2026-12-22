@@ -92,7 +92,6 @@
 }
 /* Straight dividers between tasks; a border on a rounded button curves at its ends. */
 .opal-canvas .oc-toolbar .oc-tool-group + .oc-tool-group,
-.opal-canvas:not([data-compact]) .oc-secondary,
 .opal-canvas .oc-output {
   padding-inline-start: 3px;
   border-inline-start: 1px solid var(--oc-border);
@@ -100,11 +99,12 @@
 .opal-canvas :is(.oc-tools, .oc-secondary)[inert] {
   opacity: 0.4;
 }
-.opal-canvas:not([data-compact]) .oc-secondary button[aria-label='Auto layout'] span,
-.opal-canvas[data-compact] :is(.oc-tools, .oc-output) .oc-button span {
-  display: none;
+@container opal-board (width < 560px) {
+  .opal-canvas :is(.oc-tools, .oc-output) .oc-button span {
+    display: none;
+  }
 }
-.opal-canvas[data-compact] .oc-secondary {
+.opal-canvas .oc-secondary {
   position: absolute;
   top: calc(100% + 4px);
   right: 8px;
@@ -121,17 +121,17 @@
   border-radius: 10px;
   background: var(--oc-panel);
 }
-.opal-canvas[data-compact] .oc-secondary .oc-tool-group {
+.opal-canvas .oc-secondary .oc-tool-group {
   flex-direction: column;
   flex-shrink: 0;
   align-items: stretch;
 }
-.opal-canvas[data-compact] .oc-toolbar .oc-secondary .oc-tool-group + .oc-tool-group {
+.opal-canvas .oc-toolbar .oc-secondary .oc-tool-group + .oc-tool-group {
   padding: 3px 0 0;
   border-inline-start: 0;
   border-block-start: 1px solid var(--oc-border);
 }
-.opal-canvas[data-compact] .oc-secondary button.oc-button {
+.opal-canvas .oc-secondary button.oc-button {
   justify-content: flex-start;
 }
 .opal-canvas .oc-footer {
@@ -395,13 +395,9 @@
   }
   .opal-canvas .oc-status {
     padding: 0;
-    font-size: 0;
-  }
-  /* Read only stays visible; the history controls it replaces are all disabled. */
-  .opal-canvas[data-readonly] .oc-status {
     min-width: max-content;
-    font-size: 12px;
   }
+  /* Make room for read-only status by omitting the disabled history controls. */
   .opal-canvas[data-readonly] .oc-history {
     display: none;
   }

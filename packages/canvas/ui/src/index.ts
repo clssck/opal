@@ -411,18 +411,7 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	const syncToolbar = canvasToolbar(toolbar, "Canvas tools", stage);
 	const syncFooter = canvasToolbar(footer, "Canvas history and view", stage);
 	const syncActions = canvasToolbar(actions, "Selection actions", stage);
-	const overflow = toolOverflow(root, secondary, more, () => syncToolbar());
-	const coarse = window.matchMedia("(pointer: coarse)");
-	// Below these widths the labelled row no longer fits; 44px touch targets need more room.
-	// A hidden pane measures 0 and keeps its last layout.
-	function fit(width: number) {
-		if (width) overflow.setCompact(width < (coarse.matches ? 920 : 845));
-	}
-	const resize = new ResizeObserver(([entry]) => {
-		if (entry) fit(entry.contentRect.width);
-	});
-	resize.observe(root);
-	fit(root.clientWidth);
+	const overflow = toolOverflow(root, secondary, more);
 
 	function update() {
 		const { tool, selection, scene } = editor.store.state;
@@ -537,7 +526,6 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 			destroyed = true;
 			revision++;
 			themeChanges.disconnect();
-			resize.disconnect();
 			overflow.close();
 			closePanel();
 			editor.destroy();

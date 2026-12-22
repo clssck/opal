@@ -100,13 +100,13 @@ test("the compact menu opens from the keyboard, traps arrows and returns focus w
 	const fixture = setup(["Select"], ["Icons", "Note", "Layout"]);
 	try {
 		const sync = canvasToolbar(fixture.bar, "Canvas tools", fixture.stage);
-		const overflow = toolOverflow(fixture.root, fixture.menu, fixture.more, () => sync());
+		const overflow = toolOverflow(fixture.root, fixture.menu, fixture.more);
 		let escapes = 0;
 		fixture.root.addEventListener("keydown", (event) => {
 			if (event.key === "Escape") escapes++;
 		});
 		fixture.get("Layout").disabled = true;
-		overflow.setCompact(true);
+		sync();
 		expect(fixture.menu.hidden).toBe(true);
 		expect(fixture.get("Icons").getAttribute("role")).toBe("menuitem");
 		fixture.get("Select").focus();
@@ -140,24 +140,20 @@ test("the compact menu opens from the keyboard, traps arrows and returns focus w
 	}
 });
 
-test("widening or narrowing a pane keeps keyboard focus on a visible control", async () => {
+test("Tab leaves the menu through its trigger and does not trap keyboard focus", async () => {
 	const fixture = setup(["Select"], ["Icons", "Note"]);
 	try {
 		const sync = canvasToolbar(fixture.bar, "Canvas tools", fixture.stage);
-		const overflow = toolOverflow(fixture.root, fixture.menu, fixture.more, () => sync());
+		const overflow = toolOverflow(fixture.root, fixture.menu, fixture.more);
 		sync();
-		fixture.get("Note").focus();
-		overflow.setCompact(true);
-		expect(fixture.focused()).toBe("More");
-		overflow.setCompact(false);
-		expect(fixture.focused()).toBe("Icons");
-		expect(fixture.menu.hidden).toBe(false);
-		expect(fixture.menu.hasAttribute("role")).toBe(false);
-		expect(fixture.get("Icons").hasAttribute("role")).toBe(false);
-		expect(fixture.stops()).toEqual(["Icons"]);
-		fixture.press("ArrowRight");
+		fixture.more.focus();
+		overflow.toggle();
+		fixture.press("ArrowDown");
 		expect(fixture.focused()).toBe("Note");
-		expect(overflow.visibleTrigger(fixture.get("Note"))).toBe(fixture.get("Note"));
+		expect(fixture.press("Tab").defaultPrevented).toBe(false);
+		expect(fixture.focused()).toBe("More");
+		expect(fixture.menu.hidden).toBe(true);
+		expect(fixture.stops()).toEqual(["More"]);
 	} finally {
 		await fixture.window.happyDOM.close();
 	}
