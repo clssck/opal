@@ -1641,15 +1641,21 @@ export function restartVaultDiscovery(): Promise<void> {
   return discoverVault(currentAdapter, false)
 }
 
-async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<boolean> {
+async function inspectPersistedMoves(
+  currentAdapter: VaultAdapter,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const generation = sessionGeneration
-  const isCurrent = () => waypointContextIsCurrent(currentAdapter, generation)
+  const isCurrent = (): boolean => {
+    signal?.throwIfAborted()
+    return waypointContextIsCurrent(currentAdapter, generation)
+  }
   const journals = await loadMoveJournals(currentAdapter.vaultId)
   const recoveries: MoveRecoveryItem[] = []
   let changed = false
   for (const journal of journals) {
     if (!isCurrent()) return changed
-    const evidence = await currentAdapter.inspectMoveRecovery(journal)
+    const evidence = await currentAdapter.inspectMoveRecovery(journal, signal)
     if (!isCurrent()) return changed
     const recommended = classifyMoveRecovery(journal, evidence)
     if (
@@ -1659,6 +1665,7 @@ async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<bool
       recommended === 'resume-commit'
     ) {
       const recovered = await currentAdapter.recoverMove(journal, {
+        signal,
         preserveJournalOnSuccess: true,
         onProgress: (progress) => {
           if (isCurrent()) setMoveProgress(progress)
@@ -1670,7 +1677,7 @@ async function inspectPersistedMoves(currentAdapter: VaultAdapter): Promise<bool
         // and journal must stay as they are for the user to decide.
         recoveries.push({
           journal,
-          evidence: await currentAdapter.inspectMoveRecovery(journal),
+          evidence: await currentAdapter.inspectMoveRecovery(journal, signal),
           recommended: recovered,
         })
         continue
@@ -1814,7 +1821,7 @@ async function restoreWorkspace(next: VaultAdapter, generation: number): Promise
 async function activateVault(next: VaultAdapter, generation: number): Promise<void> {
   let initialOwnershipAcquire = true
   const nextOwnership = createVaultOwnership(next.vaultId, {
-    onAcquire: async () => {
+    onAcquire: async (ownershipSignal) => {
       // The outgoing owner flushes drafts and layout before releasing the lock.
       // Reading or scheduling a write earlier can replace its last snapshot.
       await restoreWorkspace(next, generation)
@@ -1823,10 +1830,19 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
       await client?.resume()
       if (generation !== sessionGeneration || adapter !== next) return
       if (client && metadata === client) initMetadataClient(client, next)
+      const controller = new AbortController()
+      const abortForOwnership = (): void => controller.abort(ownershipSignal.reason)
+      if (ownershipSignal.aborted) abortForOwnership()
+      else ownershipSignal.addEventListener('abort', abortForOwnership, { once: true })
+      moveController?.abort(new DOMException('Move recovery superseded', 'AbortError'))
+      moveController = controller
+      updateWorkspace({
+        move: { phase: 'moving', progress: null, error: null, recoveries: [] },
+      })
       try {
-        await inspectPersistedMoves(next)
+        await inspectPersistedMoves(next, controller.signal)
       } catch (error) {
-        if (generation === sessionGeneration && adapter === next) {
+        if (!controller.signal.aborted && generation === sessionGeneration && adapter === next) {
           updateWorkspace({
             move: {
               ...workspace.move,
@@ -1835,8 +1851,22 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
             },
           })
         }
+      } finally {
+        ownershipSignal.removeEventListener('abort', abortForOwnership)
+        if (moveController === controller) {
+          moveController = null
+          if (
+            controller.signal.aborted &&
+            generation === sessionGeneration &&
+            adapter === next
+          ) {
+            updateWorkspace({
+              move: { phase: 'idle', progress: null, error: null, recoveries: [] },
+            })
+          }
+        }
       }
-      if (generation !== sessionGeneration || adapter !== next) return
+      if (ownershipSignal.aborted || generation !== sessionGeneration || adapter !== next) return
       if (initialOwnershipAcquire) {
         initialOwnershipAcquire = false
         return
@@ -1848,6 +1878,7 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
     onRelease: async () => {
       if (generation !== sessionGeneration || adapter !== next) return
       ownershipReleasing = true
+      moveController?.abort(new DOMException('Vault ownership released', 'AbortError'))
       try {
         // Losing IndexedDB must not prevent the disk save or strand the next owner.
         await flushPendingDrafts().catch(reportBackgroundPersistenceFailure)
@@ -2949,24 +2980,26 @@ async function inspectFailedMove(
   currentAdapter: VaultAdapter,
   from: string,
   to: string,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const journals = (await loadMoveJournals(currentAdapter.vaultId)).filter(
     (journal) => journal.from === from && journal.to === to,
   )
   const recoveries: MoveRecoveryItem[] = []
   for (const journal of journals) {
-    const evidence = await currentAdapter.inspectMoveRecovery(journal)
+    signal?.throwIfAborted()
+    const evidence = await currentAdapter.inspectMoveRecovery(journal, signal)
     const recommended = classifyMoveRecovery(journal, evidence)
     if (
       evidence.source === 'missing' &&
       evidence.destination === 'matches' &&
       (recommended === 'clear' || recommended === 'cleanup-stage')
     ) {
-      const recovered = await currentAdapter.recoverMove(journal)
+      const recovered = await currentAdapter.recoverMove(journal, { signal })
       if (recovered !== 'needs-recovery') return true
       recoveries.push({
         journal,
-        evidence: await currentAdapter.inspectMoveRecovery(journal),
+        evidence: await currentAdapter.inspectMoveRecovery(journal, signal),
         recommended: recovered,
       })
       continue
@@ -3106,7 +3139,7 @@ async function moveOnDisk(
     return true
   } catch (error) {
     try {
-      if (await inspectFailedMove(currentAdapter, from, to)) return true
+      if (await inspectFailedMove(currentAdapter, from, to, controller.signal)) return true
     } catch (inspectionError) {
       updateWorkspace({
         move: {
@@ -3244,7 +3277,9 @@ export async function resolveMoveRecovery(id: string, choice: MoveRecoveryChoice
     const evidence = await currentAdapter.inspectMoveRecovery(journal, controller.signal)
     if (controller.signal.aborted || moveController !== controller) return
     await MOVE_RECOVERY_HANDLERS[choice](currentAdapter, journal, evidence, controller)
-    if (adapter === currentAdapter) await inspectPersistedMoves(currentAdapter)
+    if (adapter === currentAdapter) {
+      await inspectPersistedMoves(currentAdapter, controller.signal)
+    }
   } catch (error) {
     if (adapter === currentAdapter) {
       updateWorkspace({
