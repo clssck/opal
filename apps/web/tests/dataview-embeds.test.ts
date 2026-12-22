@@ -11,7 +11,8 @@ import type { ReadBinaryResult, ReadResult, VaultAdapter } from '../src/vault/ad
 
 const read = vi.fn<VaultAdapter['read']>()
 const readBinary = vi.fn<VaultAdapter['readBinary']>()
-const adapter = { read, readBinary }
+const statPath = vi.fn<VaultAdapter['stat']>()
+const adapter = { read, readBinary, stat: statPath }
 vi.mock('../src/store', () => ({ getAdapter: () => adapter }))
 
 const createObjectURL = vi.fn((_blob: Blob) => 'blob:dv-test')
@@ -86,6 +87,7 @@ beforeEach(() => {
   revokeObjectURL.mockClear()
   read.mockReset().mockResolvedValue(note)
   readBinary.mockReset().mockResolvedValue(image)
+  statPath.mockReset().mockResolvedValue(stat)
 })
 
 afterEach(() => vi.unstubAllGlobals())
@@ -106,7 +108,8 @@ it('renders inline and fenced Dataview embeds into inert, printable HTML with an
     const root = document.createElement('template')
     root.content.append(result.fragment)
     expect(read.mock.calls).toEqual([['Blue.md']])
-    expect(readBinary.mock.calls).toEqual([['Assets/pic.png']])
+    expect(statPath.mock.calls.map(([path]) => path)).toEqual(['Assets/pic.png'])
+    expect(readBinary.mock.calls.map(([path]) => path)).toEqual(['Assets/pic.png'])
     expect(createObjectURL.mock.calls[0]?.[0].type).toBe('image/png')
     expect(result.blobs).toEqual(['blob:dv-test'])
     expect(root.content.querySelectorAll('img[src="blob:dv-test"]').length).toBe(2)

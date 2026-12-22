@@ -170,6 +170,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         (DATAVIEW_FENCE_RE.test(content) || hasInlineDataviewCandidate(content))
       const editable = !state.editorMutationFrozen
       const tasks = hasDataview ? new DataviewTaskControls(!editable) : undefined
+      const controller = new AbortController()
       // Pages are only read once the index is ready, so index changes while it
       // starts or has failed cannot alter this render; they would only redraw
       // the same unavailable notice. Becoming ready re-renders via this read.
@@ -182,6 +183,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         tasks: statuses ? { planner: taskPlanner(), statuses } : (false as const),
         tree: settledTree(),
         version: indexReady ? state.indexVersion : 0,
+        signal: controller.signal,
       }
       const metadata = indexReady ? untrack(getMetadata) : null
       let pending: RenderedNote | undefined
@@ -189,6 +191,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
 
       onCleanup(() => {
         disposed = true
+        controller.abort(new DOMException('Reading view render superseded', 'AbortError'))
         if (pending) revokeBlobs(pending.blobs)
       })
 

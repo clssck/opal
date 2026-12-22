@@ -25,6 +25,8 @@ export interface RenderNoteSource {
   tasks?: NoteTaskOptions | false
   /** Optional reactive marker for callers that need to invalidate a cached render. */
   version?: number
+  /** Reading-view renders abort image work when a newer source supersedes them. */
+  signal?: AbortSignal
 }
 
 export interface RenderedNote {
@@ -93,8 +95,10 @@ export async function renderNoteFragment(
   const resolve = resolveIndexForTree(source.tree)
   const adapter = source.dataview === false ? null : getAdapter()
   const embeds =
-    source.dataview === false ? undefined : new DataviewEmbeds(adapter, resolve, source.path)
-  const { images, blobs } = await loadEmbeddedImages(body, resolve, source.path)
+    source.dataview === false
+      ? undefined
+      : new DataviewEmbeds(adapter, resolve, source.path, source.signal)
+  const { images, blobs } = await loadEmbeddedImages(body, resolve, source.path, source.signal)
   try {
     const fragment = await renderNoteDocument(
       body,

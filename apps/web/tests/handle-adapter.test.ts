@@ -11,6 +11,26 @@ function fixture() {
 }
 
 describe('vault handle failures', () => {
+  it('bounds and aborts binary reads before full-file materialization', async () => {
+    const { fs, vault } = fixture()
+    fs.forbidArrayBuffer = true
+    await expect(vault.readBinary('note.md', { maxBytes: 3 })).rejects.toBeInstanceOf(
+      RangeError,
+    )
+
+    const controller = new AbortController()
+    controller.abort(new DOMException('stale', 'AbortError'))
+    await expect(
+      vault.readBinary('note.md', { maxBytes: 8, signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+
+    const current = await vault.readBinary('note.md', {
+      maxBytes: 8,
+      signal: new AbortController().signal,
+    })
+    expect(new TextDecoder().decode(current.data)).toBe('original')
+  })
+
   it('distinguishes a missing file from a folder on a real type mismatch', async () => {
     const { fs, vault } = fixture()
     expect(await vault.stat('missing')).toBeNull()
