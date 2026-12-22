@@ -1,6 +1,7 @@
 /** Default function implementations for the expression evaluator. */
 
 import { DateTime } from 'luxon'
+import safeRegex from 'safe-regex2'
 import { type LiteralType, Link, type Literal, Values, Widgets } from '../data-model/value'
 import { currentLocale } from '../util/locale'
 import type { LiteralReprAll, LiteralTypeOrAll } from './binaryop'
@@ -16,6 +17,45 @@ import { dictionary } from '../util/dictionary'
  * invalid number/type of arguments are passed.
  */
 export type FunctionImpl = (context: Context, ...rest: Literal[]) => Literal
+
+const MAX_REGEX_PATTERN_LENGTH = 500
+const MAX_REGEX_INPUT_LENGTH = 10_000
+
+interface CheckedRegexOptions {
+  flags?: string
+  matchEntire?: boolean
+  invalidMessage?: string
+}
+
+function checkedRegex(
+  pattern: string,
+  input: string,
+  { flags = '', matchEntire = false, invalidMessage }: CheckedRegexOptions = {},
+): RegExp {
+  if (pattern.length > MAX_REGEX_PATTERN_LENGTH)
+    throw Error(
+      `Regular expression is too long (maximum ${MAX_REGEX_PATTERN_LENGTH} characters)`,
+    )
+
+  const source =
+    matchEntire && !pattern.startsWith('^') && !pattern.endsWith('$')
+      ? `^${pattern}$`
+      : pattern
+  let regex: RegExp
+  try {
+    regex = new RegExp(source, flags)
+  } catch (error) {
+    if (invalidMessage) throw Error(invalidMessage)
+    throw error
+  }
+
+  if (!safeRegex(source)) throw Error('Unsafe or unsupported regular expression')
+  if (input.length > MAX_REGEX_INPUT_LENGTH)
+    throw Error(
+      `Regular expression input is too long (maximum ${MAX_REGEX_INPUT_LENGTH} characters)`,
+    )
+  return regex
+}
 
 /** A function variant used in the function builder which holds the argument types. */
 interface FunctionVariant {
@@ -574,17 +614,18 @@ export namespace DefaultFunctions {
     .build()
 
   export const regextest = new FunctionBuilder('regextest')
-    .add2('string', 'string', (pattern: string, field: string) => RegExp(pattern).test(field))
+    .add2('string', 'string', (pattern: string, field: string) =>
+      checkedRegex(pattern, field).test(field),
+    )
     .add2('null', '*', (_n, _a) => false)
     .add2('*', 'null', (_a, _n) => false)
     .vectorize(2, [0, 1])
     .build()
 
   export const regexmatch = new FunctionBuilder('regexmatch')
-    .add2('string', 'string', (pattern: string, field: string) => {
-      if (!pattern.startsWith('^') && !pattern.endsWith('$')) pattern = '^' + pattern + '$'
-      return !!field.match(pattern)
-    })
+    .add2('string', 'string', (pattern: string, field: string) =>
+      checkedRegex(pattern, field, { matchEntire: true }).test(field),
+    )
     .add2('null', '*', (_n, _a) => false)
     .add2('*', 'null', (_a, _n) => false)
     .vectorize(2, [0, 1])
@@ -592,12 +633,11 @@ export namespace DefaultFunctions {
 
   export const regexreplace = new FunctionBuilder('regexreplace')
     .add3('string', 'string', 'string', (field: string, pat: string, rep: string) => {
-      try {
-        let reg = new RegExp(pat, 'g')
-        return field.replace(reg, rep)
-      } catch (ex) {
-        throw Error(`Invalid regexp '${pat}' in regexreplace`)
-      }
+      const regex = checkedRegex(pat, field, {
+        flags: 'g',
+        invalidMessage: `Invalid regexp '${pat}' in regexreplace`,
+      })
+      return field.replace(regex, rep)
     })
     .add3('null', '*', '*', () => null)
     .add3('*', 'null', '*', () => null)
@@ -627,7 +667,7 @@ export namespace DefaultFunctions {
 
   // Ensure undefined matches turn into empty strings for split/2 and split/3.
   const splitImpl = (str: string, delim: string, limit?: number): string[] =>
-    str.split(new RegExp(delim), limit).map((str) => str || '')
+    str.split(checkedRegex(delim, str), limit).map((str) => str || '')
 
   /** Split a string on a given string. */
   export const split: FunctionImpl = new FunctionBuilder('split')
