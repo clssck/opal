@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { placeRectangle } from './canvas'
 import { dashboard } from './dashboard'
 import { expect, test } from './web'
@@ -124,6 +125,65 @@ test('keyboard focus enters the active toolbar and reset restores the default si
   await expect(reset).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(reset).toContainText('15')
+})
+
+async function findCommand(page: Page, name: string) {
+  await page.getByRole('button', { name: /^Command palette/ }).click()
+  const search = page.getByRole('combobox', { name: 'Type a command' })
+  await search.fill(name)
+  return search
+}
+
+test('task commands use the cursor line, not a fenced example or an adjacent task', async ({
+  page,
+}) => {
+  await page.getByRole('treeitem', { name: 'Sandbox', exact: true }).click()
+  await page.getByTitle('Source view', { exact: true }).click()
+  const editor = page.locator('.editor-cm').getByRole('textbox')
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText(
+    '```\n- [ ] Example\n```\n- [ ] Leave intact\n- [ ] Order supplies',
+  )
+  const toggle = 'Toggle task status at cursor'
+  await (await findCommand(page, 'Edit task at cursor')).press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Edit task' })
+  await expect(dialog).toContainText('Order supplies')
+  await dialog.getByLabel('Due date', { exact: true }).fill('2031-02-01')
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(editor).toContainText('Order supplies 📅 2031-02-01')
+  await expect(editor).toBeFocused()
+  await (await findCommand(page, toggle)).press('Enter')
+  await expect(editor).toContainText('[x] Order supplies')
+  await expect(editor).toContainText('[ ] Leave intact')
+  await editor.getByText(/Example/).click()
+  await findCommand(page, toggle)
+  await expect(page.getByText('No commands', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(editor).toContainText('[ ] Example')
+})
+
+test('the folder note command creates the home beside the active note and reuses edits', async ({
+  page,
+}) => {
+  const name = 'Open or create the current folder note'
+  const tree = page.getByRole('treeitem', { name: /Templates$/ })
+  if (!(await page.getByRole('treeitem', { name: 'Meeting', exact: true }).isVisible()))
+    await tree.click()
+  const meeting = page.getByRole('treeitem', { name: 'Meeting', exact: true })
+  await meeting.click()
+  await (await findCommand(page, name)).press('Enter')
+  await expect(page.getByRole('tab', { name: /^Templates,/, selected: true })).toBeVisible()
+  const editor = page.locator('.editor-cm').getByRole('textbox')
+  await editor.click()
+  // Write outside the generated Waypoint list, which owns its contents.
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.insertText('Preserve my overview\n\n')
+  await expect(editor).toContainText('Preserve my overview')
+  await meeting.click()
+  await (await findCommand(page, name)).press('Enter')
+  await expect(editor).toContainText('Preserve my overview')
+  await expect(editor).toContainText('Meeting')
 })
 
 test('vault preferences require confirmation before replacing local settings', async ({ page }) => {

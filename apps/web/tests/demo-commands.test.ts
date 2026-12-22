@@ -185,6 +185,7 @@ describe('folder, template and Waypoint commands', () => {
       const commands = [
         ['opal:new-project-folder', folderActions.requestProject],
         ['opal:create-project-dashboard', folderActions.createFolderNote],
+        ['opal:open-folder-note', folderActions.createFolderNote],
         ['opal:new-note-from-template', folderActions.requestTemplatedNote],
         ['opal:insert-template', folderActions.insertTemplate],
         ['opal:configure-folder-templates', folderActions.configure],

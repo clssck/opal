@@ -1,7 +1,11 @@
 import { isolateHistory } from '@codemirror/commands'
+import type { Text } from '@codemirror/state'
 import { canFormat } from '@opal/core/format'
+import { taskTogglePatch } from '@opal/core/planner'
+import { parseTaskLine, parseTasks, type TaskItem } from '@opal/core/tasks'
 import { tocCommand } from '@opal/core/toc'
 import { focusToolbarCommand } from '@opal/core/toolbar'
+import { flush } from 'solid-js'
 import { tabPanelDomId } from '../components/TabStrip'
 import { overlayFocusTracker } from '../components/ui/overlayFocus'
 import { docText } from '../editor/docText'
@@ -16,6 +20,7 @@ import {
   notify,
   openCreator,
   openFile,
+  openTaskEditorAt,
   parentPath,
   rebuildWaypointMembership,
   requestProjectFolder,
@@ -26,6 +31,7 @@ import {
   state,
   switchToDemoVault,
   toggleSettings,
+  toggleTaskAt,
   updateWaypoint,
   vaultTree,
 } from '../store'
@@ -109,6 +115,49 @@ function insertToc(): void {
   view.focus()
 }
 
+const parsedTasks = new WeakMap<Text, { path: string; tasks: TaskItem[] }>()
+
+// Obsidian's rule for both task commands: the caret's line is a real task (not
+// inside a fence) whose configured status can be toggled.
+function taskTarget() {
+  if (state.status !== 'ready' || state.ui.planner) return
+  const planner = getTaskPlanner()
+  const path = activePath()
+  if (!planner || !path || !/\.md$/i.test(path)) return
+  const view = activeEditor()
+  if (!view || !canFormat(view)) return
+  const { doc, selection } = view.state
+  const { number, text } = doc.lineAt(selection.main.head)
+  const line = number - 1
+  if (!parseTaskLine(path, line, text)) return
+  let parsed = parsedTasks.get(doc)
+  if (parsed?.path !== path) {
+    parsed = { path, tasks: parseTasks(path, docText(doc)) }
+    parsedTasks.set(doc, parsed)
+  }
+  const task = parsed.tasks.find((candidate) => candidate.line === line)
+  if (task && taskTogglePatch(task, planner.settings.statuses)) return { path, line, text, view }
+}
+
+function editTaskAtCursor(): void {
+  const target = taskTarget()
+  if (!target) return
+  // Unmount the palette before the dialog opens: its focus trap would hold focus,
+  // and the dialog returns focus to whatever had it when it opened.
+  overlayFocusTracker.prefer(target.view.contentDOM)
+  flush()
+  target.view.focus()
+  openTaskEditorAt(target.path, target.line, target.text)
+}
+
+async function toggleTaskAtCursor(): Promise<void> {
+  const target = taskTarget()
+  if (!target) return
+  overlayFocusTracker.prefer(target.view.contentDOM)
+  target.view.focus()
+  await toggleTaskAt(target.path, target.line, target.text)
+}
+
 // Web-native equivalents of the Obsidian core plugins users expect: daily
 // notes, the graph view, and one-shot theme switches. They register through the
 // same command API community-style plugins would use.
@@ -149,6 +198,20 @@ export function registerBuiltins(): void {
         run: () => setOverlay('planner', true),
       })
       ctx.addCommand({
+        id: 'opal:edit-task',
+        name: 'Edit task at cursor',
+        icon: 'list-checks',
+        enabled: () => !!taskTarget(),
+        run: editTaskAtCursor,
+      })
+      ctx.addCommand({
+        id: 'opal:toggle-task-status',
+        name: 'Toggle task status at cursor',
+        icon: 'list-checks',
+        enabled: () => !!taskTarget(),
+        run: toggleTaskAtCursor,
+      })
+      ctx.addCommand({
         id: 'opal:settings',
         name: 'Open settings',
         hotkey: 'Mod+,',
@@ -179,6 +242,13 @@ export function registerBuiltins(): void {
         icon: 'folder-plus',
         enabled: folderActionsEnabled,
         run: () => requestProjectFolder(currentFolder()),
+      })
+      ctx.addCommand({
+        id: 'opal:open-folder-note',
+        name: 'Open or create the current folder note',
+        icon: 'file-text',
+        enabled: folderActionsEnabled,
+        run: () => createFolderNote(currentFolder()),
       })
       ctx.addCommand({
         id: 'opal:create-project-dashboard',
