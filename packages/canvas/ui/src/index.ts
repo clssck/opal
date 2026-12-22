@@ -9,6 +9,7 @@ import {
 	Database,
 	Diamond,
 	Download,
+	Ellipsis,
 	FileText,
 	Frame,
 	Grid2x2,
@@ -45,6 +46,7 @@ import { isNotePath, parseCanvas, serializeCanvas, validateClipboard, validateIn
 import { MAX_FLOW_SOURCE, showFlow } from "./flow";
 import { showIcons } from "./icons";
 import { showStyle } from "./style";
+import { canvasToolbar, toolOverflow } from "./toolbar";
 import type { CanvasHost, CanvasView } from "./types";
 
 export type { CanvasHost, CanvasView } from "./types";
@@ -80,8 +82,21 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 		parent.append(el);
 		return el;
 	}
+	function groupBlock(parent: HTMLElement, label: string) {
+		const group = block(parent, "tool-group");
+		group.setAttribute("role", "group");
+		group.ariaLabel = label;
+		return group;
+	}
 	const toolbar = block(root, "toolbar");
 	const tools = block(toolbar, "tools");
+	const navigation = groupBlock(tools, "Navigate");
+	const drawing = groupBlock(tools, "Draw");
+	const secondary = block(toolbar, "secondary");
+	const insert = groupBlock(secondary, "Insert");
+	const diagrams = groupBlock(secondary, "Diagram");
+	const arrangeTools = groupBlock(secondary, "Arrange and style");
+	const output = block(toolbar, "output");
 	const stage = block(root, "stage");
 	stage.setAttribute("role", "application");
 	stage.ariaLabel = "Canvas. R for rectangle, A for connector, hold Space to pan. Escape deselects.";
@@ -90,6 +105,7 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	const hint = block(root, "hint");
 	const panel = block(root, "panel");
 	panel.hidden = true;
+	panel.setAttribute("role", "region");
 	const panelHeader = block(panel, "panel-header");
 	const title = doc.createElement("strong");
 	panelHeader.append(title);
@@ -193,27 +209,42 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	theme();
 	let destroyed = false;
 	let activePanel: Panel | undefined;
+	let opener: HTMLButtonElement | undefined;
 	let disposePanel: (() => void) | undefined;
 	const panelButtons = new Map<Panel, HTMLButtonElement>();
 	const toolButtons = new Map<ToolId, HTMLButtonElement>();
-	function button(parent: HTMLElement, label: string, icon: IconNode | null, click: () => void, text = false) {
+	function button(
+		parent: HTMLElement,
+		label: string,
+		icon: IconNode | null,
+		click: (control: HTMLButtonElement, event: MouseEvent) => void,
+		text = false,
+	) {
 		const control = doc.createElement("button");
 		control.type = "button";
 		control.className = "oc-button";
 		control.title = label;
 		control.ariaLabel = label;
 		if (icon) control.append(createElement(icon, { width: 17, height: 17, "aria-hidden": "true" }));
-		if (!icon || text) control.append(label);
-		control.addEventListener("click", () => {
-			click();
-			if (panel.hidden && doc.activeElement === control) stage.focus({ preventScroll: true });
+		if (!icon) control.append(label);
+		else if (text) caption(control, label);
+		control.addEventListener("click", (event) => {
+			click(control, event);
+			// Pointer users go straight back to the canvas; keyboard users keep their toolbar place.
+			if (event.detail && panel.hidden && doc.activeElement === control) stage.focus({ preventScroll: true });
 		});
 		parent.append(control);
 		return control;
 	}
+	function caption(control: HTMLButtonElement, label: string) {
+		const span = doc.createElement("span");
+		span.textContent = label;
+		control.append(span);
+	}
 	function closePanel() {
 		if (activePanel) panelButtons.get(activePanel)?.setAttribute("aria-expanded", "false");
 		activePanel = undefined;
+		opener = undefined;
 		disposePanel?.();
 		disposePanel = undefined;
 		panel.hidden = true;
@@ -223,7 +254,14 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 		closePanel();
 		stage.focus({ preventScroll: true });
 	}
-	button(panelHeader, "Close panel", X, resume);
+	function dismissPanel() {
+		const target = opener && overflow.visibleTrigger(opener);
+		closePanel();
+		(target && !target.disabled && !target.closest("[hidden], [inert]") ? target : stage).focus({
+			preventScroll: true,
+		});
+	}
+	button(panelHeader, "Close panel", X, (_, event) => (event.detail ? resume() : dismissPanel()));
 	const pick = (tool: ToolId) => {
 		editor.setTool(tool);
 		resume();
@@ -231,6 +269,7 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	async function download(format: "svg" | "png" | "pdf" | "opalcanvas") {
 		resume();
 		exportButton.disabled = true;
+		syncToolbar();
 		try {
 			const blob =
 				format === "opalcanvas"
@@ -244,15 +283,18 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 			report(error);
 		} finally {
 			exportButton.disabled = false;
+			if (!destroyed) syncToolbar();
 		}
 	}
-	function show(kind: Panel, initialSource?: string) {
-		if (kind === activePanel && initialSource === undefined) return resume();
+	function show(kind: Panel, initialSource?: string, trigger?: HTMLButtonElement) {
+		if (kind === activePanel && initialSource === undefined) return dismissPanel();
 		closePanel();
 		activePanel = kind;
+		opener = trigger;
 		panelButtons.get(kind)?.setAttribute("aria-expanded", "true");
 		panel.hidden = false;
 		title.textContent = kind === "Icons" ? "Architecture icons" : kind;
+		panel.ariaLabel = title.textContent;
 		body.scrollTop = 0;
 		switch (kind) {
 			case "Shapes": {
@@ -290,33 +332,29 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 			)?.focus({ preventScroll: true });
 	}
 	function panelButton(parent: HTMLElement, kind: Panel, label: string, icon: IconNode) {
-		const control = button(parent, label, icon, () => show(kind));
-		if (parent !== actions) {
-			const caption = doc.createElement("span");
-			caption.textContent = kind === "Mermaid flowchart" ? "Flowchart" : kind;
-			control.append(caption);
-		}
+		const control = button(parent, label, icon, (trigger) => show(kind, undefined, trigger));
+		if (parent !== actions) caption(control, kind === "Mermaid flowchart" ? "Flowchart" : kind);
 		control.setAttribute("aria-expanded", "false");
 		panelButtons.set(kind, control);
 		return control;
 	}
-	function toolButton(tool: ToolId, label: string, icon: IconNode) {
+	function toolButton(parent: HTMLElement, tool: ToolId, label: string, icon: IconNode) {
 		toolButtons.set(
 			tool,
-			button(tools, label, icon, () => pick(tool)),
+			button(parent, label, icon, () => pick(tool)),
 		);
 	}
-	toolButton("select", "Select (V)", MousePointer2);
-	toolButton("hand", "Pan (H)", Hand);
-	const shapesButton = panelButton(tools, "Shapes", "Shapes", Shapes);
-	toolButton("connector", "Connector (A)", ArrowUpRight);
-	toolButton("text", "Text (T)", Type);
-	toolButton("freedraw", "Draw (P)", Pencil);
-	panelButton(tools, "Icons", "Icons", Boxes);
-	panelButton(tools, "Mermaid flowchart", "Mermaid flowchart", GitFork);
-	panelButton(tools, "Mermaid", "Mermaid diagram (Pele)", Workflow);
-	panelButton(tools, "Note", "Embed note", FileText);
-	panelButton(tools, "Style", "Style", Palette);
+	toolButton(navigation, "select", "Select (V)", MousePointer2);
+	toolButton(navigation, "hand", "Pan (H)", Hand);
+	const shapesButton = panelButton(drawing, "Shapes", "Shapes", Shapes);
+	toolButton(drawing, "connector", "Connector (A)", ArrowUpRight);
+	toolButton(drawing, "text", "Text (T)", Type);
+	toolButton(drawing, "freedraw", "Draw (P)", Pencil);
+	panelButton(insert, "Icons", "Icons", Boxes);
+	panelButton(insert, "Note", "Embed note", FileText);
+	panelButton(diagrams, "Mermaid flowchart", "Mermaid flowchart", GitFork);
+	panelButton(diagrams, "Mermaid", "Mermaid diagram (Pele)", Workflow);
+	panelButton(arrangeTools, "Style", "Style", Palette);
 	async function arrange() {
 		resume();
 		try {
@@ -326,24 +364,29 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 			report(error);
 		}
 	}
-	const layout = button(tools, "Auto layout", Waypoints, () => void arrange());
-	const exportButton = panelButton(toolbar, "Export", "Export", Download);
-	const undo = button(footer, "Undo", Undo2, () => editor.undo());
-	const redo = button(footer, "Redo", Redo2, () => editor.redo());
-	const grid = button(footer, "Snap to grid (G)", Grid2x2, () => editor.toggleGrid());
+	const layout = button(arrangeTools, "Auto layout", Waypoints, () => void arrange(), true);
+	const more = button(output, "More tools", Ellipsis, () => overflow.toggle());
+	caption(more, "More");
+	const exportButton = panelButton(output, "Export", "Export", Download);
+	const history = groupBlock(footer, "History and snapping");
+	history.classList.add("oc-history");
+	const undo = button(history, "Undo", Undo2, () => editor.undo());
+	const redo = button(history, "Redo", Redo2, () => editor.redo());
+	const grid = button(history, "Snap to grid (G)", Grid2x2, () => editor.toggleGrid());
 	const status = block(footer, "status");
-	button(footer, "Zoom out", Minus, () => editor.zoomBy(0.8));
-	const zoom = button(footer, "Reset zoom", null, () => editor.zoomReset());
-	button(footer, "Zoom in", Plus, () => editor.zoomBy(1.25));
-	button(footer, "Fit to view", Maximize2, () => editor.zoomToFit());
+	const view = groupBlock(footer, "Zoom");
+	button(view, "Zoom out", Minus, () => editor.zoomBy(0.8));
+	const zoom = button(view, "Reset zoom", null, () => editor.zoomReset());
+	button(view, "Zoom in", Plus, () => editor.zoomBy(1.25));
+	button(view, "Fit to view", Maximize2, () => editor.zoomToFit());
 	const edit = button(
 		actions,
 		"Edit",
 		Pencil,
-		() => {
+		(trigger) => {
 			const data = editor.selected()[0]?.data;
-			if (data?.opalMermaid) show("Mermaid");
-			else if (data?.opalNote) show("Note");
+			if (data?.opalMermaid) show("Mermaid", undefined, trigger);
+			else if (data?.opalNote) show("Note", undefined, trigger);
 			else editor.editSelection();
 		},
 		true,
@@ -365,11 +408,29 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	button(actions, "Duplicate", Copy, () => editor.duplicateSelection());
 	button(actions, "Delete", Trash, () => editor.deleteSelection());
 
+	const syncToolbar = canvasToolbar(toolbar, "Canvas tools", stage);
+	const syncFooter = canvasToolbar(footer, "Canvas history and view", stage);
+	const syncActions = canvasToolbar(actions, "Selection actions", stage);
+	const overflow = toolOverflow(root, secondary, more, () => syncToolbar());
+	const coarse = window.matchMedia("(pointer: coarse)");
+	// Below these widths the labelled row no longer fits; 44px touch targets need more room.
+	// A hidden pane measures 0 and keeps its last layout.
+	function fit(width: number) {
+		if (width) overflow.setCompact(width < (coarse.matches ? 920 : 845));
+	}
+	const resize = new ResizeObserver(([entry]) => {
+		if (entry) fit(entry.contentRect.width);
+	});
+	resize.observe(root);
+	fit(root.clientWidth);
+
 	function update() {
 		const { tool, selection, scene } = editor.store.state;
 		const count = scene.elements.length;
 		const first = selection.size === 1 ? editor.store.get(selection.values().next().value!) : undefined;
 		const readonly = editor.readOnly;
+		const focused = doc.activeElement;
+		root.toggleAttribute("data-readonly", readonly);
 		for (const [id, control] of toolButtons) control.ariaPressed = String(tool === id);
 		shapesButton.ariaPressed = String(shapes.some(([id]) => id === tool));
 		grid.ariaPressed = String(scene.settings.grid !== null);
@@ -382,6 +443,9 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 		open.hidden = !(first?.data?.opalLink || first?.data?.opalNote);
 		group.hidden = selection.size < 2;
 		ungroup.hidden = !Array.from(selection).some((id) => editor.store.get(id)?.groupIds.length);
+		syncToolbar(focused);
+		syncFooter(focused);
+		syncActions(focused);
 		hint.hidden = readonly || count > 0 || tool !== "select" || editor.isEditing;
 		status.textContent = readonly
 			? "Read only"
@@ -427,7 +491,14 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	root.addEventListener("keydown", (event) => {
 		if (event.key === "Escape" && activePanel) {
 			event.preventDefault();
-			resume();
+			dismissPanel();
+		} else if (
+			event.key === "Escape" &&
+			!event.defaultPrevented &&
+			[toolbar, footer, actions].some((bar) => bar.contains(doc.activeElement))
+		) {
+			event.preventDefault();
+			stage.focus({ preventScroll: true });
 		}
 		if (event.defaultPrevented) event.stopPropagation();
 	});
@@ -439,7 +510,9 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 			if (next === source) return;
 			const scene = parseCanvas(next);
 			revision++;
-			closePanel();
+			overflow.close();
+			if (panel.contains(doc.activeElement)) resume();
+			else closePanel();
 			source = next;
 			committed = scene;
 			editor.loadScene(scene);
@@ -447,17 +520,25 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 		setReadOnly(value) {
 			if (editor.readOnly === value) return;
 			revision++;
-			closePanel();
+			if (panel.contains(doc.activeElement)) resume();
+			else closePanel();
+			overflow.close();
+			const focused = doc.activeElement;
+			tools.inert = value;
+			secondary.inert = value;
+			more.disabled = value;
 			editor.setReadOnly(value);
 			editor.store.flush();
-			tools.inert = value;
 			update();
+			for (const sync of [syncToolbar, syncFooter, syncActions]) sync(focused);
 		},
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
 			revision++;
 			themeChanges.disconnect();
+			resize.disconnect();
+			overflow.close();
 			closePanel();
 			editor.destroy();
 			save();

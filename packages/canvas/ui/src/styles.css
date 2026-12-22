@@ -53,13 +53,28 @@
   outline: 2px solid var(--oc-accent) !important;
   outline-offset: -2px;
 }
-.opal-canvas :is(.oc-toolbar, .oc-tools, .oc-footer, .oc-actions, .oc-panel-header, .oc-field) {
+.opal-canvas
+  :is(
+    .oc-toolbar,
+    .oc-tools,
+    .oc-secondary,
+    .oc-output,
+    .oc-tool-group,
+    .oc-footer,
+    .oc-actions,
+    .oc-panel-header,
+    .oc-field
+  ) {
   display: flex;
   align-items: center;
   gap: 4px;
 }
-.opal-canvas :is(.oc-tools, .oc-footer, .oc-actions) {
+.opal-canvas :is(.oc-tools, .oc-secondary, .oc-output, .oc-tool-group, .oc-footer, .oc-actions) {
   gap: 2px;
+}
+/* Rows wrap rather than scroll, so no control is ever clipped out of reach. */
+.opal-canvas :is(.oc-toolbar, .oc-tools, .oc-secondary, .oc-footer, .oc-actions) {
+  flex-wrap: wrap;
 }
 .opal-canvas :is(.oc-toolbar, .oc-footer) {
   background: var(--oc-bg);
@@ -67,49 +82,58 @@
   z-index: 1;
 }
 .opal-canvas .oc-toolbar {
+  position: relative;
+  /* The overflow menu opens above panels and selection actions. */
+  z-index: 6;
   border-bottom: 1px solid var(--oc-border);
 }
-.opal-canvas :is(.oc-tools, .oc-footer, .oc-actions) {
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: thin;
-  scroll-padding-inline: 24px;
+.opal-canvas .oc-output {
+  margin-inline-start: auto;
 }
-.opal-canvas .oc-tools {
-  flex: 1;
-  /* Straight divider before Export; a border on the rounded button curved at its ends. */
-  padding-inline-end: 4px;
-  border-inline-end: 1px solid var(--oc-border);
+/* Straight dividers between tasks; a border on a rounded button curves at its ends. */
+.opal-canvas .oc-toolbar .oc-tool-group + .oc-tool-group,
+.opal-canvas:not([data-compact]) .oc-secondary,
+.opal-canvas .oc-output {
+  padding-inline-start: 3px;
+  border-inline-start: 1px solid var(--oc-border);
 }
-.opal-canvas .oc-tools[inert] {
+.opal-canvas :is(.oc-tools, .oc-secondary)[inert] {
   opacity: 0.4;
 }
-/* Fade the clipped edge when a narrow pane scrolls its controls, so hidden tools read as reachable. */
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (animation-timeline: scroll()) {
-    .opal-canvas :is(.oc-tools, .oc-footer):not(:has(:focus-visible)) {
-      animation: oc-scroll-edges linear both;
-      animation-timeline: scroll(self inline);
-    }
-  }
-  @keyframes oc-scroll-edges {
-    0% {
-      mask-image: linear-gradient(to left, transparent, #000 24px);
-    }
-    2%,
-    98% {
-      mask-image: linear-gradient(
-        to right,
-        transparent,
-        #000 24px,
-        #000 calc(100% - 24px),
-        transparent
-      );
-    }
-    100% {
-      mask-image: linear-gradient(to right, transparent, #000 24px);
-    }
-  }
+.opal-canvas:not([data-compact]) .oc-secondary button[aria-label='Auto layout'] span,
+.opal-canvas[data-compact] :is(.oc-tools, .oc-output) .oc-button span {
+  display: none;
+}
+.opal-canvas[data-compact] .oc-secondary {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 8px;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  inline-size: max-content;
+  min-inline-size: 180px;
+  max-inline-size: calc(100% - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--oc-border);
+  border-radius: 10px;
+  background: var(--oc-panel);
+  box-shadow: var(--shadow-s, var(--shadow, 0 8px 24px rgb(0 0 0 / 0.22)));
+}
+.opal-canvas[data-compact] .oc-secondary .oc-tool-group {
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: stretch;
+}
+.opal-canvas[data-compact] .oc-toolbar .oc-secondary .oc-tool-group + .oc-tool-group {
+  padding: 3px 0 0;
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--oc-border);
+}
+.opal-canvas[data-compact] .oc-secondary button.oc-button {
+  justify-content: flex-start;
 }
 .opal-canvas .oc-footer {
   border-top: 1px solid var(--oc-border);
@@ -164,7 +188,10 @@
   font-variant-numeric: tabular-nums;
 }
 .opal-canvas .oc-status {
-  margin-inline: auto;
+  /* Takes the leftover space, so a long count truncates instead of wrapping the zoom controls. */
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
   padding: 0 6px;
   white-space: nowrap;
   overflow: hidden;
@@ -185,12 +212,19 @@
   background: var(--oc-panel);
   box-shadow: var(--shadow-s, var(--shadow, 0 8px 24px rgb(0 0 0 / 0.22)));
 }
+/* Positioned against the stage row, so a wrapped toolbar or footer never gets covered. */
+.opal-canvas :is(.oc-panel, .oc-actions, .oc-notice, .oc-hint) {
+  grid-area: 2 / 1;
+}
 .opal-canvas .oc-actions {
+  justify-content: center;
   padding: 4px;
-  bottom: calc(var(--oc-target) + 20px);
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 11px;
+  left: 8px;
+  right: 8px;
+  width: fit-content;
   max-width: calc(100% - 16px);
+  margin-inline: auto;
 }
 .opal-canvas .oc-hint,
 .opal-canvas .oc-notice {
@@ -207,7 +241,7 @@
 }
 .opal-canvas .oc-notice {
   z-index: 5;
-  top: calc(var(--oc-target) + 38px);
+  top: 29px;
   color: var(--oc-text);
 }
 .opal-canvas .oc-notice.oc-error {
@@ -220,11 +254,10 @@
   z-index: 4;
   display: flex;
   flex-direction: column;
-  /* 8px clear of the toolbar above and the footer below. */
-  top: calc(var(--oc-target) + 17px);
+  top: 8px;
   right: 8px;
   width: min(336px, 100% - 16px);
-  max-height: calc(100% - 2 * (var(--oc-target) + 17px));
+  max-height: calc(100% - 16px);
   color: var(--oc-text);
 }
 .opal-canvas .oc-panel-header {
@@ -339,14 +372,18 @@
     font-size: 16px;
   }
 }
-@container opal-board (width < 845px) {
-  .opal-canvas .oc-toolbar .oc-button span {
-    display: none;
+/* Six drawing tools, More and Export stay on one row at 375px with 44px targets. */
+@container opal-board (width < 420px) {
+  .opal-canvas .oc-toolbar {
+    padding-inline: 4px;
   }
-}
-@container opal-board (540px <= width < 845px) {
-  .opal-canvas .oc-toolbar .oc-button[aria-label='Mermaid flowchart'] span {
-    display: inline;
+  .opal-canvas :is(.oc-toolbar, .oc-toolbar .oc-tools, .oc-toolbar .oc-output),
+  .opal-canvas .oc-tools .oc-tool-group {
+    gap: 0;
+  }
+  .opal-canvas .oc-tools .oc-tool-group + .oc-tool-group,
+  .opal-canvas .oc-output {
+    padding-inline-start: 0;
   }
 }
 @container opal-board (width < 380px) {
@@ -354,9 +391,20 @@
     gap: 0;
     padding-inline: 3px;
   }
+  .opal-canvas .oc-footer .oc-tool-group {
+    gap: 0;
+  }
   .opal-canvas .oc-status {
     padding: 0;
     font-size: 0;
+  }
+  /* Read only stays visible; the history controls it replaces are all disabled. */
+  .opal-canvas[data-readonly] .oc-status {
+    min-width: max-content;
+    font-size: 12px;
+  }
+  .opal-canvas[data-readonly] .oc-history {
+    display: none;
   }
 }
 @media (forced-colors: active) {
