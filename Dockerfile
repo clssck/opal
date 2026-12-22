@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 
-# ---- build: compile the static SPA with bun ----
-FROM oven/bun:latest AS build
+# Vite's CLI needs Node to load the config. Bun installs the workspace and runs its scripts.
+FROM node:24-bookworm-slim AS build
+COPY --from=oven/bun:1.5.0 /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY . .
 RUN bun install --frozen-lockfile

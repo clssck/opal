@@ -1,6 +1,10 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
   pull_request:
     branches: [main]
     paths-ignore:
@@ -17,7 +21,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -25,3 +29,5 @@ jobs:
       - run: bun run check
       - run: bun run test
       - run: bun run build
+      - name: Build production image
+        run: docker build .
