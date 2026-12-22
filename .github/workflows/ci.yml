@@ -3,8 +3,6 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
   pull_request:
     branches: [main]
     paths-ignore:
@@ -12,22 +10,83 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  changelog:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.refresh.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - id: refresh
+        run: |
+          bun run changelog:generate
+          file=apps/web/src/generated/recentChanges.ts
+          if ! git diff --quiet -- "$file"; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'chore(start): refresh hero changelog [skip ci]' -- "$file"
+            git push origin HEAD:main
+          fi
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: changelog
+    if: >-
+      !cancelled() && (github.event_name != 'push' || needs.changelog.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.changelog.outputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run test
-      - run: bun run build
+      - name: Build web and Obsidian
+        run: bun run build
+      - name: Verify Obsidian plugin files
+        run: |
+          for file in main.js manifest.json styles.css; do
+            test -s "apps/obsidian/dist/$file"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opal-obsidian
+          path: apps/obsidian/dist/
+          if-no-files-found: error
+          retention-days: 14
       - name: Build production image
         run: docker build .
+
+  deploy:
+    needs: [changelog, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      # EasyPanel fetches main, not a supplied SHA. Skip superseded builds.
+      - name: Deploy tested main to EasyPanel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.changelog.outputs.revision }}
+          DEPLOY_HOOK: ${{ secrets.EASYPANEL_DEPLOY_HOOK }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$REVISION" ]; then
+            echo 'Main has advanced; skipping this deployment.'
+            exit 0
+          fi
+          curl -fsS -X POST --max-time 30 "$DEPLOY_HOOK"
