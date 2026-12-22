@@ -200,7 +200,8 @@
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
-  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -213,7 +214,7 @@
 
   .dv-calendar .dv-cal-picker {
     margin-block-end: 0.6em;
-    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .dv-calendar .dv-cal-nav {
@@ -226,6 +227,6 @@
   }
 
   .dv-calendar .dv-cal-group > time {
-    break-after: avoid;
+    page-break-after: avoid;
   }
 }

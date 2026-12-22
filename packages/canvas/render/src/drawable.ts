@@ -300,11 +300,11 @@ function buildFreedraw(el: FreedrawElement): Drawable {
 		last: true,
 	});
 	if (outline.length > 2) {
-		let d = `M${f(outline[0]![0]!)} ${f(outline[0]![1]!)}Q`;
+		let d = `M${f(outline[0]![0])} ${f(outline[0]![1])}Q`;
 		for (let i = 0; i < outline.length; i++) {
 			const p = outline[i]!;
 			const q = outline[(i + 1) % outline.length]!;
-			d += `${f(p[0]!)} ${f(p[1]!)} ${f((p[0]! + q[0]!) / 2)} ${f((p[1]! + q[1]!) / 2)} `;
+			d += `${f(p[0])} ${f(p[1])} ${f((p[0] + q[0]) / 2)} ${f((p[1] + q[1]) / 2)} `;
 		}
 		b.ops.push({ kind: "path", d: `${d}Z`, fill: el.style.stroke });
 	}

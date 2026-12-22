@@ -31,10 +31,11 @@ export function lazyDictionary<T>(source: Readonly<Record<string, T>>): Record<s
   for (const key of Object.keys(source)) {
     // A copy must never invoke an intermediate copy's setter or memoizing
     // getter: that could resurrect a deleted key or overwrite a later edit.
-    const read =
+    const descriptor: TypedPropertyDescriptor<T> | undefined =
       accessors.keys.includes(key) && Object.getOwnPropertyDescriptor(source, key)!.get
-        ? Object.getOwnPropertyDescriptor(accessors.original, key)?.get
+        ? Object.getOwnPropertyDescriptor(accessors.original, key)
         : undefined
+    const read = descriptor?.get
     if (!read) {
       target[key] = source[key]
       continue
@@ -58,7 +59,7 @@ export function lazyDictionary<T>(source: Readonly<Record<string, T>>): Record<s
   for (const key of Object.getOwnPropertySymbols(source))
     if (Object.prototype.propertyIsEnumerable.call(source, key))
       target[key] = (source as Record<PropertyKey, T>)[key]
-  return target as Record<string, T>
+  return target
 }
 
 /** Resolve an exact own key first, then an own key ignoring case (Opal field matching). */

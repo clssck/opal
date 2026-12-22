@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import type { Element, Id, Scene } from "@opal/canvas-model";
 import type { RenderRequest, RenderStats, SceneDelta } from "./engine";
 import type { DrawableCache } from "./drawable";
@@ -66,7 +67,7 @@ export class Renderer {
 	};
 
 	private readonly opts: Required<Omit<RendererOptions, "theme">>;
-	private readonly overlay = document.createElement("canvas");
+	private readonly overlay = makeElement(currentDocument(), "canvas");
 	private readonly overlayCtx = this.overlay.getContext("2d")!;
 	private host: StaticHost | null = null;
 	private hostStarting = false;

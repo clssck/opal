@@ -1,3 +1,4 @@
+import { fetchAsset } from "@opal/dom/assets";
 import type { Asset, Id } from "@opal/canvas-model";
 import type { ImageSource } from "./paint";
 import { tintSvg } from "./palette";
@@ -258,7 +259,9 @@ export class ImageStore implements ImageSource {
 		if (this.bytes > this.budget) this.shrinkOnScreen();
 		if (this.bytes > this.budget && wake < Infinity && !this.trimScheduled) {
 			this.trimScheduled = true;
-			setTimeout(() => {
+			// Headless hosts have no `window`.
+			const host = typeof window === "undefined" ? self : window;
+			host.setTimeout(() => {
 				this.trimScheduled = false;
 				this.trim();
 			}, wake + 1);
@@ -375,7 +378,7 @@ const RETRY_AFTER_MS = 5000;
 export type ImageFetcher = (src: string) => Promise<Blob>;
 
 const sameOrigin: ImageFetcher = async (src) => {
-	const res = await fetch(src, { credentials: "same-origin" });
+	const res = await fetchAsset(src);
 	if (!res.ok) throw new Error(`ImageStore: ${src} answered ${res.status}`);
 	return res.blob();
 };

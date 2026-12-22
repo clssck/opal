@@ -171,7 +171,7 @@ interface DrawioData {
 
 function drawioData(el: Element): DrawioData {
 	const d = el.data?.drawio;
-	return typeof d === "object" && d !== null ? (d as DrawioData) : {};
+	return typeof d === "object" && d !== null ? d : {};
 }
 
 /** Keys that only make sense while the edge keeps an elbow route. */

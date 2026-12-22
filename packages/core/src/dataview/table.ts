@@ -1,5 +1,7 @@
 /// <reference lib="dom" />
 
+import { makeElement } from '@opal/dom'
+
 let natural: Intl.Collator | undefined
 
 function sortKey(row: HTMLTableRowElement, column: number) {
@@ -66,11 +68,11 @@ export class DataviewTable {
 
     for (let i = 0; i < headers.length; i++) {
       const header = headers[i]
-      const button = table.ownerDocument.createElement('button')
+      const button = makeElement(table.ownerDocument, 'button')
       button.type = 'button'
       button.className = 'dv-sort'
       button.textContent = header.textContent
-      const indicator = table.ownerDocument.createElement('span')
+      const indicator = makeElement(table.ownerDocument, 'span')
       indicator.className = 'dv-sort-indicator'
       indicator.setAttribute('aria-hidden', 'true')
       button.append(indicator)

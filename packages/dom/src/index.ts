@@ -1,7 +1,7 @@
 declare const activeDocument: Document | undefined
 
 export function currentDocument(): Document {
-  return typeof activeDocument === 'undefined' ? document : activeDocument
+  return typeof activeDocument === 'undefined' ? window.document : activeDocument
 }
 
 // Obsidian installs its helpers per window. Standalone Web and detached

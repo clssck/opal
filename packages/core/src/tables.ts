@@ -224,7 +224,7 @@ export function runTable(
   const result = edit.lines
   if (formulas.length) result.splice(exit ? edit.row : result.length, 0, ...formulas)
   let offset = from
-  for (let i = 0; i < edit.row + (exit ? formulas.length : 0); i++) offset += result[i]!.length + 1
+  for (let i = 0; i < edit.row + (exit ? formulas.length : 0); i++) offset += result[i].length + 1
   const insert = result.join('\n')
   const changed = insert !== view.state.sliceDoc(from, to)
   view.dispatch({

@@ -150,6 +150,22 @@ function clearStores(db: IDBDatabase) {
   })
 }
 
+function isCacheRecord(value: unknown): value is CacheRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'mtime' in value &&
+    typeof value.mtime === 'number' &&
+    'ctime' in value &&
+    typeof value.ctime === 'number' &&
+    'size' in value &&
+    typeof value.size === 'number' &&
+    'data' in value
+  )
+}
+
 class Table implements IndexCache {
   private stopped = false
   private readonly pending = new Map<string, CacheRecord | undefined>()
@@ -170,18 +186,21 @@ class Table implements IndexCache {
     if (!db) return this.disable()
     let after: string | undefined
     while (!this.stopped) {
-      let request!: IDBRequest<CacheRecord[]>
+      let request!: { readonly result: unknown[] }
       const ok = await transact(db, this.name, 'readonly', (tx) => {
         const range = after === undefined ? undefined : IDBKeyRange.lowerBound(after, true)
         request = tx.objectStore(this.name).getAll(range, BATCH)
       })
       if (!ok) return this.disable()
       if (this.stopped) return
-      const records: CacheRecord[] = request.result
-      if (!records.length) return
-      const last = records[records.length - 1]?.path
-      if (!accept(records) || records.length < BATCH || typeof last !== 'string') return
-      after = last
+      const rows = request.result
+      if (!rows.length) return
+      const last = rows[rows.length - 1]
+      const records = rows.every(isCacheRecord) ? rows : rows.filter(isCacheRecord)
+      if (!accept(records) || rows.length < BATCH) return
+      if (!last || typeof last !== 'object' || !('path' in last) || typeof last.path !== 'string')
+        return
+      after = last.path
       const writing = this.backpressure
       if (writing) await writing
     }

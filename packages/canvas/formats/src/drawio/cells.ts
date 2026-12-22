@@ -109,8 +109,7 @@ export function compressDiagram(xml: string): string {
 /** Inverse of `compressDiagram`; control characters other than tab/newline/CR are removed like `Graph.zapGremlins`. */
 export function decompressDiagram(text: string): string {
 	const inflated = utf8Decode(rawDecompress(base64Decode(text.trim())));
-	// oxlint-disable-next-line no-control-regex -- mirrors draw.io's Graph.zapGremlins
-	return decodeURIComponent(inflated).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "");
+	return decodeURIComponent(inflated).replace(/[^\t\n\r -\uffff]/g, "");
 }
 
 // ---------------------------------------------------------------------------------------------

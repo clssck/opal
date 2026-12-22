@@ -27,7 +27,7 @@ function templateDialog(root: HTMLElement, title: string) {
 
   function show<T>(focus: HTMLElement, submission?: { label: string; read(): T | undefined }) {
     const doc = root.ownerDocument
-    const opener = doc.activeElement
+    const opener = doc.querySelector<HTMLElement | SVGElement>(':focus')
     let result: T | null = null
     // Keep compatibility with hosts whose browser predates Promise.withResolvers().
     return new Promise<T | null>((resolve) => {
@@ -48,12 +48,7 @@ function templateDialog(root: HTMLElement, title: string) {
         'close',
         () => {
           modal.remove()
-          if (
-            doc.activeElement === doc.body &&
-            opener?.isConnected &&
-            'focus' in opener &&
-            typeof opener.focus === 'function'
-          ) {
+          if (doc.activeElement === doc.body && opener?.isConnected) {
             opener.focus({ preventScroll: true })
           }
           resolve(result)

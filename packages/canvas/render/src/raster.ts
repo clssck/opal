@@ -1,5 +1,6 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import type { Id } from "@opal/canvas-model";
-import { paintOps, type PaintEnv } from "./paint";
+import { paintOps, type Ctx2D, type PaintEnv } from "./paint";
 import type { Drawable, Rect } from "./types";
 
 /**
@@ -38,7 +39,7 @@ export function scaleBucket(scale: number): number {
 
 function createCanvas(w: number, h: number): RasterCanvas {
 	if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
-	const c = document.createElement("canvas");
+	const c = makeElement(currentDocument(), "canvas");
 	c.width = w;
 	c.height = h;
 	return c;
@@ -80,7 +81,7 @@ export class RasterCache {
 		if (w * h > MAX_PIXELS) return null;
 		this.misses++;
 		const canvas = createCanvas(w, h);
-		const ctx = canvas.getContext("2d");
+		const ctx: Ctx2D | null = canvas.getContext("2d");
 		if (!ctx) return null;
 		ctx.scale(w / b.w, h / b.h);
 		ctx.translate(-b.x, -b.y);

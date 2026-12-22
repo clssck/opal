@@ -519,7 +519,7 @@ function convertOne(e: ExcalidrawElement, ctx: Ctx): Element | null {
 	}
 	if (out && orig && orig.type === out.type) {
 		// Edited in Excalidraw: keep identity-level extras of the original that Excalidraw cannot express.
-		out = { ...out, data: { ...orig.data, ...out.data } as Record<string, unknown> };
+		out = { ...out, data: { ...orig.data, ...out.data } };
 		if (Object.keys(out.data ?? {}).length === 0) delete out.data;
 	}
 	return out;

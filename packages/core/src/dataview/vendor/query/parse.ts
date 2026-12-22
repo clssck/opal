@@ -172,7 +172,7 @@ export const QUERY_LANGUAGE = P.createLanguage<QueryLanguageTypes>({
     P.seqMap(P.regexp(/FROM/i), P.whitespace, EXPRESSION.source, (_1, _2, source) => source),
   whereClause: () =>
     P.seqMap(P.regexp(/WHERE/i), P.whitespace, EXPRESSION.field, (_where, _, field) => {
-      return { type: 'where', clause: field } as WhereStep
+      return { type: 'where' as const, clause: field }
     }).desc('WHERE <expression>'),
   sortByClause: (q) =>
     P.seqMap(
@@ -180,20 +180,20 @@ export const QUERY_LANGUAGE = P.createLanguage<QueryLanguageTypes>({
       P.whitespace,
       q.sortField.sepBy1(P.string(',').trim(P.optWhitespace)),
       (_sort, _1, fields) => {
-        return { type: 'sort', fields } as SortByStep
+        return { type: 'sort' as const, fields }
       },
     ).desc('SORT field [ASC/DESC]'),
   limitClause: () =>
     P.seqMap(P.regexp(/LIMIT/i), P.whitespace, EXPRESSION.field, (_limit, _1, field) => {
-      return { type: 'limit', amount: field } as LimitStep
+      return { type: 'limit' as const, amount: field }
     }).desc('LIMIT <value>'),
   flattenClause: (q) =>
     P.seqMap(P.regexp(/FLATTEN/i).skip(P.whitespace), q.namedField, (_, field) => {
-      return { type: 'flatten', field } as FlattenStep
+      return { type: 'flatten' as const, field }
     }).desc('FLATTEN <value> [AS <name>]'),
   groupByClause: (q) =>
     P.seqMap(P.regexp(/GROUP BY/i).skip(P.whitespace), q.namedField, (_, field) => {
-      return { type: 'group', field } as GroupStep
+      return { type: 'group' as const, field }
     }).desc('GROUP BY <value> [AS <name>]'),
   // Full query parsing.
   clause: (q) =>
@@ -237,6 +237,6 @@ export function parseQuery(text: string): Result<Query, string> {
     let query = QUERY_LANGUAGE.query.tryParse(text)
     return Result.success(query)
   } catch (error) {
-    return Result.failure('' + error)
+    return Result.failure(String(error))
   }
 }

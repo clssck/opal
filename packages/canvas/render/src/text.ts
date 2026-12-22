@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import type { FontFamily } from "@opal/canvas-model";
 
 /**
@@ -44,7 +45,7 @@ function canvasContext(): typeof ctx2d {
 	if (ctx2d !== undefined) return ctx2d;
 	try {
 		if (typeof OffscreenCanvas !== "undefined") ctx2d = new OffscreenCanvas(1, 1).getContext("2d");
-		else if (typeof document !== "undefined") ctx2d = document.createElement("canvas").getContext("2d");
+		else if (typeof document !== "undefined") ctx2d = makeElement(currentDocument(), "canvas").getContext("2d");
 		else ctx2d = null;
 	} catch {
 		ctx2d = null;

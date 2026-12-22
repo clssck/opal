@@ -95,7 +95,7 @@ export namespace Fields {
   }
 
   export function binaryOp(left: Field, op: BinaryOp, right: Field): Field {
-    return { type: 'binaryop', left, op, right } as BinaryOpField
+    return { type: 'binaryop', left, op, right }
   }
 
   export function index(obj: Field, index: Field): IndexField {

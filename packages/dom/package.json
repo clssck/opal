@@ -2,5 +2,11 @@
   "name": "@opal/dom",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts"
+  "exports": {
+    ".": "./src/index.ts",
+    "./assets": {
+      "opal-embedded": "./src/embeddedAssets.ts",
+      "default": "./src/browserAssets.ts"
+    }
+  }
 }

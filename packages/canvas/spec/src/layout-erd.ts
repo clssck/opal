@@ -1,4 +1,4 @@
-import { Graph, layout } from "@dagrejs/dagre";
+import { type EdgeLabel, Graph, type GraphLabel, layout, type NodeLabel } from "@dagrejs/dagre";
 
 export interface ErdLayoutInput {
 	/** Tables in a stable display order. */
@@ -62,7 +62,7 @@ export function layoutErd(input: ErdLayoutInput): Map<string, { x: number; y: nu
 	}
 
 	const placed: Placed[] = components.map((members) => {
-		const g = new Graph({ multigraph: false });
+		const g = new Graph<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: false });
 		g.setGraph({ rankdir: input.direction, nodesep: gap, ranksep: 110 * input.spacing, marginx: 0, marginy: 0 });
 		g.setDefaultEdgeLabel(() => ({}));
 		for (const id of members) g.setNode(id, { width: size.get(id)!.w, height: size.get(id)!.h });
@@ -75,10 +75,10 @@ export function layoutErd(input: ErdLayoutInput): Map<string, { x: number; y: nu
 		let maxX = -Infinity;
 		let maxY = -Infinity;
 		for (const id of members) {
-			const n = g.node(id);
+			const n = g.node(id) as { x: number; y: number };
 			const { w, h } = size.get(id)!;
-			const x = n.x! - w / 2;
-			const y = n.y! - h / 2;
+			const x = n.x - w / 2;
+			const y = n.y - h / 2;
 			pos.set(id, { x, y });
 			minX = Math.min(minX, x);
 			minY = Math.min(minY, y);

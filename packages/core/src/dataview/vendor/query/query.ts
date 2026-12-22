@@ -27,7 +27,7 @@ export interface QuerySortBy {
 /** Utility functions for quickly creating fields. */
 export namespace QueryFields {
   export function named(name: string, field: Field): NamedField {
-    return { name, field } as NamedField
+    return { name, field }
   }
 
   export function sortBy(field: Field, dir: 'ascending' | 'descending'): QuerySortBy {

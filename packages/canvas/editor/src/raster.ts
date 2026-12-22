@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import type { Asset } from "@opal/canvas-model";
 
 /** Longest side of an uploaded raster image ("4K"); larger pictures are scaled down to it. */
@@ -25,7 +26,7 @@ type Surface = OffscreenCanvas | HTMLCanvasElement;
 function surface(w: number, h: number): Surface {
 	return typeof OffscreenCanvas !== "undefined"
 		? new OffscreenCanvas(w, h)
-		: Object.assign(document.createElement("canvas"), { width: w, height: h });
+		: Object.assign(makeElement(currentDocument(), "canvas"), { width: w, height: h });
 }
 
 function encode(canvas: Surface, type: string, quality?: number): Promise<Blob> {
@@ -40,7 +41,7 @@ const OPAQUE_ALPHA = 240;
 
 /** True when a visibly transparent pixel exists (so JPEG, which has no alpha, would change the picture). */
 function hasAlpha(canvas: Surface): boolean {
-	const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+	const ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = canvas.getContext("2d");
 	if (!ctx) return true;
 	const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
 	for (let i = 3; i < data.length; i += 4) if (data[i]! < OPAQUE_ALPHA) return true;
@@ -48,7 +49,7 @@ function hasAlpha(canvas: Surface): boolean {
 }
 
 async function sha256Hex(blob: Blob): Promise<string | undefined> {
-	if (!globalThis.crypto?.subtle) return undefined;
+	if (typeof crypto === "undefined" || !crypto.subtle) return undefined;
 	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
 	return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -74,7 +75,7 @@ export async function prepareRaster(file: Blob, mime: RasterMime): Promise<Prepa
 		const width = Math.max(1, Math.round(bitmap.width * scale));
 		const height = Math.max(1, Math.round(bitmap.height * scale));
 		const canvas = surface(width, height);
-		const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+		const ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = canvas.getContext("2d");
 		if (!ctx) throw new Error("2d canvas is unavailable");
 		ctx.imageSmoothingQuality = "high";
 		ctx.drawImage(bitmap, 0, 0, width, height);

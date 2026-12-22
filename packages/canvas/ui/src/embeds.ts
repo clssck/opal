@@ -1,3 +1,4 @@
+import { makeElement } from "@opal/dom";
 import type { XmlElement } from "@opal/canvas-assets";
 import { parseSanitizedSvg, serializeSvg } from "@opal/canvas-assets/svg";
 import { createImage, inFrame, type Editor } from "@opal/canvas-editor";
@@ -98,7 +99,7 @@ function inlineText(tokens: Token[]) {
 	return tokens
 		.map((t) => (t.type === "softbreak" || t.type === "hardbreak" ? "\n" : t.content))
 		.join("")
-		.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, name, alias) => alias ?? name);
+		.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, name: string, alias?: string) => alias ?? name);
 }
 
 // A portable, bounded excerpt. Parse Markdown tokens, never render user HTML or
@@ -171,13 +172,13 @@ export function showEmbed(
 	const { scene, selection } = editor.store.state;
 	const single = selected.length === 1 ? selected[0] : undefined;
 	const image = single?.type === "image" ? single : undefined;
-	const form = doc.createElement("form");
+	const form = makeElement(doc, "form");
 	form.className = "oc-embed";
-	const status = doc.createElement("div");
+	const status = makeElement(doc, "div");
 	status.className = "oc-embed-message";
 	status.id = `oc-embed-${newId()}`;
 	status.setAttribute("role", "status");
-	const actions = doc.createElement("div");
+	const actions = makeElement(doc, "div");
 	actions.className = "oc-embed-actions";
 	let disposed = false;
 	let busy = false;
@@ -194,12 +195,12 @@ export function showEmbed(
 		return true;
 	}
 	function label(title: string, field: HTMLElement) {
-		const wrapper = doc.createElement("label");
+		const wrapper = makeElement(doc, "label");
 		wrapper.append(title, field);
 		form.append(wrapper);
 	}
 	function action(title: string, value: string) {
-		const button = doc.createElement("button");
+		const button = makeElement(doc, "button");
 		button.type = "submit";
 		button.value = value;
 		button.textContent = title;
@@ -235,7 +236,7 @@ export function showEmbed(
 	if (kind === "mermaid") {
 		const source = initialSource === undefined ? image?.data?.opalMermaid : undefined;
 		const target = typeof source === "string" ? image : undefined;
-		const field = doc.createElement("textarea");
+		const field = makeElement(doc, "textarea");
 		field.name = "mermaid-source";
 		field.rows = 8;
 		field.spellcheck = false;
@@ -244,7 +245,7 @@ export function showEmbed(
 		field.setAttribute("aria-describedby", status.id);
 		label("Mermaid source", field);
 		focus = field;
-		const preview = doc.createElement("img");
+		const preview = makeElement(doc, "img");
 		preview.hidden = true;
 		preview.alt = "Diagram preview";
 		form.append(preview);
@@ -293,16 +294,16 @@ export function showEmbed(
 				: undefined;
 		const paths = new Set(host.listNotes().filter(isNotePath));
 		const locked = kind === "note" ? target?.locked : selected.some((el) => el.locked);
-		const search = doc.createElement("input");
+		const search = makeElement(doc, "input");
 		search.type = "search";
 		search.placeholder = "Search by name or folder";
 		search.autocomplete = "off";
 		label("Find a note", search);
 		focus = search;
-		const list = doc.createElement("select");
+		const list = makeElement(doc, "select");
 		list.size = 6;
 		label("Vault notes", list);
-		const details = doc.createElement("div");
+		const details = makeElement(doc, "div");
 		details.className = "oc-embed-message";
 		details.setAttribute("aria-live", "polite");
 		form.append(details);
@@ -325,7 +326,7 @@ export function showEmbed(
 		function filter(preferred?: string) {
 			const query = search.value.toLowerCase();
 			function option(item: string) {
-				const node = doc.createElement("option");
+				const node = makeElement(doc, "option");
 				node.value = node.textContent = item;
 				list.append(node);
 			}
@@ -383,7 +384,7 @@ export function showEmbed(
 			finish();
 		});
 	}
-	const footer = doc.createElement("div");
+	const footer = makeElement(doc, "div");
 	footer.className = "oc-embed-footer";
 	footer.append(actions, status);
 	form.append(footer);

@@ -307,7 +307,7 @@ export function intrinsicSize(root: XmlElement): { w: number; h: number } | null
 // ---------------------------------------------------------------------------
 
 const PAINT_ATTRIBUTES = ['fill', 'stroke', 'stop-color', 'flood-color', 'lighting-color', 'color'] as const;
-const PAINT_DECLARATION = /(?<![\w-])(fill|stroke|stop-color|flood-color|lighting-color|color)\s*:\s*([^;}]+)/gi;
+const PAINT_DECLARATION = /((?:^|[^\w-])(?:fill|stroke|stop-color|flood-color|lighting-color|color))\s*:\s*([^;}]+)/gi;
 /** Paint values that carry no color of their own. */
 const NEUTRAL_PAINT = new Set(['none', 'transparent', 'inherit', 'currentcolor', 'context-fill', 'context-stroke']);
 const ACHROMATIC_NAMES: Record<string, string> = { black: '#000000', white: '#ffffff', gray: '#808080', grey: '#808080', silver: '#c0c0c0' };

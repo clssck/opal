@@ -42,7 +42,7 @@ export function confirmPreferences(
     event.preventDefault()
     modal.close()
   })
-  const opener = doc.activeElement
+  const opener = doc.querySelector<HTMLElement | SVGElement>(':focus')
   return new Promise((resolve) => {
     let accepted = false
     form.addEventListener('submit', (event) => {
@@ -55,7 +55,7 @@ export function confirmPreferences(
       'close',
       () => {
         modal.remove()
-        if (doc.activeElement === doc.body && opener instanceof HTMLElement && opener.isConnected) {
+        if (doc.activeElement === doc.body && opener?.isConnected) {
           opener.focus({ preventScroll: true })
         }
         resolve(accepted)

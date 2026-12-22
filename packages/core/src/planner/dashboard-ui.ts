@@ -1,5 +1,7 @@
 /// <reference lib="dom" />
 
+import { makeElement } from '@opal/dom'
+
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -7,7 +9,7 @@ export function errorText(error: unknown): string {
 // A planner may live in an Obsidian pop-out with its own document.
 export function controls(root: HTMLElement) {
   function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string) {
-    const node = root.ownerDocument.createElement(tag)
+    const node = makeElement(root.ownerDocument, tag)
     if (className) node.className = className
     if (text !== undefined) node.textContent = text
     return node

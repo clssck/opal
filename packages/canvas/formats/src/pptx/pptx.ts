@@ -34,8 +34,7 @@ const CT = "application/vnd.openxmlformats-officedocument.presentationml";
 const HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const ROOT_NS = `xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}"`;
 
-// oxlint-disable-next-line no-control-regex -- removes characters XML 1.0 does not allow
-const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g;
+const INVALID_XML = /[^\t\n\r -\ufffd]/g;
 
 export function xmlEscape(value: string): string {
 	return value.replace(INVALID_XML, "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

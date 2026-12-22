@@ -1,3 +1,4 @@
+import { makeElement } from "@opal/dom";
 import { intrinsicSize, parseSanitizedSvg, serializeSvg } from "@opal/canvas-assets";
 import type { Editor } from "@opal/canvas-editor";
 import { toFlowchart } from "@opal/canvas-formats/mermaid-export";
@@ -311,13 +312,13 @@ export function showFlow(
 	initialSource?: string,
 ): () => void {
 	const doc = panel.ownerDocument;
-	const root = doc.createElement("div");
+	const root = makeElement(doc, "div");
 	root.className = "oc-flow";
 	root.addEventListener("keydown", (event) => {
 		if (event.key !== "Escape") event.stopPropagation();
 	});
 	function button(label: string, action: () => void, parent: HTMLElement): HTMLButtonElement {
-		const el = doc.createElement("button");
+		const el = makeElement(doc, "button");
 		el.type = "button";
 		el.className = "oc-button";
 		el.textContent = label;
@@ -326,19 +327,19 @@ export function showFlow(
 		return el;
 	}
 	function paragraph(text: string, parent: HTMLElement) {
-		const el = doc.createElement("p");
+		const el = makeElement(doc, "p");
 		el.textContent = text;
 		parent.append(el);
 		return el;
 	}
 	function row(parent: HTMLElement) {
-		const el = doc.createElement("div");
+		const el = makeElement(doc, "div");
 		el.className = "oc-flow-actions";
 		parent.append(el);
 		return el;
 	}
 	function picker(accept: string, parent: HTMLElement, select: (file: File) => void) {
-		const el = doc.createElement("input");
+		const el = makeElement(doc, "input");
 		el.type = "file";
 		el.accept = accept;
 		el.hidden = true;
@@ -351,9 +352,9 @@ export function showFlow(
 		return el;
 	}
 
-	const label = doc.createElement("label");
+	const label = makeElement(doc, "label");
 	label.textContent = "Mermaid source";
-	const input = doc.createElement("textarea");
+	const input = makeElement(doc, "textarea");
 	input.rows = 10;
 	input.maxLength = MAX_FLOW_SOURCE;
 	input.wrap = "off";
@@ -410,8 +411,8 @@ export function showFlow(
 			}),
 	);
 
-	const details = doc.createElement("details");
-	const summary = doc.createElement("summary");
+	const details = makeElement(doc, "details");
+	const summary = makeElement(doc, "summary");
 	summary.textContent = "Node icons";
 	details.append(summary);
 	paragraph(
@@ -419,9 +420,9 @@ export function showFlow(
 		details,
 	);
 	const svgControls = row(details);
-	const nodeLabel = doc.createElement("label");
+	const nodeLabel = makeElement(doc, "label");
 	nodeLabel.textContent = "Node ID";
-	const nodeId = doc.createElement("input");
+	const nodeId = makeElement(doc, "input");
 	nodeId.type = "text";
 	nodeId.placeholder = "Transform";
 	nodeId.maxLength = 256;

@@ -15,7 +15,7 @@ export class Canvas2DBackend implements StaticBackend {
 			surface.width = frame.width;
 			surface.height = frame.height;
 		}
-		const ctx = surface.getContext("2d", { alpha: false });
+		const ctx: Ctx2D | null = surface.getContext("2d", { alpha: false });
 		if (!ctx) throw new Error("Canvas2DBackend: 2d context unavailable");
 
 		ctx.setTransform(1, 0, 0, 1, 0, 0);

@@ -14,5 +14,6 @@ export interface FrontmatterSplit {
 export function splitFrontmatter(content: string): FrontmatterSplit {
   const m = FRONTMATTER_RE.exec(content)
   if (!m) return { yaml: null, body: content, lineOffset: 0 }
-  return { yaml: m[1]!, body: content.slice(m[0].length), lineOffset: m[0].split('\n').length - 1 }
+  const [, yaml = ''] = m
+  return { yaml, body: content.slice(m[0].length), lineOffset: m[0].split('\n').length - 1 }
 }

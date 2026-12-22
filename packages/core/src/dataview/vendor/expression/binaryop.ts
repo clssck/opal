@@ -108,9 +108,15 @@ export class BinaryOpHandler {
     else if (!rightType) return Result.failure(`Unrecognized value '${right}'`)
 
     let byLeft = this.dispatch.get(op)
-    if (!byLeft) this.dispatch.set(op, (byLeft = new Map()))
+    if (!byLeft) {
+      byLeft = new Map()
+      this.dispatch.set(op, byLeft)
+    }
     let byRight = byLeft.get(leftType)
-    if (!byRight) byLeft.set(leftType, (byRight = new Map()))
+    if (!byRight) {
+      byRight = new Map()
+      byLeft.set(leftType, byRight)
+    }
     let handler = byRight.get(rightType)
     if (handler === undefined) {
       handler = this.resolve(op, leftType, rightType)

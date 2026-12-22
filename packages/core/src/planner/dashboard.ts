@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 
+import { makeFragment } from '@opal/dom'
 import { isTaskDay, type TaskItem, type TaskPriority } from '../tasks'
 import { renderCalendar } from './calendar'
 import { markerLabel, openTaskEditor, priorityLabels, taskMarker } from './dashboard-editor'
@@ -324,7 +325,7 @@ export function mountDashboard(root: HTMLElement, host: PlannerHost): PlannerMou
         notify: (message) => host.notify(message),
       })
     } else if (matches.length) {
-      const rows = root.ownerDocument.createDocumentFragment()
+      const rows = makeFragment(root.ownerDocument)
       let focus: HTMLElement | null | undefined
       for (const task of matches) {
         const key = `${task.path}\n${task.line}`

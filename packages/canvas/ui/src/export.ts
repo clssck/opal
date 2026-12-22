@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import { writePdf } from "@opal/canvas-formats/pdf";
 import { invalidXmlChars } from "./file";
 import { usedAssetIds, type Scene } from "@opal/canvas-model";
@@ -25,7 +26,7 @@ async function paintRaster(ctx: Ctx2D, scene: Scene, layout: ExportLayout, trans
 	let pixels = 0;
 	let frameScene: Scene | undefined;
 	const ids = new Set<string>();
-	let assets: Scene["assets"] = Object.create(null);
+	let assets = Object.create(null) as Scene["assets"];
 
 	// Decode in z-order batches: ImageStore's normal eviction would otherwise drop
 	// some of the first images before painting a board with many large assets.
@@ -69,7 +70,7 @@ async function paintRaster(ctx: Ctx2D, scene: Scene, layout: ExportLayout, trans
 			start = index;
 			pixels = 0;
 			ids.clear();
-			assets = Object.create(null);
+			assets = Object.create(null) as Scene["assets"];
 		}
 		ids.add(el.assetId);
 		assets[el.assetId] = asset;
@@ -85,7 +86,7 @@ async function rasterize(scene: Scene, layout: ExportLayout): Promise<Blob> {
 	const height = Math.max(1, Math.floor(box.h * scale));
 	const sx = width / box.w;
 	const sy = height / box.h;
-	const canvas = document.createElement("canvas");
+	const canvas = makeElement(currentDocument(), "canvas");
 	canvas.width = width;
 	canvas.height = height;
 	try {

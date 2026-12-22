@@ -25,7 +25,7 @@ function esc(s: string): string {
 
 export function bytesToBase64(bytes: Uint8Array): string {
 	// `Uint8Array.prototype.toBase64` is not in every engine yet; the chunked path below is the fallback.
-	if ("toBase64" in bytes && typeof bytes.toBase64 === "function") return bytes.toBase64() as string;
+	if ("toBase64" in bytes && typeof bytes.toBase64 === "function") return bytes.toBase64();
 	let bin = "";
 	for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 	return btoa(bin);

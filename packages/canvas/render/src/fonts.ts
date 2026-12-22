@@ -1,3 +1,4 @@
+import { fetchAsset } from "@opal/dom/assets";
 import type { Element, Scene } from "@opal/canvas-model";
 import { HAND_FAMILY, resetTextMetrics } from "./text";
 import { fontUrls } from "#font-urls";
@@ -67,10 +68,14 @@ export function onHandFontLoaded(cb: (faces: number) => void): () => void {
 	return () => listeners.delete(cb);
 }
 
-/** The FontFaceSet of the current realm: `document.fonts` on the main thread, `self.fonts` in a worker. */
+/**
+ * The FontFaceSet of the current realm: `document.fonts` on the main thread, `self.fonts` in a worker. Always the main
+ * window's document, even while a popout is active: `loadedFaces` is module-wide, so every face has to land in the
+ * same set, the one `OffscreenCanvas` text measuring uses.
+ */
 function fontSetOf(): FontFaceSet | null {
-	if (typeof document !== "undefined") return document.fonts;
-	const workerFonts: unknown = Reflect.get(globalThis, "fonts");
+	if (typeof window !== "undefined" && window.document) return window.document.fonts;
+	const workerFonts: unknown = Reflect.get(self, "fonts");
 	return typeof FontFaceSet !== "undefined" && workerFonts instanceof FontFaceSet ? workerFonts : null;
 }
 
@@ -82,7 +87,7 @@ function loadFace(index: number, fontSet: FontFaceSet): Promise<void> {
 		load = (async () => {
 			try {
 				const url = String(source.url);
-				const bytes = url.startsWith("data:") ? inlineBytes(url) : await (await fetch(source.url)).arrayBuffer();
+				const bytes = url.startsWith("data:") ? inlineBytes(url) : await (await fetchAsset(source.url)).arrayBuffer();
 				const face = new FontFace(HAND_FAMILY, bytes.slice(0), { unicodeRange: source.range });
 				await face.load();
 				fontSet.add(face);

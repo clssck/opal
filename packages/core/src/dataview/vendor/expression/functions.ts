@@ -394,7 +394,7 @@ export namespace DefaultFunctions {
     .add2('*', 'null', (a, _n) => a)
     .add2('null', '*', (_n, a) => a)
     .add2('*', '*', (a, b, ctx) =>
-      Values.compareValue(a, b, ctx.linkHandler.normalize) <= 0 ? a : b,
+      Values.compareValue(a, b, (path) => ctx.linkHandler.normalize(path)) <= 0 ? a : b,
     )
     .add1('array', (a, ctx) => min(ctx, ...a))
     .vararg((ctx, ...args) => (args.length == 0 ? null : args.reduce((p, c) => min(ctx, p, c))))
@@ -404,7 +404,7 @@ export namespace DefaultFunctions {
     .add2('*', 'null', (a, _n) => a)
     .add2('null', '*', (_n, a) => a)
     .add2('*', '*', (a, b, ctx) =>
-      Values.compareValue(a, b, ctx.linkHandler.normalize) > 0 ? a : b,
+      Values.compareValue(a, b, (path) => ctx.linkHandler.normalize(path)) > 0 ? a : b,
     )
     .add1('array', (a, ctx) => max(ctx, ...a))
     .vararg((ctx, ...args) => (args.length == 0 ? null : args.reduce((p, c) => max(ctx, p, c))))
@@ -421,7 +421,8 @@ export namespace DefaultFunctions {
       if (filtered.length == 0) return arr[0]
 
       return filtered.reduce((p, c) => {
-        if (Values.compareValue(p.mapped, c.mapped, ctx.linkHandler.normalize) <= 0) return p
+        if (Values.compareValue(p.mapped, c.mapped, (path) => ctx.linkHandler.normalize(path)) <= 0)
+          return p
         else return c
       }).value
     })
@@ -439,7 +440,8 @@ export namespace DefaultFunctions {
       if (filtered.length == 0) return arr[0]
 
       return filtered.reduce((p, c) => {
-        if (Values.compareValue(p.mapped, c.mapped, ctx.linkHandler.normalize) > 0) return p
+        if (Values.compareValue(p.mapped, c.mapped, (path) => ctx.linkHandler.normalize(path)) > 0)
+          return p
         else return c
       }).value
     })
@@ -595,7 +597,7 @@ export namespace DefaultFunctions {
       try {
         let reg = new RegExp(pat, 'g')
         return field.replace(reg, rep)
-      } catch (ex) {
+      } catch {
         throw Error(`Invalid regexp '${pat}' in regexreplace`)
       }
     })

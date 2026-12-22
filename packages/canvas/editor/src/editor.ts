@@ -429,7 +429,8 @@ export class Editor {
 		on(c, "pointerup", (e) => this.onPointerUp(e));
 		on(c, "pointercancel", (e) => this.onPointerUp(e));
 		on(c, "dblclick", (e) => {
-			if (e.target !== c && e.target instanceof HTMLElement && e.target.tagName === "TEXTAREA") return;
+			const t = e.target;
+			if (t && "tagName" in t && t.tagName === "TEXTAREA") return;
 			this.tool.doubleClick?.(this.info(e));
 		});
 		on(c, "wheel", (e) => this.onWheel(e), { passive: false });
@@ -468,9 +469,13 @@ export class Editor {
 
 	private editableTarget(e: Event): boolean {
 		const t = e.target;
+		// Compare by shape, not constructor: a popout window has its own HTMLElement.
+		if (!t || !("tagName" in t)) return false;
 		return (
-			t instanceof HTMLElement &&
-			(t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)
+			t.tagName === "INPUT" ||
+			t.tagName === "TEXTAREA" ||
+			t.tagName === "SELECT" ||
+			("isContentEditable" in t && t.isContentEditable === true)
 		);
 	}
 
@@ -489,7 +494,8 @@ export class Editor {
 
 	private onPointerDown(e: PointerEvent): void {
 		this.tidyAnim?.();
-		if (e.target instanceof HTMLTextAreaElement) return;
+		const t = e.target;
+		if (t && "tagName" in t && t.tagName === "TEXTAREA") return;
 		this.container.focus({ preventScroll: true });
 		this.textEditor.close();
 		this.container.setPointerCapture(e.pointerId);

@@ -4,8 +4,8 @@ import type { Icon, IconChunk, IconHit, PackIndex, PackInfo, SearchRow } from '.
 export interface IconLibraryOptions {
   /** Where `assets/packs` is served from, absolute or site-relative, e.g. `/assets/packs`. */
   baseUrl: string;
-  /** Defaults to the global fetch. Injectable for tests and for hosts that need auth headers. */
-  fetch?: typeof globalThis.fetch;
+  /** Defaults to the host asset loader. Injectable for tests and for hosts that need auth headers. */
+  fetch?: typeof window.fetch;
   /**
    * Server search endpoint, absolute or site-relative (e.g. `/api/icons/search`), answering
    * `GET ?q=&limit=&pack=` with `{ hits: IconHit[] }` ranked by the same `createSearchIndex`. When set and the
@@ -59,7 +59,7 @@ class FetchStatusError extends Error {
 export function createIconLibrary(options: IconLibraryOptions): IconLibrary {
   const base = options.baseUrl.replace(/\/+$/, '');
   // Resolve lazily so a library can be constructed before a global fetch exists (e.g. SSR, test setup).
-  const doFetch = (url: string, init?: RequestInit): Promise<Response> => (options.fetch ?? globalThis.fetch)(url, init);
+  const doFetch = (url: string, init?: RequestInit): Promise<Response> => (options.fetch ?? self.fetch)(url, init);
 
   async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await doFetch(`${base}/${path}`, init);

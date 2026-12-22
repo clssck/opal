@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 
+import { makeElement } from '@opal/dom'
 import type { DvCalendarEntry, DvLink } from './types'
 
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' })
@@ -191,12 +192,12 @@ function mountCalendar(calendar: HTMLElement, previous?: CalendarState) {
   const dayButton = (key: string) =>
     grid.querySelector<HTMLButtonElement>(`button[data-date="${key}"]`)
 
-  const nav = doc.createElement('div')
+  const nav = makeElement(doc, 'div')
   nav.className = 'dv-cal-nav'
   nav.dir = 'ltr'
   const controls = new Map<string, HTMLButtonElement>()
   function addControl(action: string, label: string, text: string) {
-    const button = doc.createElement('button')
+    const button = makeElement(doc, 'button')
     button.type = 'button'
     button.textContent = text
     button.setAttribute('aria-label', label)
@@ -210,15 +211,15 @@ function mountCalendar(calendar: HTMLElement, previous?: CalendarState) {
   const forward = addControl('next', 'Next month', '›')
   heading.append(nav)
 
-  const status = doc.createElement('span')
+  const status = makeElement(doc, 'span')
   status.className = 'dv-cal-status'
   status.setAttribute('role', 'status')
   agenda.after(status)
 
-  const empty = doc.createElement('div')
+  const empty = makeElement(doc, 'div')
   empty.className = 'dv-cal-group'
-  const emptyDate = doc.createElement('time')
-  const emptyMessage = doc.createElement('div')
+  const emptyDate = makeElement(doc, 'time')
+  const emptyMessage = makeElement(doc, 'div')
   emptyMessage.className = 'dv-cal-empty'
   empty.append(emptyDate, emptyMessage)
 

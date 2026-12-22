@@ -275,8 +275,8 @@ function scanMetadata(
   const csvSources = new Set<string>()
   collectFrontmatterTags(frontmatter, tags)
   collectFrontmatterLinks(frontmatter, outlinks)
-  const legacy: Record<string, unknown> = Object.create(null)
-  const inline: InlineFields = Object.create(null)
+  const legacy = Object.create(null) as Record<string, unknown>
+  const inline = Object.create(null) as InlineFields
   const fieldKeys = new Map<string, string>()
   const lists: DvListItem[] = []
   let listCount = 0
@@ -348,8 +348,8 @@ function scanMetadata(
       const addField = (key: string, value: string) => {
         if (context && item) {
           addInline(
-            (item.inline ??= Object.create(null)),
-            (context.fieldKeys ??= new Map()),
+            (item.inline ??= Object.create(null) as InlineFields),
+            (context.fieldKeys ??= new Map<string, string>()),
             key,
             value,
           )
@@ -501,7 +501,7 @@ export function parseCsvPage(path: string, content: string): DvPage {
       seen.add(key)
     }
     for (let i = 1; i < data.length; i++) {
-      const row: Record<string, string> = Object.create(null)
+      const row = Object.create(null) as Record<string, string>
       const values = data[i]
       for (let j = 0; j < Math.min(headers.length, values.length); j++) row[headers[j]] = values[j]
       csv.push(row)

@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import type { Style } from "@opal/canvas-model";
 import { fontString, layoutText, LINE_HEIGHT, type Rect, type Viewport } from "@opal/canvas-render";
 
@@ -50,7 +51,7 @@ export class TextEditor {
 		this.spec = spec;
 		this.applied = {};
 		this.vp = vp;
-		const ta = document.createElement("textarea");
+		const ta = makeElement(currentDocument(), "textarea");
 		ta.value = spec.text;
 		ta.spellcheck = false;
 		ta.wrap = "off";

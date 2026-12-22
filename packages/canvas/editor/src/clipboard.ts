@@ -71,7 +71,7 @@ function isAsset(v: unknown): v is Asset {
 function withSafeLink(el: Element): Element {
 	if (el.link === undefined || (typeof el.link === "string" && isSafeLink(el.link))) return el;
 	const { link: _dropped, ...rest } = el;
-	return rest as Element;
+	return rest;
 }
 
 /** Parse clipboard text; null when it is not a Mewdraw payload. Malformed elements are dropped. */
