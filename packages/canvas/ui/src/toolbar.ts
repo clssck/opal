@@ -1,18 +1,7 @@
-import { toolbarIndex } from "@opal/core/toolbar";
+import { isToolbarKey, toolbarIndex } from "@opal/core/toolbar-navigation";
 
 const MENU = "[role='menu']";
 let menus = 0;
-
-function plainKey(event: KeyboardEvent) {
-	return !(
-		event.defaultPrevented ||
-		event.isComposing ||
-		event.altKey ||
-		event.ctrlKey ||
-		event.metaKey ||
-		event.shiftKey
-	);
-}
 
 /**
  * One tab stop per toolbar; arrows, Home and End move between usable buttons.
@@ -49,7 +38,7 @@ export function canvasToolbar(bar: HTMLElement, label: string, fallback: HTMLEle
 		if (target) rove(target);
 	});
 	bar.addEventListener("keydown", (event) => {
-		if (!plainKey(event)) return;
+		if (!isToolbarKey(event)) return;
 		const items = buttons().filter(usable);
 		const next =
 			items[
@@ -125,7 +114,7 @@ export function toolOverflow(root: HTMLElement, menu: HTMLElement, trigger: HTML
 		relayout();
 	}
 	trigger.addEventListener("keydown", (event) => {
-		if (!plainKey(event)) return;
+		if (!isToolbarKey(event)) return;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
 			open(event.key === "ArrowUp");
@@ -135,7 +124,7 @@ export function toolOverflow(root: HTMLElement, menu: HTMLElement, trigger: HTML
 		if (!compact) return;
 		// Focus returns to the trigger first, so Tab continues from the toolbar.
 		if (event.key === "Tab") return close();
-		if (!plainKey(event)) return;
+		if (!isToolbarKey(event)) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			// Only the menu closes; an open panel behind it keeps its draft.

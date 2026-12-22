@@ -30,6 +30,7 @@
     "./templates": "./src/templates.ts",
     "./toc": "./src/toc.ts",
     "./toolbar": "./src/toolbar.ts",
+    "./toolbar-navigation": "./src/toolbarNavigation.ts",
     "./waypoint": "./src/waypoint.ts",
     "./waypoint-membership": "./src/waypointMembership.ts"
   },

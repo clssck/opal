@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { stepFontSize, toolbarIndex, toolbarZoom } from '../src/toolbar'
+import { stepFontSize, toolbarZoom } from '../src/toolbar'
+import { toolbarIndex } from '../src/toolbarNavigation'
 
 test('toolbar arrows wrap and vertical arrows match horizontal ones', () => {
   expect(toolbarIndex('ArrowUp', 0, 4)).toBe(3)
