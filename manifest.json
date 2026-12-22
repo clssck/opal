@@ -1,7 +1,7 @@
 {
   "id": "opal-tools",
   "name": "Opal",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "minAppVersion": "1.8.7",
   "description": "Query notes, plan tasks, calculate table formulas and draw diagrams on local canvases.",
   "author": "clssck",
