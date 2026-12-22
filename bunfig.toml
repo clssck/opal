@@ -10,7 +10,16 @@ typeAware = true
 printWidth = 100
 semi = false
 singleQuote = true
-ignorePatterns = ["assets/", "fixtures/", "**/*.generated.ts", "apps/web/src/generated/", "**/schema/*.json", "**/*.svg", ".github/"]
+jsxSingleQuote = true
+ignorePatterns = [
+  "assets/",
+  "fixtures/",
+  "**/*.generated.ts",
+  "apps/web/src/generated/",
+  "**/schema/*.json",
+  "**/*.svg",
+  ".github/",
+]
 
 [[fmt.overrides]]
 files = ["packages/canvas/**/*.ts", "tools/asset-pipeline/**/*.ts"]
