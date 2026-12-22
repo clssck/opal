@@ -1,5 +1,6 @@
 import { expect, test, vi } from "bun:test";
-import { currentDocument, makeElement, makeFragment } from "@opal/dom";
+import * as browser from "@opal/dom";
+import { currentDocument, makeElement, makeFragment } from "@opal/dom/obsidian";
 import { Window } from "happy-dom";
 
 test("standalone and popout canvas controls belong to their own window", async () => {
@@ -7,8 +8,9 @@ test("standalone and popout canvas controls belong to their own window", async (
 	const popout = new Window();
 	try {
 		vi.stubGlobal("window", main);
-		vi.stubGlobal("activeDocument", undefined);
-		const original = currentDocument();
+		const original = browser.currentDocument();
+		vi.stubGlobal("createEl", (tag: string) => main.document.createElement(tag));
+		vi.stubGlobal("createFragment", () => main.document.createDocumentFragment());
 		Object.assign(popout, {
 			createEl(tag: string) {
 				const node = popout.document.createElement(tag);
@@ -22,8 +24,11 @@ test("standalone and popout canvas controls belong to their own window", async (
 		expect(button.ownerDocument).toBe(popout.document as unknown as Document);
 		expect(button.className).toBe("host-control");
 		expect(makeFragment(currentDocument()).ownerDocument).toBe(button.ownerDocument);
-		expect(makeElement(original, "button").ownerDocument).toBe(main.document as unknown as Document);
-		expect(makeFragment(original).ownerDocument).toBe(original);
+		expect(browser.makeElement(original, "button").ownerDocument).toBe(main.document as unknown as Document);
+		expect(browser.makeFragment(original).ownerDocument).toBe(original);
+		const detached = original.implementation.createHTMLDocument();
+		expect(makeElement(detached, "button").ownerDocument).toBe(detached);
+		expect(makeFragment(detached).ownerDocument).toBe(detached);
 	} finally {
 		vi.unstubAllGlobals();
 		await main.happyDOM.close();

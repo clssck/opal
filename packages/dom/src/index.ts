@@ -1,11 +1,13 @@
-declare const activeDocument: Document | undefined
+declare const activeDocument: Document
+declare function createEl<K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K]
+declare function createFragment(): DocumentFragment
 
 export function currentDocument(): Document {
-  return typeof activeDocument === 'undefined' ? window.document : activeDocument
+  return activeDocument
 }
 
-// Obsidian installs its helpers per window. Standalone Web and detached
-// documents use the native constructors on that same document instead.
+// Obsidian installs its helpers per window. Detached documents and windows
+// without the helpers inherit a host-created node through adoptNode.
 type HostWindow = Window & {
   createEl?<K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K]
   createFragment?(): DocumentFragment
@@ -13,10 +15,10 @@ type HostWindow = Window & {
 
 export function makeElement<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K) {
   const win: HostWindow | null = doc.defaultView
-  return win?.createEl ? win.createEl(tag) : doc.createElement(tag)
+  return win?.createEl ? win.createEl(tag) : doc.adoptNode(createEl(tag))
 }
 
 export function makeFragment(doc: Document) {
   const win: HostWindow | null = doc.defaultView
-  return win?.createFragment ? win.createFragment() : doc.createDocumentFragment()
+  return win?.createFragment ? win.createFragment() : doc.adoptNode(createFragment())
 }
