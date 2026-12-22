@@ -164,7 +164,7 @@ export const GraphView: Component = () => {
 
   function scheduleResize(): void {
     if (resizeRaf) return
-    resizeRaf = requestAnimationFrame(runScheduledResize)
+    resizeRaf = window.requestAnimationFrame(runScheduledResize)
   }
 
   function runScheduledDraw(): void {
@@ -175,7 +175,7 @@ export const GraphView: Component = () => {
 
   function scheduleDraw(): void {
     if (running || drawRaf) return
-    drawRaf = requestAnimationFrame(runScheduledDraw)
+    drawRaf = window.requestAnimationFrame(runScheduledDraw)
   }
 
   function runScheduledHover(): void {
@@ -188,23 +188,23 @@ export const GraphView: Component = () => {
     hoverX = sx
     hoverY = sy
     if (hoverRaf) return
-    hoverRaf = requestAnimationFrame(runScheduledHover)
+    hoverRaf = window.requestAnimationFrame(runScheduledHover)
   }
 
   function cancelScheduledHover(): void {
     if (!hoverRaf) return
-    cancelAnimationFrame(hoverRaf)
+    window.cancelAnimationFrame(hoverRaf)
     hoverRaf = 0
   }
 
   function onVisibilityChange(): void {
     if (document.hidden) {
       if (resizeRaf) {
-        cancelAnimationFrame(resizeRaf)
+        window.cancelAnimationFrame(resizeRaf)
         resizeRaf = 0
       }
       if (drawRaf) {
-        cancelAnimationFrame(drawRaf)
+        window.cancelAnimationFrame(drawRaf)
         drawRaf = 0
       }
       cancelScheduledHover()
@@ -231,12 +231,13 @@ export const GraphView: Component = () => {
     pressNode = null
     dragNode = null
     hoverNode = null
+    canvas?.classList.remove('is-over-node')
     simulation = createGraphSimulation(data)
     nodes = simulation.nodes
     edges = simulation.edges
     frameRunner = createSimulationFrameRunner({
-      requestFrame: (callback) => requestAnimationFrame(callback),
-      cancelFrame: (handle) => cancelAnimationFrame(handle),
+      requestFrame: (callback) => window.requestAnimationFrame(callback),
+      cancelFrame: (handle) => window.cancelAnimationFrame(handle),
       advance: () => {
         const startedAt = performance.now()
         return advanceSimulation(simulation, {
@@ -464,7 +465,7 @@ export const GraphView: Component = () => {
       panning = false
     } else {
       panning = true
-      canvas.style.cursor = 'grabbing'
+      canvas.classList.add('is-panning')
     }
   }
 
@@ -508,7 +509,7 @@ export const GraphView: Component = () => {
     const hit = pick(sx, sy)
     if (hit !== hoverNode) {
       hoverNode = hit
-      c.style.cursor = hit ? 'pointer' : 'grab'
+      c.classList.toggle('is-over-node', hit !== null)
       scheduleDraw()
     }
   }
@@ -516,7 +517,7 @@ export const GraphView: Component = () => {
   function onPointerUp(e: PointerEvent): void {
     if (canvas) {
       canvas.releasePointerCapture(e.pointerId)
-      canvas.style.cursor = hoverNode ? 'pointer' : 'grab'
+      canvas.classList.remove('is-panning')
     }
     // A press with no real drag is a click — open the note.
     if (pressNode && !didDrag) {
@@ -536,7 +537,7 @@ export const GraphView: Component = () => {
     if (panning || pressNode) return
     if (hoverNode) {
       hoverNode = null
-      if (canvas) canvas.style.cursor = 'grab'
+      canvas?.classList.remove('is-over-node')
       scheduleDraw()
     }
   }
@@ -599,8 +600,8 @@ export const GraphView: Component = () => {
 
     return () => {
       frameRunner?.pause()
-      cancelAnimationFrame(resizeRaf)
-      cancelAnimationFrame(drawRaf)
+      window.cancelAnimationFrame(resizeRaf)
+      window.cancelAnimationFrame(drawRaf)
       cancelScheduledHover()
       running = false
       pausedForVisibility = false

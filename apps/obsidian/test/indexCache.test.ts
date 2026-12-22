@@ -1,7 +1,12 @@
 /// <reference types="bun" />
-import { afterEach, expect, test, vi } from 'bun:test'
+import { afterEach, beforeEach, expect, test, vi } from 'bun:test'
 import type { App } from 'obsidian'
 import { createIndexCache } from '../src/indexCache'
+
+// Plugin code schedules through `window`, which Bun does not define.
+beforeEach(() => {
+  vi.stubGlobal('window', globalThis)
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()

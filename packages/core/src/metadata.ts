@@ -2,7 +2,7 @@ import { load as parseYaml } from 'js-yaml'
 import Papa from 'papaparse'
 import type { DvListItem, DvPage } from './dataview'
 import { splitFrontmatter } from './frontmatter'
-import { maskInlineCode } from './markdownLines'
+import { linkSeparator, maskInlineCode } from './markdownLines'
 import { BLOCK_ID } from './task-fields'
 import { FULL_FIELD, wrappedFields, type InlineFieldRange } from './task-inline-fields'
 import { forEachListLine } from './task-lines'
@@ -82,7 +82,7 @@ export function frontmatterTags(fm: Record<string, unknown> | null): string[] {
   return [...tags]
 }
 
-const TAG_RE = /(?<=^|[\s(>])#([\p{L}\p{N}\p{M}_/-]+)/gu
+const TAG_RE = /(?:^|[\s(>])#([\p{L}\p{N}\p{M}_/-]+)/gu
 export function inlineFieldRanges(line: string): InlineFieldRange[] {
   return line.includes('::')
     ? wrappedFields(line, maskInlineCode(line)).map(({ from, to, key, value, hidden }) => ({
@@ -148,9 +148,13 @@ function collectOutlinks(masked: string, out: Set<string>, item?: DvListItem): v
     let target: string
     let display: string | undefined
     if (m[1] !== undefined) {
-      const [path, alias] = m[1].split(/(?<!\\)\|/, 2)
-      target = path.trim()
-      display = alias
+      const link = m[1]
+      const pipe = linkSeparator(link, '|')
+      target = (pipe < 0 ? link : link.slice(0, pipe)).trim()
+      if (item && pipe >= 0) {
+        const end = linkSeparator(link, '|', pipe + 1)
+        display = link.slice(pipe + 1, end < 0 ? undefined : end)
+      }
     } else {
       if (item) display = m[2].replace(/\\([\\[\]])/g, '$1')
       target = markdownTarget(m[3].replace(/^<|>$/g, ''))
@@ -382,8 +386,9 @@ function scanMetadata(
       // Match unquoted csv("...") tokens in DQL fences only. Other fenced
       // languages, DataviewJS and quoted literals never request a vault read.
       for (const match of query.matchAll(
-        /\/\/[^\n]*|\[\[[^\]]*\]\]|(?<![\w-])csv\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,
+        /\/\/[^\n]*|\[\[[^\]]*\]\]|csv\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,
       )) {
+        if (match.index && /[\w-]/.test(query[match.index - 1])) continue
         if (match[1] !== undefined) csvSources.add(match[1].replace(/\\(["\\])/g, '$1'))
         else if (match[2] !== undefined) csvSources.add(match[2].replace(/\\(['\\])/g, '$1'))
       }

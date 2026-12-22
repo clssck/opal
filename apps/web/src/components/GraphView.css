@@ -115,7 +115,11 @@
   touch-action: none;
 }
 
-.graph-canvas:active {
+.graph-canvas.is-over-node {
+  cursor: pointer;
+}
+
+.graph-canvas.is-panning {
   cursor: grabbing;
 }
 

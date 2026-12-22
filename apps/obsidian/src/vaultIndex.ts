@@ -39,7 +39,7 @@ export abstract class VaultIndex<T> {
   private readonly pending = new Map<TFile, boolean | string>()
   private refs: EventRef[] = []
   // undefined when idle, null while a slice is running.
-  private timer?: ReturnType<typeof setTimeout> | null
+  private timer?: number | null
   private generation = 0
   private rescan = false
   private files?: TFile[]
@@ -56,10 +56,7 @@ export abstract class VaultIndex<T> {
   private nextPreview = 0
   private extraDirty = false
   private extras = new Set<TFile>()
-  private readonly failedReads = new Map<
-    TFile,
-    { attempts: number; timer: ReturnType<typeof setTimeout> }
-  >()
+  private readonly failedReads = new Map<TFile, { attempts: number; timer: number }>()
 
   constructor(
     private readonly vault: Vault,
@@ -134,7 +131,7 @@ export abstract class VaultIndex<T> {
   stop(): void {
     for (const ref of this.refs) this.vault.offref(ref)
     this.refs = []
-    clearTimeout(this.timer ?? undefined)
+    window.clearTimeout(this.timer ?? undefined)
     this.timer = undefined
     this.generation++
     this.finishColdScan()
@@ -144,7 +141,7 @@ export abstract class VaultIndex<T> {
     this.indexed = undefined
     this.pending.clear()
     this.prefetched.clear()
-    for (const { timer } of this.failedReads.values()) clearTimeout(timer)
+    for (const { timer } of this.failedReads.values()) window.clearTimeout(timer)
     this.failedReads.clear()
     this.entries.clear()
     this.extraDirty = false
@@ -185,7 +182,7 @@ export abstract class VaultIndex<T> {
   private cancelRetry(file: TFile) {
     const retry = this.failedReads.get(file)
     if (!retry) return
-    clearTimeout(retry.timer)
+    window.clearTimeout(retry.timer)
     this.failedReads.delete(file)
   }
 
@@ -193,7 +190,7 @@ export abstract class VaultIndex<T> {
     const attempts = (this.failedReads.get(file)?.attempts ?? 0) + 1
     this.cancelRetry(file)
     if (attempts > READ_RETRIES) return
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       // A queued rename only moves cached metadata. Upgrade it to a read,
       // but never replace a newer editor buffer or an already queued read.
       const pending = this.pending.get(file)
@@ -336,15 +333,15 @@ export abstract class VaultIndex<T> {
     if (this.timer !== undefined) return
     // Nested zero-delay timers are clamped in Chromium. A scheduler turn
     // still yields to input without paying that delay between scan slices.
-    if (!delay && typeof globalThis.scheduler?.yield === 'function') {
+    if (!delay && typeof window.scheduler?.yield === 'function') {
       const generation = this.generation
       this.timer = null
-      void globalThis.scheduler.yield().then(() => {
+      void window.scheduler.yield().then(() => {
         if (generation === this.generation) return this.drain(generation)
       })
       return
     }
-    this.timer = setTimeout(() => {
+    this.timer = window.setTimeout(() => {
       this.timer = null
       void this.drain(this.generation)
     }, delay)

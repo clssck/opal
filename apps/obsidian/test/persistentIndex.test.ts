@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { evaluate, parseDql, type DvPage } from '@opal/core/dataview'
-import { afterEach, beforeEach, expect, test, vi } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'bun:test'
 import type { TFile, Vault } from 'obsidian'
 import { DataviewIndex } from '../src/dataviewIndex'
 import { watchIndexCache, type CacheRecord, type IndexCache } from '../src/indexCache'
@@ -30,6 +30,14 @@ class Store implements IndexCache {
   }
   async flush() {}
 }
+
+// Plugin code schedules through `window`, which Bun does not define.
+beforeAll(() => {
+  vi.stubGlobal('window', globalThis)
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
 
 const active: (DataviewIndex | VaultWordIndex)[] = []
 beforeEach(() => {

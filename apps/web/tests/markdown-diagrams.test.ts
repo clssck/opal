@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi } from 'vitest'
-import { renderNoteHtml } from '../src/markdown/renderNote'
+import { renderNoteFragment } from '../src/markdown/renderNote'
 
 vi.mock('../src/store', () => ({ getAdapter: () => null }))
 
 async function renderNote(content: string, diagrams?: boolean): Promise<HTMLDivElement> {
-  const { html } = await renderNoteHtml({ content, diagrams, path: 'Diagrams.md', tree: null })
+  const { fragment } = await renderNoteFragment({
+    content,
+    diagrams,
+    path: 'Diagrams.md',
+    tree: null,
+  })
   const root = document.createElement('div')
-  root.innerHTML = html
+  root.append(fragment)
   return root
 }
 
@@ -121,5 +126,21 @@ describe('Mermaid previews in rendered notes', () => {
     const safeLink = root.querySelector('a[href="https://example.invalid/note-link"]')
     expect(safeLink?.getAttribute('target')).toBe('_blank')
     expect(safeLink?.getAttribute('rel')).toBe('noreferrer noopener')
+  })
+
+  it('keeps hostile frontmatter tags as literal pill text above the sanitized body', async () => {
+    const tag = '"><img src=x onerror=alert(1)>]>'
+    const root = await renderNote(`---\ntags: ['${tag}', plain]\n---\n# Body`)
+    const pills = root.querySelectorAll<HTMLElement>('.frontmatter-tags:first-child > .tag')
+    expect([...pills].map((pill) => pill.textContent)).toContain('#plain')
+    expect([...pills].map((pill) => pill.dataset.tag)).toContain(tag)
+    expect(root.querySelector('img, [onerror]')).toBeNull()
+    expect(root.querySelector('h1')?.textContent).toBe('Body')
+  })
+
+  it('renders nothing for markup that parses without a document body', async () => {
+    const root = await renderNote('<frameset onload="alert(1)"><frame src=x></frameset>')
+    expect(root.textContent?.trim()).toBe('')
+    expect(root.querySelector('frameset, frame, [onload]')).toBeNull()
   })
 })

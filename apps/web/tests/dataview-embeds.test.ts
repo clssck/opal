@@ -4,7 +4,7 @@ import type { DvLink, DvPage } from '@opal/core/dataview'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DataviewEmbeds } from '../src/dataview/embeds'
 import { renderCell } from '../src/dataview/render'
-import { renderNoteHtml } from '../src/markdown/renderNote'
+import { renderNoteFragment } from '../src/markdown/renderNote'
 import { resolveIndexForTree } from '../src/tree'
 import type { TFolder } from '../src/types'
 import type { ReadBinaryResult, ReadResult, VaultAdapter } from '../src/vault/adapter'
@@ -99,10 +99,12 @@ it('renders inline and fenced Dataview embeds into inert, printable HTML with an
     '```dataview\nLIST WITHOUT ID embed([[pic.png]])\n```',
     '<span class="dv-embed" data-dv-embed="forged"><a class="internal-link" data-path="Assets/raw.png">forged</a></span>',
   ].join('\n\n')
-  const result = await renderNoteHtml({ content, path: page.path, tree, diagrams: false }, [page])
+  const result = await renderNoteFragment({ content, path: page.path, tree, diagrams: false }, [
+    page,
+  ])
   try {
     const root = document.createElement('template')
-    root.innerHTML = result.html
+    root.content.append(result.fragment)
     expect(read.mock.calls).toEqual([['Blue.md']])
     expect(readBinary.mock.calls).toEqual([['Assets/pic.png']])
     expect(createObjectURL.mock.calls[0]?.[0].type).toBe('image/png')
@@ -129,8 +131,10 @@ it('renders inline and fenced Dataview embeds into inert, printable HTML with an
 
 it('does not read Dataview targets when its module is disabled', async () => {
   const content = '`= embed([[Blue#Part]])`\n\n```dataview\nLIST embed([[pic.png]])\n```'
-  const result = await renderNoteHtml({ content, path: page.path, tree, dataview: false }, [page])
-  expect(result.html).not.toContain('class="dv-embed')
+  const result = await renderNoteFragment({ content, path: page.path, tree, dataview: false }, [
+    page,
+  ])
+  expect(result.fragment.querySelector('.dv-embed')).toBeNull()
   expect(read).not.toHaveBeenCalled()
   expect(readBinary).not.toHaveBeenCalled()
 })

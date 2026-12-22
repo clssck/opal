@@ -8,11 +8,14 @@ import { QUERY_LANGUAGE } from './vendor/query/parse'
 // wiki links, tags or comments. The canonical grammar owns operator precedence.
 function normalize(input: string): string {
   return input.replace(
-    /"(?:\\.|[^"\\])*"|\[\[[^\]]*\]\]|\/\/[^\n]*|'(?:\\.|[^'\\])*'|(?<![\p{L}\p{N}_#./-])not\b(?=\s+|\()|\bgroup\s+by\b/giu,
-    (token) => {
+    /"(?:\\.|[^"\\])*"|\[\[[^\]]*\]\]|\/\/[^\n]*|'(?:\\.|[^'\\])*'|not\b(?=\s+|\()|\bgroup\s+by\b/giu,
+    (token, offset: number) => {
       if (token.startsWith("'"))
         return JSON.stringify(token.slice(1, -1).replace(/\\(['\\])/g, '$1'))
-      if (/^not$/i.test(token)) return '!'
+      if (/^not$/i.test(token)) {
+        const previous = input.slice(Math.max(0, offset - 2), offset)
+        return /[\p{L}\p{N}_#./-]$/u.test(previous) ? token : '!'
+      }
       return /^group/i.test(token) ? 'GROUP BY' : token
     },
   )
@@ -32,7 +35,11 @@ function syntaxError(input: string, offset: number, message: string): DataviewEr
 
 function failure(text: string, offset: number, expected: string[]): never {
   const unterminated = /"(?:[^"\\]|\\.)*$/.exec(text)
-  if (unterminated && offset === text.length && (text.match(/(?<!\\)"/g)?.length ?? 0) % 2) {
+  if (
+    unterminated &&
+    offset === text.length &&
+    (text.replaceAll('\\"', '').match(/"/g)?.length ?? 0) % 2
+  ) {
     throw syntaxError(text, unterminated.index, 'Unterminated string')
   }
   if (offset === text.length && /[+*/%-]$/.test(text)) {

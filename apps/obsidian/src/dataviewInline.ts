@@ -39,8 +39,7 @@ function renderInline(
   pages: readonly DvPage[] | undefined,
   origin: string,
 ): HTMLElement {
-  const result = doc.createElement('span')
-  result.className = 'opal-dataview-inline'
+  const result = doc.createDocumentFragment().createSpan('opal-dataview-inline')
   if (!('expression' in part)) result.classList.add('opal-dataview-inline-field')
   if (!pages) {
     result.classList.add('opal-dataview-status')
@@ -79,7 +78,7 @@ function replaceInline(app: App, parent: HTMLElement, result: HTMLElement, origi
   const focus = parent.ownerDocument.activeElement
   const link =
     focus?.matches('a') && parent.contains(focus)
-      ? [...parent.querySelectorAll('a')].indexOf(focus as HTMLAnchorElement)
+      ? [...parent.querySelectorAll('a')].indexOf(focus)
       : -1
   parent.replaceChildren(result)
   if (embeds) void mountDataviewEmbeds(app, parent, embeds)
@@ -192,8 +191,7 @@ export class ReadingInline extends MarkdownRenderChild {
             )?.closest('a')
           )
             continue
-          const host = doc.createElement('span')
-          host.className = 'opal-dataview-reading'
+          const host = doc.createDocumentFragment().createSpan('opal-dataview-reading')
           const original = range.extractContents()
           range.insertNode(host)
           host.append(original)
@@ -206,8 +204,7 @@ export class ReadingInline extends MarkdownRenderChild {
         continue
       const expression = inlineExpression(code.textContent ?? '')
       if (!expression || (queries && !queries.has(expression))) continue
-      const host = doc.createElement('span')
-      host.className = 'opal-dataview-reading'
+      const host = doc.createDocumentFragment().createSpan('opal-dataview-reading')
       code.replaceWith(host)
       host.append(code)
       parts.push({ host, part: { expression }, original: doc.createDocumentFragment() })
@@ -281,8 +278,9 @@ class InlineWidget extends WidgetType {
   }
 
   toDOM(view: EditorView) {
-    const host = view.dom.ownerDocument.createElement('span')
-    host.className = 'opal-dataview-live-inline'
+    const host = view.dom.ownerDocument
+      .createDocumentFragment()
+      .createSpan('opal-dataview-live-inline')
     this.updateDOM(host)
     // The host survives updateDOM; don't pin the first widget's pages in its listeners.
     const {

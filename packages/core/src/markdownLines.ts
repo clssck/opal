@@ -1,5 +1,13 @@
 const FENCE = /^([ \t]*(?:>[ \t]*)*)(?:([-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/
 
+// Encoded filenames escape separators with a backslash. Preserve offsets in
+// the original link so both the path and its display text keep their escapes.
+export function linkSeparator(text: string, separator: '#' | '|', start = 0): number {
+  let index = text.indexOf(separator, start)
+  while (index > 0 && text[index - 1] === '\\') index = text.indexOf(separator, index + 1)
+  return index
+}
+
 function quoteIndent(prefix: string): number {
   const lastQuote = prefix.lastIndexOf('>')
   let indent = 0

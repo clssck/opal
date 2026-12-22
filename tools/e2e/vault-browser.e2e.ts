@@ -9,8 +9,9 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
   await expect(open).toBeVisible()
   // Seed the empty OPFS origin before starting the timer. No picker or real vault.
   await page.evaluate(
-    async ({ notes, dashboard, module }) => {
-      const { DEMO_VAULT_DIR } = await import(module)
+    async ({ notes, dashboard }) => {
+      // Not static: these callbacks run in the page and need Vite's live modules.
+      const { DEMO_VAULT_DIR } = await import('/src/vault/demo.ts')
       const root = await navigator.storage.getDirectory()
       const vault = await root.getDirectoryHandle(DEMO_VAULT_DIR, { create: true })
       const folder = await vault.getDirectoryHandle('notes', { create: true })
@@ -29,7 +30,7 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
         }),
       )
     },
-    { notes, dashboard, module: '/src/vault/demo.ts' },
+    { notes, dashboard },
   )
 
   const cdp = await page.context().newCDPSession(page)
@@ -41,13 +42,12 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
   const start = performance.now()
   await open.click()
   const board = page.getByRole('treeitem', { name: 'Dashboard', exact: true })
-  const store = '/src/store.ts'
   const elapsed = () => performance.now() - start
   const [explorerMs, index] = await Promise.all([
     board.waitFor({ timeout: 60_000 }).then(elapsed),
     page
-      .evaluate(async (module) => {
-        const { state } = await import(module)
+      .evaluate(async () => {
+        const { state } = await import('/src/store.ts')
         // Frame-sampled milestones: a fast scan can cross both in one frame.
         while (!state.index.total && state.metadataHealth.status !== 'ready') {
           if (state.metadataHealth.status === 'failed') throw new Error('Vault discovery failed')
@@ -59,7 +59,7 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
           await new Promise(requestAnimationFrame)
         }
         return { scanMs: performance.now() - discovered, total: state.index.total }
-      }, store)
+      })
       .then(({ scanMs, total }) => ({ indexReadyMs: elapsed(), scanMs, total })),
   ])
   expect(index.total).toBe(count + 1)
@@ -68,10 +68,10 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
   // Use one renderer clock from input through the first frame with the hit.
   // The outer Playwright timer also includes filling the field and the CDP round trip.
   const timings = await page.evaluateHandle(
-    async ({ store, needle }) => {
+    async ({ needle }) => {
       // The live store belongs to the Vite page, not the Playwright process.
-      const { getMetadata } = await import(store)
-      const client: { search: (query: string, limit?: number) => Promise<unknown> } = getMetadata()
+      const { getMetadata } = await import('/src/store.ts')
+      const client: { search: (query: string, limit?: number) => Promise<unknown> } = getMetadata()!
       const original = client.search
       let input = 0
       let sent = 0
@@ -114,7 +114,7 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
         },
       }
     },
-    { store, needle },
+    { needle },
   )
   const searchPhases = []
   const openHitMs: number[] = []
@@ -154,11 +154,11 @@ test('cold Web vault, full-text search and live Dataview', async ({ page, browse
   await timings.dispose()
   const afterBytes = await heap()
   // A correct top ten alone cannot prove that the middle of the vault was indexed.
-  const paths = await page.evaluate(async (module) => {
-    const { getMetadata } = await import(module)
-    const pages: { path: string }[] = await getMetadata().pages()
+  const paths = await page.evaluate(async () => {
+    const { getMetadata } = await import('/src/store.ts')
+    const pages = await getMetadata()!.pages()
     return pages.map((p) => p.path).sort()
-  }, store)
+  })
   expect(paths).toEqual(['Dashboard.md', ...notes.map((n) => n.path)].sort())
   console.log(
     JSON.stringify({

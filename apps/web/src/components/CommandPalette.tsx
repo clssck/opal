@@ -15,19 +15,17 @@ import { Highlight, indicesToRanges } from './highlight'
 import { OverlayDialog } from './ui/dialog'
 import './Overlay.css'
 
-const IS_MAC = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
-
 function formatHotkey(spec: string): string {
   return spec
     .split('+')
     .map((part) => {
       const k = part.toLowerCase()
-      if (k === 'mod') return IS_MAC ? '\u2318' : 'Ctrl'
-      if (k === 'shift') return IS_MAC ? '\u21e7' : 'Shift'
-      if (k === 'alt') return IS_MAC ? '\u2325' : 'Alt'
+      if (k === 'mod') return 'Ctrl/⌘'
+      if (k === 'shift') return 'Shift'
+      if (k === 'alt') return 'Alt'
       return part.length === 1 ? part.toUpperCase() : part
     })
-    .join(IS_MAC ? '' : '+')
+    .join('+')
 }
 
 export const CommandPalette: Component = () => {

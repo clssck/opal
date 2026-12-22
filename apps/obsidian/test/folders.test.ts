@@ -1,10 +1,17 @@
 /// <reference types="bun" />
 import { renderTemplate } from '@opal/core/templates'
-import { afterEach, expect, test, vi } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'bun:test'
 import type { Editor, TFile, TFolder, Vault, Workspace } from 'obsidian'
 import { AutomaticTemplates, captureTemplateSelection } from '../src/automaticTemplates'
 import { childPath, ensureFolderNote, explorerNote } from '../src/folderNotes'
 
+// Plugin code schedules through `window`, which Bun does not define.
+beforeAll(() => {
+  vi.stubGlobal('window', globalThis)
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
 afterEach(() => vi.useRealTimers())
 
 class Note {

@@ -1,9 +1,17 @@
 /// <reference types="bun" />
 import { folderHome, projectHome } from '@opal/core/project'
 import { getWaypointFlag, WAYPOINT_BEGIN, WAYPOINT_END } from '@opal/core/waypoint'
-import { expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test, vi } from 'bun:test'
 import type { Editor, Plugin, TFile } from 'obsidian'
 import { NativeWaypoint } from '../src/waypoint'
+
+// Plugin code schedules through `window`, which Bun does not define.
+beforeAll(() => {
+  vi.stubGlobal('window', globalThis)
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
 
 const MARKER = '%% Waypoint %%'
 const CONFIG = '.obsidian/plugins/waypoint/data.json'

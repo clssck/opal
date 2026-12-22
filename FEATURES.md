@@ -54,7 +54,7 @@ These Web tools substitute for host features. They are **not missing Opal plugin
 
 **Obsidian-specific integration**
 
-- Use ribbon buttons for boards, Focus and the planner, **Create Opal canvas** / **Open Opal canvas** and native folder context actions.
+- Use ribbon buttons for boards, Focus and the planner, **Opal: Create canvas** / **Opal: Open canvas** and native folder context actions.
 - Standard `dataview` and `tasks` fences are shared with the wider ecosystem. Opal yields standard rendering to the corresponding enabled community plugin, including Dataview inline handling or Tasks checkbox handling. Use `opal-dataview` and `opal-tasks` to select Opal explicitly in both apps. Other renderers may interpret the same source differently.
 - **Settings → Opal → Clear local index** removes this vault’s cached metadata and word suggestions on this device. Live results remain in memory. Disable and re-enable Opal to rebuild from disk, for example after restoring old files with unchanged timestamps and sizes.
 

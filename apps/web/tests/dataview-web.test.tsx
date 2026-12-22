@@ -15,7 +15,7 @@ import type { ReadingView as ReadingViewComponent } from '../src/components/Read
 import type { livePreview as livePreviewExtension } from '../src/editor/livePreview'
 import type * as Setup from '../src/editor/setup'
 import type {
-  renderNoteHtml as renderNote,
+  renderNoteFragment as renderNote,
   decorateRenderedTasks as decorateTasks,
 } from '../src/markdown/renderNote'
 import type { toggleDataviewTask as writeDataviewTask } from '../src/store'
@@ -59,7 +59,15 @@ const [mockState, setMockState] = createStore({
 })
 
 let ReadingView: typeof ReadingViewComponent
-let renderNoteHtml: typeof renderNote
+let renderNoteFragment: typeof renderNote
+
+// Markup assertions read the rendered nodes back from an inert template.
+async function renderNoteHtml(...args: Parameters<typeof renderNote>) {
+  const { fragment, ...note } = await renderNoteFragment(...args)
+  const template = document.createElement('template')
+  template.content.append(fragment)
+  return { ...note, html: template.innerHTML }
+}
 let decorateRenderedTasks: typeof decorateTasks
 let livePreview: typeof livePreviewExtension
 let editorSetup: typeof Setup
@@ -84,7 +92,7 @@ beforeAll(async () => {
   }))
   // Load the app modules after installing the reactive store mock.
   ;({ ReadingView } = await import('../src/components/ReadingView'))
-  ;({ renderNoteHtml, decorateRenderedTasks } = await import('../src/markdown/renderNote'))
+  ;({ renderNoteFragment, decorateRenderedTasks } = await import('../src/markdown/renderNote'))
   ;({ livePreview } = await import('../src/editor/livePreview'))
   editorSetup = await import('../src/editor/setup')
 })

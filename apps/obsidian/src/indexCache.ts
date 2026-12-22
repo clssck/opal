@@ -69,10 +69,10 @@ function openDatabase(factory: IDBFactory, name: string, closed: () => boolean) 
   const { promise, resolve } = Promise.withResolvers<IDBDatabase | undefined>()
   const request = factory.open(name, VERSION)
   let abandoned = false
-  const timer = setTimeout(fail, STALL_MS)
+  const timer = window.setTimeout(fail, STALL_MS)
   function fail() {
     abandoned = true
-    clearTimeout(timer)
+    window.clearTimeout(timer)
     resolve(undefined)
   }
   request.onerror = request.onblocked = fail
@@ -95,7 +95,7 @@ function openDatabase(factory: IDBFactory, name: string, closed: () => boolean) 
     }
   }
   request.onsuccess = () => {
-    clearTimeout(timer)
+    window.clearTimeout(timer)
     const db = request.result
     if (abandoned) {
       db.close()
@@ -121,9 +121,9 @@ function transact(
     return Promise.resolve(false)
   }
   const { promise, resolve } = Promise.withResolvers<boolean>()
-  const timer = setTimeout(cancel, STALL_MS)
+  const timer = window.setTimeout(cancel, STALL_MS)
   function finish(ok: boolean) {
-    clearTimeout(timer)
+    window.clearTimeout(timer)
     resolve(ok)
   }
   function cancel() {
@@ -153,7 +153,7 @@ function clearStores(db: IDBDatabase) {
 class Table implements IndexCache {
   private stopped = false
   private readonly pending = new Map<string, CacheRecord | undefined>()
-  private timer?: Parameters<typeof clearTimeout>[0]
+  private timer?: number
   private writing?: Promise<void>
   private capacity?: PromiseWithResolvers<void>
 
@@ -177,7 +177,7 @@ class Table implements IndexCache {
       })
       if (!ok) return this.disable()
       if (this.stopped) return
-      const records = request.result
+      const records: CacheRecord[] = request.result
       if (!records.length) return
       const last = records[records.length - 1]?.path
       if (!accept(records) || records.length < BATCH || typeof last !== 'string') return
@@ -217,7 +217,7 @@ class Table implements IndexCache {
     if (this.pending.size > MAX_PENDING) return this.disable()
     if (this.writing) return
     if (this.pending.size >= BATCH) void this.flush()
-    else this.timer ??= setTimeout(() => void this.flush(), WRITE_DELAY_MS)
+    else this.timer ??= window.setTimeout(() => void this.flush(), WRITE_DELAY_MS)
   }
 
   private disable(writeFailed = false) {
@@ -230,7 +230,7 @@ class Table implements IndexCache {
 
   flush(): Promise<void> {
     if (this.writing) return this.writing
-    clearTimeout(this.timer)
+    window.clearTimeout(this.timer)
     this.timer = undefined
     if (!this.pending.size) return Promise.resolve()
     return (this.writing = this.drain())
@@ -263,7 +263,7 @@ class Table implements IndexCache {
   }
 
   discard() {
-    clearTimeout(this.timer)
+    window.clearTimeout(this.timer)
     this.pending.clear()
     this.disable()
   }
@@ -305,8 +305,8 @@ export function createIndexCache(
         // Keep listening even without IndexedDB. A missed invalidation must
         // mark the old cache dirty, just like an aborted write, but an outage
         // with no edits does not require rebuilding the entire vault.
-        const factory = globalThis.indexedDB
-        if (!factory || !globalThis.IDBKeyRange) return (db = Promise.resolve(undefined))
+        const factory = window.indexedDB
+        if (!factory || !window.IDBKeyRange) return (db = Promise.resolve(undefined))
         const reset = app.loadLocalStorage(RESET_KEY) === id
         db = openDatabase(factory, `opal-index-${id}`, () => closed).then(async (connection) => {
           if (!connection || !reset) return connection

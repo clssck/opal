@@ -98,7 +98,7 @@ const prioritySymbols = new Map<string, TaskPriority>([
 ])
 const priorities = new Set<TaskPriority>([...prioritySymbols.values(), 'none'])
 const signs = new RegExp(
-  `([${[...emojiKeys.keys(), ...prioritySymbols.keys()].join('')}])\\ufe0f?|\\(@[ \\t]*|[\\u0000\\r\\n]+|(?<=^|[ \\t])(?=#[\\p{L}\\p{N}\\p{M}_/-])`,
+  `([${[...emojiKeys.keys(), ...prioritySymbols.keys()].join('')}])\\ufe0f?|\\(@[ \\t]*|[\\u0000\\r\\n]+|(?:^|[ \\t])(?=#[\\p{L}\\p{N}\\p{M}_/-])`,
   'gu',
 )
 const dates = new RegExp(`^[ \\t]*(${DAY})(?![\\dT-])`)

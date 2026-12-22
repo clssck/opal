@@ -6,12 +6,11 @@ import readingViewCss from './components/ReadingView.css?raw'
 import dataviewCss from './dataview/table.css?raw'
 import {
   decorateRenderedTasks,
-  renderNoteHtml,
+  renderNoteFragment,
   renderToc,
   runMarkdownPostProcessors,
 } from './markdown/renderNote'
 import taskChipsCss from './markdown/taskChips.css?raw'
-import { escapeHtml } from './markdown/util'
 import { resolveLink } from './metadata/resolve'
 import { absolutizeCssUrls } from './pdfExportCss'
 import {
@@ -215,7 +214,7 @@ body[data-mode="paginated"] .markdown img.mermaid-diagram {
 `
 
 export async function printNotePdf(input: PrintNotePdfInput): Promise<void> {
-  const rendered = await renderNoteHtml(
+  const rendered = await renderNoteFragment(
     {
       content: input.content,
       path: input.path,
@@ -231,25 +230,20 @@ export async function printNotePdf(input: PrintNotePdfInput): Promise<void> {
 
   const iframe = document.createElement('iframe')
   iframe.setAttribute('aria-hidden', 'true')
-  iframe.style.position = 'fixed'
-  iframe.style.left = '-10000px'
-  iframe.style.top = '0'
-  iframe.style.width = '210mm'
-  iframe.style.height = '297mm'
-  iframe.style.border = '0'
-  iframe.style.opacity = '0'
-  iframe.style.pointerEvents = 'none'
+  iframe.className = 'pdf-export-frame'
+  // srcdoc frames are always standards mode, and the shell carries no note content.
+  iframe.srcdoc = printShellHtml(input.mode)
+  const { promise: shellLoaded, resolve: onShellLoad } = createDeferred<void>()
+  iframe.addEventListener('load', () => onShellLoad(), { once: true })
   document.body.appendChild(iframe)
 
   try {
+    await shellLoaded
     const doc = iframe.contentDocument
-    if (!doc) throw new Error('Could not create PDF export document.')
-    doc.open()
-    doc.write(printDocumentHtml(input.path, input.mode, rendered.html))
-    doc.close()
-
-    const root = doc.querySelector<HTMLElement>('.pdf-export .markdown')
-    if (!root) throw new Error('Could not prepare PDF export document.')
+    const root = doc?.querySelector<HTMLElement>('.pdf-export .markdown')
+    if (!doc || !root) throw new Error('Could not prepare PDF export document.')
+    doc.title = `${input.path} PDF export`
+    root.append(rendered.fragment)
     decorateRenderedTasks(root, rendered.noteTasks)
     runMarkdownPostProcessors(root, rendered.path)
     if (input.modules.toc) renderToc(root)
@@ -267,12 +261,11 @@ export async function printNotePdf(input: PrintNotePdfInput): Promise<void> {
   }
 }
 
-function printDocumentHtml(path: string, mode: PdfExportMode, html: string): string {
+function printShellHtml(mode: PdfExportMode): string {
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>${escapeHtml(path)} PDF export</title>
 <style>${readingViewCss}</style>
 <style>${dataviewCss}</style>
 <style>${dataviewCalendarCss}</style>
@@ -283,7 +276,7 @@ function printDocumentHtml(path: string, mode: PdfExportMode, html: string): str
 </head>
 <body data-mode="${mode}">
 <main id="${PDF_EXPORT_TOP_ID}" class="pdf-export">
-<article class="markdown">${html}</article>
+<article class="markdown"></article>
 </main>
 </body>
 </html>`

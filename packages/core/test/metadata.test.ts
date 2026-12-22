@@ -36,6 +36,18 @@ describe('parseDataviewPage', () => {
     ).toEqual({ kind: 'list', items: ['本'] })
   })
 
+  it('keeps adjacent tag boundaries without accepting malformed or embedded hashes', () => {
+    const text = '#first(#second>#third #123 # ##bad #fourth#bad word#bad #last'
+    const expected = ['first', 'second', 'third', 'fourth', 'last']
+    expect(parseMetadata(text).tags).toEqual(expected)
+    expect(parseLists(`- ${text}`)[0].tags).toEqual(expected)
+  })
+
+  it('recognizes Unicode whitespace, letters and marks but not embedded or numeric-only tags', () => {
+    const text = '本#bad\u00a0#本/読書\t#cafe\u0301 #１２３ #𐐀2 #本/読書'
+    expect(parseMetadata(text).tags).toEqual(['本/読書', 'cafe\u0301', '𐐀2'])
+  })
+
   it('projects mixed-case paths, typed YAML, overriding inline fields, tags and tasks', () => {
     const yaml = [
       'Status: draft',

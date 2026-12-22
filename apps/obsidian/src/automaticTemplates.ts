@@ -2,12 +2,12 @@ import { type TemplateSettings, templateFor } from '@opal/core/templates'
 import type { Editor, TFile, Vault, Workspace } from 'obsidian'
 import { sourceEditor, writeNote } from './noteEdit'
 
-const OCCUPIED = Symbol('template destination is no longer empty')
+const OCCUPIED = new Error('Template destination is no longer empty.')
 
 interface TemplateJob {
   path: string
   controller: AbortController
-  timer?: ReturnType<typeof setTimeout>
+  timer?: number
 }
 
 interface AutomaticTemplateHost {
@@ -42,7 +42,7 @@ export class AutomaticTemplates {
     // Obsidian also mutates descendants' paths in place on folder renames.
     for (const [file, job] of this.pending) {
       if (job.path === file.path) continue
-      clearTimeout(job.timer)
+      window.clearTimeout(job.timer)
       job.controller.abort()
       this.schedule(file)
     }
@@ -71,7 +71,7 @@ export class AutomaticTemplates {
     const job = this.pending.get(file)
     if (!job) return
     this.pending.delete(file)
-    clearTimeout(job.timer)
+    window.clearTimeout(job.timer)
     job.controller.abort()
   }
 
@@ -82,7 +82,7 @@ export class AutomaticTemplates {
     const provisional = /^Untitled(?: \d+)?$/i.test(file.basename)
     const start = () => {
       if (provisional && this.host.retitling(file)) {
-        job.timer = setTimeout(start, 250)
+        job.timer = window.setTimeout(start, 250)
       } else {
         void this.apply(file, job).finally(() => {
           if (this.pending.get(file) === job) this.cancel(file)
@@ -91,7 +91,7 @@ export class AutomaticTemplates {
     }
     // Native New note creates a placeholder before the name editor commits.
     // A rename restarts against the final path; keeping Untitled is also valid.
-    job.timer = setTimeout(start, provisional ? 1000 : 0)
+    job.timer = window.setTimeout(start, provisional ? 1000 : 0)
   }
 
   private async apply(file: TFile, job: TemplateJob) {

@@ -20,7 +20,7 @@ import {
   MarkdownView,
   Notice,
   type Plugin,
-  Setting,
+  type Setting,
   type WorkspaceLeaf,
 } from 'obsidian'
 import type { DataviewIndex } from './dataviewIndex'
@@ -293,11 +293,9 @@ export class NativeTasks {
     }
   }
 
-  displaySettings(container: HTMLElement) {
-    new Setting(container).setName(dashboard.title).setHeading()
-    const row = new Setting(container)
-      .setName('Task statuses and saved filters')
-      .setDesc('Configure custom checkbox states and save your task queries in the dashboard.')
+  readonly settingsHeading = dashboard.title
+
+  displaySettings(row: Setting) {
     const button = new ButtonComponent(row.controlEl)
       .setButtonText('Open dashboard')
       .onClick(() => this.open(dashboard))

@@ -22,17 +22,14 @@ import { tableTools } from './tables'
 
 function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
   const doc = view.dom.ownerDocument
-  const dom = doc.createElement('div')
-  dom.className = 'opal-editing-toolbar'
+  const dom = doc.createDocumentFragment().createDiv('opal-editing-toolbar')
   dom.setAttribute('role', 'toolbar')
   dom.setAttribute('aria-label', 'Editing toolbar')
   const toggles = new Map<FormatAction, HTMLButtonElement>()
   const buttons: HTMLButtonElement[] = []
 
   function button(group: HTMLElement, label: string, icon: string, run: () => void) {
-    const control = doc.createElement('button')
-    control.type = 'button'
-    control.className = 'clickable-icon'
+    const control = group.createEl('button', { cls: 'clickable-icon', type: 'button' })
     control.tabIndex = buttons.length ? -1 : 0
     control.setAttribute('aria-label', label)
     setTooltip(control, label)
@@ -44,7 +41,6 @@ function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
       run()
       if (keyboard && doc.activeElement === view.contentDOM && !control.disabled) control.focus()
     })
-    group.append(control)
     buttons.push(control)
     return control
   }

@@ -10,7 +10,7 @@ import type { App, Plugin, TAbstractFile, TFile, TFolder, Vault } from 'obsidian
 import { sourceEditor, writeNote } from './noteEdit'
 
 const DEBOUNCE_MS = 60
-const compareNames = new Intl.Collator('en', { numeric: true }).compare
+const names = new Intl.Collator('en', { numeric: true })
 const NO_CHANGE = new Error('Waypoint is already current.')
 
 function parentPath(path: string) {
@@ -81,7 +81,7 @@ function waypointTree(folder: TFolder, members: ReadonlySet<string>): WaypointFo
   children.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
     return (
-      compareNames(basename(a.path), basename(b.path)) ||
+      names.compare(basename(a.path), basename(b.path)) ||
       (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
     )
   })
@@ -106,7 +106,7 @@ export class NativeWaypoint {
   private readonly retry = new Set<string>()
   private readonly renames = new Map<TFolder, HomepageRename>()
   private readonly manual: ManualUpdate[] = []
-  private timer?: ReturnType<typeof setTimeout>
+  private timer?: number
   private work?: Promise<void>
   private generation = 0
   private revision = 0
@@ -212,7 +212,7 @@ export class NativeWaypoint {
     if (active === this.active) return active
     this.active = active
     this.generation++
-    clearTimeout(this.timer)
+    window.clearTimeout(this.timer)
     this.timer = undefined
     this.members.clear()
     this.inspections.clear()
@@ -299,14 +299,14 @@ export class NativeWaypoint {
 
   private schedule() {
     if (this.work) return
-    clearTimeout(this.timer)
-    this.timer = setTimeout(() => {
+    window.clearTimeout(this.timer)
+    this.timer = window.setTimeout(() => {
       void this.flush()
     }, DEBOUNCE_MS)
   }
 
   private flush(): Promise<void> {
-    clearTimeout(this.timer)
+    window.clearTimeout(this.timer)
     this.timer = undefined
     this.work ??= Promise.resolve().then(async () => {
       try {

@@ -176,8 +176,6 @@ export class Editor {
 		this.textEditor = new TextEditor(container);
 		this.sketch = new Sketch(this);
 		container.tabIndex = 0;
-		container.style.outline = "none";
-		container.style.userSelect = "none";
 
 		this.offStore = this.store.subscribe((kinds) => {
 			if (kinds.has("scene")) this.renderer.setScene(this.store.scene);
@@ -333,7 +331,7 @@ export class Editor {
 		this.tool.activate?.();
 		this.setLive([]);
 		this.guides = [];
-		this.container.style.cursor = this.spaceDown ? "grab" : this.tool.cursor();
+		this.setCursor(this.tool.cursor());
 	}
 
 	setTool(id: ToolId, lock = false): void {
@@ -372,7 +370,7 @@ export class Editor {
 	}
 
 	setCursor(cursor: string): void {
-		this.container.style.cursor = this.spaceDown ? "grab" : cursor;
+		this.container.style.cursor = this.panDrag ? "grabbing" : this.spaceDown ? "grab" : cursor;
 	}
 
 	refreshOverlay(): void {
@@ -402,8 +400,8 @@ export class Editor {
 			shift: e.shiftKey,
 			alt: e.altKey,
 			mod: e.ctrlKey || e.metaKey,
-			pressure: (e instanceof PointerEvent ? e.pressure : 0) || 0.5,
-			pointerType: e instanceof PointerEvent ? e.pointerType : "mouse",
+			pressure: ("pressure" in e && typeof e.pressure === "number" && e.pressure) || 0.5,
+			pointerType: "pointerType" in e && typeof e.pointerType === "string" ? e.pointerType : "mouse",
 			button: e.button,
 			detail: e.detail,
 			samples: [],
@@ -482,7 +480,7 @@ export class Editor {
 		if (this.readOnlyMode && !isViewKey(e)) return;
 		if (e.key === " " && !this.spaceDown) {
 			this.spaceDown = true;
-			this.container.style.cursor = "grab";
+			this.setCursor(this.tool.cursor());
 			e.preventDefault();
 			return;
 		}
@@ -506,7 +504,7 @@ export class Editor {
 		if (e.button === 0 && !this.spaceDown && this.tryOpenLink(this.info(e))) return;
 		if (e.button === 1 || (e.button === 0 && (this.spaceDown || this.store.state.tool === "hand"))) {
 			this.panDrag = { sx: e.clientX, sy: e.clientY, vp: this.store.state.viewport };
-			this.container.style.cursor = "grabbing";
+			this.setCursor(this.tool.cursor());
 			return;
 		}
 		if (e.button !== 0) return;
@@ -1528,7 +1526,7 @@ export class Editor {
 				const start = performance.now();
 				let frame = 0;
 				const finish = (): void => {
-					cancelAnimationFrame(frame);
+					window.cancelAnimationFrame(frame);
 					this.tidyAnim = null;
 					this.store.setElements(tidyStep(this.store.elements, plan, 1));
 					this.history.commit("Tidy layout", before);
@@ -1540,10 +1538,10 @@ export class Editor {
 						return;
 					}
 					this.store.setElements(tidyStep(this.store.elements, plan, 1 - (1 - t) ** 3));
-					frame = requestAnimationFrame(tick);
+					frame = window.requestAnimationFrame(tick);
 				};
 				this.tidyAnim = finish;
-				frame = requestAnimationFrame(tick);
+				frame = window.requestAnimationFrame(tick);
 				return true;
 			},
 			false,

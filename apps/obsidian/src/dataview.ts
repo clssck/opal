@@ -78,8 +78,7 @@ class QueryBlock extends MarkdownRenderChild {
 
   render(pages: readonly DvPage[] | undefined) {
     const el = this.containerEl
-    const root = el.ownerDocument.createElement('div')
-    root.className = 'opal-dataview'
+    const root = el.ownerDocument.createDocumentFragment().createDiv('opal-dataview')
     const controls: TaskControls = new Map()
     let taskRevision = ''
     const origin = this.origin()
@@ -121,9 +120,7 @@ class QueryBlock extends MarkdownRenderChild {
           link.getAttribute('href') === current.getAttribute('href') &&
           link.getAttribute('data-target') === current.getAttribute('data-target') &&
           link.textContent === current.textContent
-        const index = [...el.querySelectorAll('a')]
-          .filter(sameLink)
-          .indexOf(current as HTMLAnchorElement)
+        const index = [...el.querySelectorAll('a')].filter(sameLink).indexOf(current)
         focus = [...root.querySelectorAll('a')].filter(sameLink)[index]
       }
       if (!focus) {

@@ -1,7 +1,6 @@
 import { frontmatterTags, parseFrontmatter } from '@opal/core/metadata'
 import { localDay } from '@opal/core/planner/model'
 import type { TaskItem } from '@opal/core/tasks'
-import DOMPurify from 'dompurify'
 import type { DataviewPages } from '../dataview'
 import { DataviewEmbeds } from '../dataview/embeds'
 import type { TaskMarker } from '../dataview/render'
@@ -12,9 +11,9 @@ import type { TFolder } from '../types'
 import { highlightCodeBlock } from './codeBlock'
 import { loadEmbeddedImages } from './embeds'
 import { type NoteTaskOptions, NoteTasks } from './noteTasks'
-import { type DataviewMarker, renderNoteDocument } from './renderer'
+import { type DataviewMarker, renderNoteDocument, sanitizeToFragment } from './renderer'
 import { TASK_CHIP_FIELDS, taskChip } from './taskChips'
-import { escapeHtml, isYamlPath } from './util'
+import { isYamlPath } from './util'
 
 export interface RenderNoteSource {
   content: string
@@ -29,8 +28,9 @@ export interface RenderNoteSource {
 }
 
 export interface RenderedNote {
-  html: string
-  /** Object URLs embedded in `html`, owned by the caller until superseded. */
+  /** Sanitized nodes. Mounting moves them, so each render is mounted once. */
+  fragment: DocumentFragment
+  /** Object URLs in the rendered note, owned by the caller until superseded. */
   blobs: string[]
   path: string
   content: string
@@ -56,18 +56,22 @@ export function hasInlineDataviewCandidate(content: string): boolean {
 
 // Frontmatter `tags:` rendered as clickable pills at the top of the note,
 // mirroring Obsidian's Properties header. Same markup as inline tags.
-function renderFrontmatterTags(tags: string[]): string {
-  if (!tags.length) return ''
-  const pills = tags
-    .map((t) => `<span class="tag" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</span>`)
-    .join('')
-  return `<div class="frontmatter-tags">${pills}</div>`
+function frontmatterTagPills(tags: string[]): HTMLDivElement {
+  const row = document.createElement('div')
+  row.className = 'frontmatter-tags'
+  for (const tag of tags) {
+    const pill = document.createElement('span')
+    pill.className = 'tag'
+    pill.dataset.tag = tag
+    pill.textContent = `#${tag}`
+    row.append(pill)
+  }
+  return row
 }
 
-// Body/frontmatter -> sanitized HTML. Synchronous DOM postprocessing stays
-// separate so ReadingView can wire interactive tasks while PDF export remains
-// static/noisy-handler-free.
-export async function renderNoteHtml(
+// Keep the sanitizer's nodes intact through embed hydration and mounting.
+// ReadingView and PDF export decorate tasks differently after mounting.
+export async function renderNoteFragment(
   source: RenderNoteSource,
   pages: DataviewPages = [],
   markDataview?: DataviewMarker,
@@ -77,7 +81,7 @@ export async function renderNoteHtml(
   // frontmatter stripping or embed/dataview/page processing can reinterpret them.
   if (isYamlPath(source.path)) {
     return {
-      html: DOMPurify.sanitize(highlightCodeBlock(source.content, 'yaml')),
+      fragment: sanitizeToFragment(highlightCodeBlock(source.content, 'yaml')),
       blobs: [],
       path: source.path,
       content: source.content,
@@ -92,27 +96,22 @@ export async function renderNoteHtml(
     source.dataview === false ? undefined : new DataviewEmbeds(adapter, resolve, source.path)
   const { images, blobs } = await loadEmbeddedImages(body, resolve, source.path)
   try {
-    let html =
-      renderFrontmatterTags(frontmatterTags(data)) +
-      (await renderNoteDocument(
-        body,
-        { resolve, fromPath: source.path, images, lineOffset, markEmbed: embeds?.mark },
-        source.diagrams,
-        source.dataview === false ? undefined : pages,
-        markDataview,
-        markTask,
-        noteTasks,
-      ))
+    const fragment = await renderNoteDocument(
+      body,
+      { resolve, fromPath: source.path, images, lineOffset, markEmbed: embeds?.mark },
+      source.diagrams,
+      source.dataview === false ? undefined : pages,
+      markDataview,
+      markTask,
+      noteTasks,
+    )
+    const tags = frontmatterTags(data)
+    if (tags.length) fragment.prepend(frontmatterTagPills(tags))
     if (embeds?.pending) {
-      // Materialize the same inert HTML for Reading and PDF. Never scan HTML
-      // for paths, and keep it outside the document until hydration finishes.
-      const template = document.createElement('template')
-      template.innerHTML = html
-      await embeds.mount(template.content, () => adapter === getAdapter())
-      html = template.innerHTML
+      await embeds.mount(fragment, () => adapter === getAdapter())
       blobs.push(...embeds.blobs)
     }
-    return { html, blobs, path: source.path, content: source.content, noteTasks }
+    return { fragment, blobs, path: source.path, content: source.content, noteTasks }
   } catch (error) {
     embeds?.dispose()
     for (const url of blobs) URL.revokeObjectURL(url)

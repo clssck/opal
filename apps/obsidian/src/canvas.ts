@@ -141,6 +141,10 @@ class CanvasSession {
   private async read() {
     this.needsRead = false
     try {
+      // Dynamic on purpose: the editor initializes on the first mount, not at
+      // plugin load. The single CommonJS bundle inlines it, so nothing is
+      // fetched, and the staleness check below covers the extra turn.
+      const { mountCanvas } = await import('@opal/canvas-ui')
       const source = await this.app.vault.read(this.file)
       if (!this.active || this.needsRead || this.draft !== this.saved) return
       if (this.editor) {
@@ -157,9 +161,6 @@ class CanvasSession {
       this.content.empty()
       this.saved = this.draft = source
       const { file } = this
-      // Obsidian loads a single CommonJS bundle. Initialize the editor only
-      // on first mount, without fetching a chunk or yielding a stale session.
-      const { mountCanvas }: typeof import('@opal/canvas-ui') = require('@opal/canvas-ui')
       this.editor = mountCanvas(this.content, {
         ...vaultActions(this.app, file),
         source,

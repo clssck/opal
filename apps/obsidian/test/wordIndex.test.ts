@@ -1,8 +1,16 @@
 /// <reference types="bun" />
-import { afterEach, expect, test, vi } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'bun:test'
 import type { Vault } from 'obsidian'
 import { VaultWordIndex } from '../src/wordIndex'
 import { FakeVault } from './fakeVault'
+
+// Plugin code schedules through `window`, which Bun does not define.
+beforeAll(() => {
+  vi.stubGlobal('window', globalThis)
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
 
 const indexes: VaultWordIndex[] = []
 

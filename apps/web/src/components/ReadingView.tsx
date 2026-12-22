@@ -20,7 +20,7 @@ import {
   decorateRenderedTasks,
   hasInlineDataviewCandidate,
   type RenderedNote,
-  renderNoteHtml,
+  renderNoteFragment,
   renderToc,
   runMarkdownPostProcessors,
 } from '../markdown'
@@ -121,7 +121,7 @@ function handleTagClick(target: HTMLElement): void {
   const name = tag.getAttribute('data-tag')
   if (!name) return
   setOverlay('search', true)
-  requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
     window.dispatchEvent(new CustomEvent('opal:search', { detail: { query: `#${name}` } }))
   })
 }
@@ -200,7 +200,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         queries.set(marker, `${line}\n${dql}`)
         return marker
       }
-      return renderNoteHtml(
+      return renderNoteFragment(
         source,
         (mode) => (disposed ? undefined : metadata?.pages(mode)),
         hasDataview ? markQuery : undefined,
@@ -227,8 +227,8 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
     { loadingValue: null },
   )
 
-  // Apply the rendered HTML imperatively so we can run post-processors after
-  // innerHTML, manage blob lifetimes, and reset scroll only on a real file change.
+  // Mount before running post-processors, managing blob lifetimes and
+  // resetting scroll only on a real file change.
   createEffect(rendered, (render) => {
     const el = markdownEl
     if (!el || !render) {
@@ -268,7 +268,7 @@ export const ReadingView: Component<{ group?: string }> = (props) => {
         : !state.settings.modules.tasks)
     hideTaskStatusMenu()
     disposeQueries?.()
-    el.innerHTML = result.html
+    el.replaceChildren(result.fragment)
     if (queries.size) {
       for (const query of el.querySelectorAll<HTMLElement>('.dv-result[data-dv-mount]')) {
         const key = queries.get(query.dataset.dvMount!)

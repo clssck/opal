@@ -25,7 +25,7 @@ description includes Collect samples
 ```
 ````
 
-Check the task in the results. Opal marks the original line complete, so it leaves the open-task list. To draw a board, run **Create Opal canvas** from the command palette. Boards use `.opalcanvas`, not Obsidian's native `.canvas` format.
+Check the task in the results. Opal marks the original line complete, so it leaves the open-task list. To draw a board, run **Opal: Create canvas** from the command palette. Boards use `.opalcanvas`, not Obsidian's native `.canvas` format.
 
 Use `opal-dataview` and `opal-tasks` to select Opal explicitly alongside Dataview or Tasks. The supported query languages are subsets; Opal doesn't run DataviewJS. See the [feature catalog](FEATURES.md) for formulas, templates, diagrams, shortcuts and differences between the plugin and Web.
 

@@ -29,6 +29,7 @@ import {
   Plugin,
   PluginSettingTab,
   Setting,
+  type SettingGroup,
   type TFile,
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
@@ -48,8 +49,7 @@ type ConfirmPreferences = (preferences: PortablePreferences) => Promise<boolean>
 
 async function confirmInPage(preferences: PortablePreferences) {
   const doc = activeDocument
-  const root = doc.createElement('div')
-  doc.body.append(root)
+  const root = doc.body.createDiv()
   try {
     return await confirmPreferences(root, preferences)
   } finally {
@@ -78,21 +78,35 @@ export default class OpalPlugin extends Plugin {
       this.register(() => cache.close())
       this.register(watchIndexCache(this.app.vault, [cache.pages, cache.words], this.app.workspace))
     }
-    const saved = await this.loadData()
-    this.moduleSettings = readModules(saved?.modules)
+    const data: unknown = await this.loadData()
+    const saved = typeof data === 'object' && data !== null ? data : {}
+    this.moduleSettings = readModules('modules' in saved ? saved.modules : undefined)
     this.running = true
     this.registerEditorExtension(sourceFocus)
     // Table navigation must run before Writing's pending-completion Tab guard.
     registerTables(this, () => this.running && this.moduleSettings.tables)
     this.refreshToolbar = registerToolbar(this, () => this.moduleSettings)
-    this.writing = new Writing(this, saved?.writing, () => this.persistSettings(), cache?.words)
+    const save = () => this.persistSettings()
+    this.writing = new Writing(
+      this,
+      'writing' in saved ? saved.writing : undefined,
+      save,
+      cache?.words,
+    )
     const index = new DataviewIndex(this.app.vault, undefined, cache?.pages)
-    this.tasks = new NativeTasks(this, index, this.moduleSettings.tasks, saved?.tasks, () =>
-      this.persistSettings(),
+    this.tasks = new NativeTasks(
+      this,
+      index,
+      this.moduleSettings.tasks,
+      'tasks' in saved ? saved.tasks : undefined,
+      save,
     )
     this.dataview = new Dataview(this, this.moduleSettings.dataview, index, this.tasks)
-    this.folders = new NativeFolders(this, this.moduleSettings.folders, saved?.templates, () =>
-      this.persistSettings(),
+    this.folders = new NativeFolders(
+      this,
+      this.moduleSettings.folders,
+      'templates' in saved ? saved.templates : undefined,
+      save,
     )
 
     // Keep owning the extension when disabled: its source is never Markdown.
@@ -108,7 +122,7 @@ export default class OpalPlugin extends Plugin {
 
     this.addCommand({
       id: 'create-canvas',
-      name: 'Create Opal canvas',
+      name: 'Create canvas',
       checkCallback: (checking) => {
         if (!this.moduleSettings.canvas) return false
         if (!checking) void this.createCanvas()
@@ -118,7 +132,7 @@ export default class OpalPlugin extends Plugin {
 
     this.addCommand({
       id: 'open-canvas',
-      name: 'Open Opal canvas',
+      name: 'Open canvas',
       checkCallback: (checking) => {
         if (!this.moduleSettings.canvas) return false
         if (!checking) this.showCanvasPicker()
@@ -179,11 +193,13 @@ export default class OpalPlugin extends Plugin {
               throw new Error('Invalid diagram output')
             return parsed.documentElement
           } catch (error) {
-            const message = el.ownerDocument.createElement('p')
-            message.textContent = error instanceof Error ? error.message : 'Invalid diagram'
-            const code = el.ownerDocument.createElement('pre')
-            code.textContent = source
-            return [message, code]
+            const fragment = el.ownerDocument.createDocumentFragment()
+            return [
+              fragment.createEl('p', {
+                text: error instanceof Error ? error.message : 'Invalid diagram',
+              }),
+              fragment.createEl('pre', { text: source }),
+            ]
           }
         }, el)
       }
@@ -392,6 +408,16 @@ class CanvasPicker extends FuzzySuggestModal<TFile | null> {
   }
 }
 
+interface SettingsSection {
+  type: 'group'
+  heading?: string
+  items: {
+    name: string
+    desc: string
+    render: (row: Setting, group?: SettingGroup) => void | (() => void)
+  }[]
+}
+
 class OpalSettingsTab extends PluginSettingTab {
   constructor(
     plugin: OpalPlugin,
@@ -406,55 +432,128 @@ class OpalSettingsTab extends PluginSettingTab {
     super(plugin.app, plugin)
   }
 
+  getSettingDefinitions(): SettingsSection[] {
+    let updateTasks: ((enabled: boolean) => void) | undefined
+    let updateFolders: ((enabled: boolean) => void) | undefined
+    const sections: SettingsSection[] = [
+      {
+        type: 'group',
+        items: modules.map(({ id, name, description }) => ({
+          name,
+          desc: description,
+          render: (row) => {
+            row.addToggle((toggle) =>
+              toggle.setValue(this.read()[id]).onChange((value) => {
+                this.change(id, value)
+                if (id === 'tasks') updateTasks?.(value)
+                if (id === 'folders') updateFolders?.(value)
+              }),
+            )
+          },
+        })),
+      },
+      {
+        type: 'group',
+        heading: 'Writing',
+        items: [
+          {
+            name: 'Word completion',
+            desc: 'Whole vault learns locally from your notes. Press Ctrl+Space after a space to predict the next word.',
+            render: (row) => this.writing.displayCompletion(row),
+          },
+          {
+            name: 'Snippets file',
+            desc: 'Tab or Enter expands a trigger. Leave the path blank to disable substitutions.',
+            render: (row, group) =>
+              this.writing.displaySnippets(row, group?.listEl ?? this.containerEl),
+          },
+        ],
+      },
+      {
+        type: 'group',
+        heading: this.tasks.settingsHeading,
+        items: [
+          {
+            name: 'Task statuses and saved filters',
+            desc: 'Configure custom checkbox states and save your task queries in the dashboard.',
+            render: (row) => {
+              updateTasks = this.tasks.displaySettings(row)
+              updateTasks(this.read().tasks)
+            },
+          },
+        ],
+      },
+      {
+        type: 'group',
+        heading: 'Folder notes & templates',
+        items: [
+          {
+            name: 'Template library and rules',
+            desc: 'Choose where your templates live and which template new notes use in each folder.',
+            render: (row) => {
+              updateFolders = this.folders.displaySettings(row)
+              updateFolders(this.read().folders)
+            },
+          },
+        ],
+      },
+      {
+        type: 'group',
+        heading: 'Portable preferences',
+        items: [
+          {
+            name: 'Statuses, saved filters and template rules',
+            desc: PREFERENCES_HELP,
+            render: (row) => {
+              row
+                .addButton((button) =>
+                  button.setButtonText('Save to vault').onClick(() => void this.portable.save()),
+                )
+                .addButton((button) =>
+                  button.setButtonText('Load from vault').onClick(() => void this.portable.load()),
+                )
+            },
+          },
+        ],
+      },
+    ]
+    const clear = this.clearIndex
+    if (clear)
+      sections.push({
+        type: 'group',
+        heading: 'On this device',
+        items: [
+          {
+            name: 'Local index',
+            desc: 'Clear saved note metadata and word suggestions for this vault. Your files stay untouched. Disable and re-enable Opal to rebuild the index.',
+            render: (row) => {
+              row.addButton((button) =>
+                button.setButtonText('Clear local index').onClick(async () => {
+                  button.setDisabled(true)
+                  const cleared = await clear()
+                  button.setDisabled(false)
+                  new Notice(
+                    cleared
+                      ? 'Local index cleared. Disable and re-enable Opal to rebuild it.'
+                      : 'Could not clear the local index. Restart Obsidian and try again.',
+                  )
+                }),
+              )
+            },
+          },
+        ],
+      })
+    return sections
+  }
+
+  // Hosts before 1.13 only call display(). Reuse the same rows and handlers.
   display() {
     this.containerEl.empty()
-    const moduleControls = this.containerEl.createDiv()
-    this.writing.display(this.containerEl)
-    const updateTasks = this.tasks.displaySettings(this.containerEl)
-    const updateFolders = this.folders.displaySettings(this.containerEl)
-    updateTasks(this.read().tasks)
-    updateFolders(this.read().folders)
-    for (const { id, name, description } of modules) {
-      new Setting(moduleControls)
-        .setName(name)
-        .setDesc(description)
-        .addToggle((toggle) =>
-          toggle.setValue(this.read()[id]).onChange((value) => {
-            this.change(id, value)
-            if (id === 'tasks') updateTasks(value)
-            if (id === 'folders') updateFolders(value)
-          }),
-        )
+    for (const { heading, items } of this.getSettingDefinitions()) {
+      if (heading) new Setting(this.containerEl).setName(heading).setHeading()
+      for (const { name, desc, render } of items) {
+        render(new Setting(this.containerEl).setName(name).setDesc(desc))
+      }
     }
-    new Setting(this.containerEl).setName('Portable preferences').setHeading()
-    new Setting(this.containerEl)
-      .setName('Statuses, saved filters and template rules')
-      .setDesc(PREFERENCES_HELP)
-      .addButton((button) =>
-        button.setButtonText('Save to vault').onClick(() => void this.portable.save()),
-      )
-      .addButton((button) =>
-        button.setButtonText('Load from vault').onClick(() => void this.portable.load()),
-      )
-    const clear = this.clearIndex
-    if (!clear) return
-    new Setting(this.containerEl).setName('On this device').setHeading()
-    new Setting(this.containerEl)
-      .setName('Local index')
-      .setDesc(
-        'Clear saved note metadata and word suggestions for this vault. Your files stay untouched. Disable and re-enable Opal to rebuild the index.',
-      )
-      .addButton((button) =>
-        button.setButtonText('Clear local index').onClick(async () => {
-          button.setDisabled(true)
-          const cleared = await clear()
-          button.setDisabled(false)
-          new Notice(
-            cleared
-              ? 'Local index cleared. Disable and re-enable Opal to rebuild it.'
-              : 'Could not clear the local index. Restart Obsidian and try again.',
-          )
-        }),
-      )
   }
 }

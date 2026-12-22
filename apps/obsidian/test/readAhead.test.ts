@@ -1,12 +1,20 @@
 /// <reference types="bun" />
 import type { DvPage } from '@opal/core/dataview'
-import { afterEach, expect, test, vi } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'bun:test'
 import type { Vault } from 'obsidian'
 import { DataviewIndex } from '../src/dataviewIndex'
 import { VaultWordIndex } from '../src/wordIndex'
 import { FakeVault } from './fakeVault'
 
 const indexes: DataviewIndex[] = []
+
+// Plugin code schedules through `window`, which Bun does not define.
+beforeAll(() => {
+  vi.stubGlobal('window', globalThis)
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+})
 
 afterEach(() => {
   for (const index of indexes.splice(0)) index.stop()

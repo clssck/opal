@@ -20,7 +20,7 @@ import {
   editorInfoField,
   Notice,
   type Plugin,
-  Setting,
+  type Setting,
   TextComponent,
 } from 'obsidian'
 import { editSnippets } from './snippetFile'
@@ -45,14 +45,16 @@ export class Writing {
 
   constructor(
     private readonly plugin: Plugin,
-    saved: Partial<WritingSettings> | undefined,
+    saved: unknown,
     private readonly save: () => void,
     cache?: IndexCache,
   ) {
-    const path = saved?.snippetsPath
+    const data = typeof saved === 'object' && saved !== null ? saved : {}
+    const path = 'snippetsPath' in data ? data.snippetsPath : undefined
+    const completion = 'wordCompletion' in data ? data.wordCompletion : undefined
     this.settings = {
       wordCompletion:
-        WORD_COMPLETION_SOURCES.find((mode) => mode === saved?.wordCompletion) ??
+        WORD_COMPLETION_SOURCES.find((mode) => mode === completion) ??
         DEFAULT_WRITING.wordCompletion,
       snippetsPath:
         typeof path !== 'string'
@@ -145,28 +147,24 @@ export class Writing {
     }
   }
 
-  display(container: HTMLElement) {
-    new Setting(container).setName('Writing').setHeading()
-    new Setting(container)
-      .setName('Word completion')
-      .setDesc(
-        'Whole vault learns locally from your notes. Press Ctrl+Space after a space to predict the next word.',
-      )
-      .addDropdown((menu) => {
-        menu.addOptions({ vault: 'Whole vault', note: 'This note', off: 'Off' })
-        menu.selectEl.setAttribute('aria-label', 'Word completion')
-        menu.setValue(this.settings.wordCompletion).onChange((value) => {
-          const mode = WORD_COMPLETION_SOURCES.find((item) => item === value)
-          if (!mode || mode === this.settings.wordCompletion) return
-          this.settings = { ...this.settings, wordCompletion: mode }
-          if (mode === 'vault' && this.ready) this.index.start()
-          else this.index.stop()
-          this.save()
-        })
+  displayCompletion(row: Setting) {
+    row.addDropdown((menu) => {
+      menu.addOptions({ vault: 'Whole vault', note: 'This note', off: 'Off' })
+      menu.selectEl.setAttribute('aria-label', 'Word completion')
+      menu.setValue(this.settings.wordCompletion).onChange((value) => {
+        const mode = WORD_COMPLETION_SOURCES.find((item) => item === value)
+        if (!mode || mode === this.settings.wordCompletion) return
+        this.settings = { ...this.settings, wordCompletion: mode }
+        if (mode === 'vault' && this.ready) this.index.start()
+        else this.index.stop()
+        this.save()
       })
-    const row = new Setting(container)
-      .setName('Snippets file')
-      .setDesc('Tab or Enter expands a trigger. Leave the path blank to disable substitutions.')
+    })
+  }
+
+  /** Returns a cleanup for the nodes added beside the row. */
+  displaySnippets(row: Setting, container: HTMLElement) {
+    let section: HTMLElement | undefined
     const error = container.createDiv({ cls: 'opal-writing-error', attr: { role: 'alert' } })
     const field = new TextComponent(row.controlEl)
     field.inputEl.setAttribute('aria-label', 'Snippets file')
@@ -191,22 +189,26 @@ export class Writing {
       void this.reload()
     })
     edit.onClick(async () => {
-      const section = container.createDiv()
+      const panel = (section = container.createDiv())
       field.setDisabled(true)
       edit.setDisabled(true)
       error.empty()
       const close = () => {
-        section.remove()
+        panel.remove()
         field.setDisabled(false)
         edit.setDisabled(false)
         edit.buttonEl.focus()
       }
       try {
-        await editSnippets(section, this.plugin.app.vault, this.settings.snippetsPath, close)
+        await editSnippets(panel, this.plugin.app.vault, this.settings.snippetsPath, close)
       } catch {
         close()
         error.setText('Could not open the snippets file.')
       }
     })
+    return () => {
+      error.remove()
+      section?.remove()
+    }
   }
 }

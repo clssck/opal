@@ -131,11 +131,8 @@ export class Renderer {
 			overscan: options.overscan ?? 0.15,
 			settleMs: options.settleMs ?? 100,
 		};
-		// Absolute children need a positioned container; keep whatever the host stylesheet chose.
-		if (getComputedStyle(container).position === "static") container.style.position = "relative";
-		container.style.overflow = "hidden";
-		// A whiteboard is a bounded custom gesture surface: pan and pinch are handled by the editor.
-		container.style.touchAction = "none";
+		// The host stylesheet positions and clips the container and leaves touch gestures to the editor
+		// (`.oc-stage` in @opal/canvas-ui).
 		Object.assign(this.overlay.style, {
 			position: "absolute",
 			left: "0",
@@ -462,7 +459,7 @@ export class Renderer {
 		if (vp.x === this.vp.x && vp.y === this.vp.y && vp.zoom === this.vp.zoom) return;
 		this.vp = vp;
 		this.overlayDirty = true;
-		clearTimeout(this.settleTimer);
+		window.clearTimeout(this.settleTimer);
 		if (options.immediate) {
 			this.gesture = false;
 		} else {
@@ -504,7 +501,7 @@ export class Renderer {
 	}
 
 	private schedule(): void {
-		if (!this.rafId && !this.disposed) this.rafId = requestAnimationFrame(() => this.tick());
+		if (!this.rafId && !this.disposed) this.rafId = window.requestAnimationFrame(() => this.tick());
 	}
 
 	private idleDpr(): number {
@@ -699,9 +696,9 @@ export class Renderer {
 
 	dispose(): void {
 		this.disposed = true;
-		cancelAnimationFrame(this.rafId);
-		clearTimeout(this.settleTimer);
-		clearTimeout(this.fontPrefetchTimer);
+		window.cancelAnimationFrame(this.rafId);
+		window.clearTimeout(this.settleTimer);
+		window.clearTimeout(this.fontPrefetchTimer);
 		this.resizeObserver.disconnect();
 		this.offFont();
 		this.host?.dispose();

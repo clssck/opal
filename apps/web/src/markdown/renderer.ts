@@ -1,6 +1,6 @@
 import type { DvPage } from '@opal/core/dataview'
 import type { renderDiagram } from '@opal/diagrams'
-import DOMPurify from 'dompurify'
+import DOMPurify, { type Config } from 'dompurify'
 import katex from 'katex'
 import MarkdownIt, { type Token } from 'markdown-it'
 import footnote from 'markdown-it-footnote'
@@ -37,7 +37,7 @@ md.use(noteTasksPlugin)
 // Force external links to open safely in a new tab so a note can't navigate the
 // app away or leak a referrer. Internal links carry no href and are skipped.
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-  if (node instanceof HTMLAnchorElement && /^https?:/i.test(node.getAttribute('href') ?? '')) {
+  if (node.nodeName === 'A' && /^https?:/i.test(node.getAttribute('href') ?? '')) {
     node.setAttribute('target', '_blank')
     node.setAttribute('rel', 'noreferrer noopener')
   }
@@ -53,6 +53,15 @@ DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
     data.forceKeepAttr = true
   }
 })
+
+// Sanitize straight to nodes so callers never serialize and reparse the result.
+// DOMPurify returns null when markup parses without a <body> (e.g. <frameset>).
+export function sanitizeToFragment(html: string, config?: Config): DocumentFragment {
+  return (
+    DOMPurify.sanitize(html, { ...config, RETURN_DOM_FRAGMENT: true }) ??
+    document.createDocumentFragment()
+  )
+}
 
 export interface RenderDeps {
   markEmbed?: EmbedMarker
@@ -78,10 +87,10 @@ function parseDocument(
   return { tokens, env }
 }
 
-function renderParsed({ tokens, env }: ParsedDocument, interactive = false): string {
+function renderParsed({ tokens, env }: ParsedDocument, interactive = false): DocumentFragment {
   const html = md.renderer.render(tokens, md.options, env)
   // `eq`/`eqn` come from markdown-it-texmath; keep them so the math survives.
-  return DOMPurify.sanitize(html, {
+  return sanitizeToFragment(html, {
     ADD_TAGS: ['eq', 'eqn'],
     FORBID_ATTR: interactive ? [] : ['data-dv-mount', 'data-dv-task'],
   })
@@ -92,7 +101,7 @@ export function renderDocument(
   body: string,
   deps: RenderDeps,
   pages?: readonly DvPage[] | null,
-): string {
+): DocumentFragment {
   const parsed = parseDocument(body, deps, pages !== undefined)
   if (pages !== undefined)
     applyInlineDataview(collectInlineDataview(parsed.tokens), pages, deps.fromPath, deps.markEmbed)
@@ -111,7 +120,7 @@ export async function renderNoteDocument(
   markDataview?: DataviewMarker,
   markTask?: TaskMarker,
   noteTasks?: NoteTasks,
-): Promise<string> {
+): Promise<DocumentFragment> {
   const enabled = pages !== undefined
   const parsed = parseDocument(body, deps, enabled, noteTasks)
   const inline = enabled ? collectInlineDataview(parsed.tokens) : []

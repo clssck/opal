@@ -79,7 +79,6 @@ export function DialogCloseButton(props: ComponentProps<'button'>) {
 }
 
 const modals: HTMLDialogElement[] = []
-let previousOverflow = ''
 
 function tabbable(panel: HTMLElement) {
   return Array.from(
@@ -120,11 +119,8 @@ function DialogPanel(props: PanelProps) {
   onSettled(() => {
     const origin = document.activeElement
     overlayFocusTracker.enter()
-    if (!modals.length) {
-      previousOverflow = document.body.style.overflow
-      document.body.style.overflow = 'hidden'
-    }
     modals.push(modal)
+    document.body.classList.add('opal-modal-open')
     const current = () => modals.at(-1) === modal
     const initial = dialog.props.initialFocusEl?.()
     const input =
@@ -178,7 +174,7 @@ function DialogPanel(props: PanelProps) {
       // Removing the portal releases native modality. Calling close() would also
       // restore focus immediately, before a same-turn handoff can take ownership.
       const next = modals.at(-1)
-      if (!next) document.body.style.overflow = previousOverflow
+      if (!next) document.body.classList.remove('opal-modal-open')
       else if (wasTop) {
         queueMicrotask(() => {
           if (modals.at(-1) !== next) return

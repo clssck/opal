@@ -282,7 +282,7 @@ export const Settings: Component = () => {
       if (ev.pointerId !== pointerId) return
       nextBounds(ev)
       if (rafId !== undefined) return
-      rafId = requestAnimationFrame(() => {
+      rafId = window.requestAnimationFrame(() => {
         rafId = undefined
         if (resize) applyResize(pending)
         else el.style.transform = `translate(${pending.x - origin.x}px, ${pending.y - origin.y}px)`
@@ -297,9 +297,9 @@ export const Settings: Component = () => {
     }
     const stop = () => {
       stopGesture = undefined
-      if (rafId !== undefined) cancelAnimationFrame(rafId)
+      if (rafId !== undefined) window.cancelAnimationFrame(rafId)
       if (resize) applyResize(currentBounds)
-      else el.style.transform = 'none'
+      else el.style.removeProperty('transform')
       el.classList.remove(gestureClass)
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', finish)

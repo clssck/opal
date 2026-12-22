@@ -32,7 +32,6 @@ import type { TaskPlanner } from '@opal/core/planner'
 import { localDay, statusFor } from '@opal/core/planner/model'
 import { cellOffset } from '@opal/core/tables'
 import { parseTaskLine, statusToChar, taskFields, type TaskStatus } from '@opal/core/tasks'
-import DOMPurify from 'dompurify'
 import katex from 'katex'
 import {
   DATAVIEW_INFO_RE,
@@ -45,7 +44,12 @@ import {
 import { DataviewEmbeds } from '../dataview/embeds'
 import type { EmbedMarker } from '../dataview/render'
 import { DataviewTaskControls } from '../dataview/taskControls'
-import { hasInlineDataviewCandidate, renderDocument, stripComments } from '../markdown'
+import {
+  hasInlineDataviewCandidate,
+  renderDocument,
+  sanitizeToFragment,
+  stripComments,
+} from '../markdown'
 import { mountTaskQuery, TASKS_INFO_RE } from '../markdown/noteTasks'
 import { isTaskChipKey, taskChip, type TaskChipKey } from '../markdown/taskChips'
 import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from '../markdown/util'
@@ -343,7 +347,7 @@ class MathWidget extends WidgetType {
     const el = document.createElement(this.displayMode ? 'div' : 'span')
     el.className = this.displayMode ? 'cm-lp-math cm-lp-math-block' : 'cm-lp-math cm-lp-math-inline'
     if (this.calloutType) el.classList.add('cm-lp-callout', `cm-lp-callout-${this.calloutType}`)
-    el.innerHTML = katex.renderToString(this.tex, {
+    katex.render(this.tex, el, {
       throwOnError: false,
       displayMode: this.displayMode,
     })
@@ -448,7 +452,7 @@ class InlineDataviewWidget extends WidgetType {
           ? renderInlineExpression(field, pages, origin, markEmbed)
           : renderInlineField(field.key, field.value, field.hidden, pages, origin, markEmbed)
       if (html === previous) return false
-      span.innerHTML = DOMPurify.sanitize(html)
+      span.replaceChildren(sanitizeToFragment(html))
       previous = html
       return true
     })
@@ -462,7 +466,7 @@ class InlineDataviewWidget extends WidgetType {
   }
 }
 
-// A rendered GFM table. renderDocument() returns sanitized HTML identical to the
+// A rendered GFM table. renderDocument() returns sanitized nodes identical to the
 // reading view; the caret entering the table reveals the raw source (tableRender
 // skips it). fromPath, indexVersion, and the resolve index are part of the widget
 // identity so CM never reuses another note's DOM for the same table text, and so
@@ -498,8 +502,7 @@ class TableWidget extends WidgetType {
       images: new Map<string, string>(),
       lineOffset: 0,
     }
-    let html = renderDocument(this.src, deps)
-    div.innerHTML = html
+    div.append(renderDocument(this.src, deps))
     if (this.metadata !== undefined) {
       watchDataviewPages(
         div,
@@ -509,9 +512,12 @@ class TableWidget extends WidgetType {
         this.fromPath,
         (pages, markEmbed) => {
           const next = renderDocument(this.src, { ...deps, markEmbed }, pages)
-          if (next === html) return false
-          div.innerHTML = next
-          html = next
+          if (
+            next.childNodes.length === div.childNodes.length &&
+            Array.from(next.childNodes).every((node, i) => node.isEqualNode(div.childNodes[i]))
+          )
+            return false
+          div.replaceChildren(next)
           return true
         },
       )
@@ -531,7 +537,7 @@ class TableWidget extends WidgetType {
         const name = tag.getAttribute('data-tag')
         if (name) {
           setOverlay('search', true)
-          requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
             window.dispatchEvent(new CustomEvent('opal:search', { detail: { query: `#${name}` } }))
           })
         }
@@ -588,7 +594,7 @@ class FrontmatterTagsWidget extends WidgetType {
       pill.onclick = (e) => {
         e.preventDefault()
         setOverlay('search', true)
-        requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
           window.dispatchEvent(new CustomEvent('opal:search', { detail: { query: `#${name}` } }))
         })
       }
@@ -1649,14 +1655,12 @@ class DataviewWidget extends WidgetType {
       origin,
       (pages, markEmbed) => {
         const tasks = new DataviewTaskControls(!canWrite())
-        const html = DOMPurify.sanitize(
-          renderQuery(this.query, pages, origin, tasks.mark, markEmbed),
-        )
+        const html = renderQuery(this.query, pages, origin, tasks.mark, markEmbed)
         if (html === rendered) return false
         rendered = html
         const focused = sort ? focusedDataviewHeader(div)?.cellIndex : undefined
         const calendar = captureCalendarState(div)
-        div.innerHTML = html
+        div.replaceChildren(sanitizeToFragment(html))
         tasks.mount(div, canWrite, this.owner.groupId)
         mountCalendars(div, calendar)
         const table = div.querySelector<HTMLTableElement>('.dv-table-scroll > table.dv-table')

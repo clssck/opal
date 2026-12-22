@@ -1,4 +1,5 @@
 import { DateTime, type Duration, Settings } from 'luxon'
+import { linkSeparator } from '../markdownLines'
 import { parseTaskMeta, statusFromChar, statusToChar } from '../tasks'
 import type { DvListItem, DvPage, DvTaskResult } from './types'
 import { type DataObject, Link, type Literal, Values } from './vendor/data-model/value'
@@ -21,7 +22,7 @@ type Resolve = (link: Link) => Link
 
 export function inferOutlink(target: string, display?: string): Link {
   if (!target.includes('\\#')) return Link.infer(target, false, display)
-  const fragment = target.search(/(?<!\\)#/)
+  const fragment = linkSeparator(target, '#')
   if (fragment < 0) return Link.file(target.replaceAll('\\#', '#'), false, display)
   return Link.infer(target.slice(fragment), false, display).withPath(
     target.slice(0, fragment).replaceAll('\\#', '#'),

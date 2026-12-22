@@ -62,8 +62,9 @@ export function prepareDataviewEmbeds(app: App, root: HTMLElement, origin: strin
       image.src = app.vault.getResourcePath(file)
     } else if (file.extension.toLowerCase() === 'md') {
       anchor.dataset.revision = `${file.stat.mtime}:${file.stat.size}`
-      const wrapper = root.ownerDocument.createElement('span')
-      wrapper.className = 'opal-dataview-note-embed'
+      const wrapper = root.ownerDocument
+        .createDocumentFragment()
+        .createSpan('opal-dataview-note-embed')
       anchor.replaceWith(wrapper)
       wrapper.append(anchor)
       notes ??= []
@@ -91,9 +92,9 @@ export async function mountDataviewEmbeds(app: App, host: HTMLElement, notes: No
       const body = embeddedNoteText(text, anchor.dataset.target!)
       if (body) {
         // Text only: never invoke MarkdownRenderer, even for an apparently safe note.
-        const preview = host.ownerDocument.createElement('span')
-        preview.className = 'opal-dataview-embed-body'
-        preview.textContent = body
+        const preview = host.ownerDocument
+          .createDocumentFragment()
+          .createSpan({ cls: 'opal-dataview-embed-body', text: body })
         anchor.after(preview)
       }
     }

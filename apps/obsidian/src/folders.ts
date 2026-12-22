@@ -13,7 +13,7 @@ import {
   MarkdownView,
   Notice,
   type Plugin,
-  Setting,
+  type Setting,
   TFile,
   TFolder,
 } from 'obsidian'
@@ -188,15 +188,13 @@ export class NativeFolders {
     }
   }
 
-  displaySettings(container: HTMLElement) {
-    new Setting(container).setName('Folder notes & templates').setHeading()
-    const row = new Setting(container)
-      .setName('Template library and rules')
-      .setDesc('Choose where your templates live and which template new notes use in each folder.')
+  displaySettings(row: Setting) {
     const button = new ButtonComponent(row.controlEl)
       .setButtonText('Configure folder templates')
       .onClick(() => this.run('Could not configure templates.', (signal) => this.configure(signal)))
-    return (enabled: boolean) => button.setDisabled(!enabled)
+    return (enabled: boolean) => {
+      button.setDisabled(!enabled)
+    }
   }
 
   private registerCommands() {
@@ -282,8 +280,7 @@ export class NativeFolders {
   private async dialog<T>(signal: AbortSignal, open: (root: HTMLElement) => Promise<T>) {
     if (signal.aborted) return null
     const doc = activeDocument
-    const root = doc.createElement('div')
-    doc.body.append(root)
+    const root = doc.body.createDiv()
     const dismiss = () => root.querySelector<HTMLDialogElement>('dialog[open]')?.close()
     signal.addEventListener('abort', dismiss, { once: true })
     doc.defaultView?.addEventListener('pagehide', dismiss, { once: true })

@@ -1,4 +1,5 @@
-// @vitest-environment happy-dom
+// jsdom gives a standards-mode document like index.html; KaTeX refuses quirks mode.
+// @vitest-environment jsdom
 
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -146,6 +147,27 @@ describe('live preview', () => {
     editor.dispatch({ changes: { from: editor.state.doc.length, insert: ' more text' } })
     editor.dispatch({ changes: { from: 0, insert: 'x' } })
     check()
+  })
+
+  it('strips hostile markup from table and math widgets while keeping their content', () => {
+    tree.current = folder(['Home.md'])
+    const editor = mount(
+      [
+        '# Home',
+        '',
+        '| <img src=x onerror=alert(1)> | <a href="javascript:alert(1)">bad</a> |',
+        '| - | - |',
+        '| **safe** <script>alert(1)</script> | [[Home]] |',
+        '',
+        String.raw`$$\href{javascript:alert(1)}{x^2}$$`,
+      ].join('\n'),
+    )
+    const dom = editor.contentDOM
+    expect(dom.querySelector('script, [onerror], a[href^="javascript:"]')).toBeNull()
+    expect(dom.querySelector('.cm-lp-table th a')?.textContent).toBe('bad')
+    expect(dom.querySelector('.cm-lp-table td strong')?.textContent).toBe('safe')
+    expect(dom.querySelector('.cm-lp-table a.internal-link')?.textContent).toBe('Home')
+    expect(dom.querySelector('.cm-lp-math-block .katex')).not.toBeNull()
   })
 
   it('renders dataview fences by info string, fence length and termination', () => {

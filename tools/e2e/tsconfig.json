@@ -1,8 +1,16 @@
 {
-  "extends": "../../tsconfig.base.json",
+  // Page callbacks import live Web modules, so their sources need the Web compiler settings.
+  "extends": "../../apps/web/tsconfig.json",
   "compilerOptions": {
-    "types": ["node"],
-    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+    // `/src/*` is how the Vite page addresses them; `~/*` is the Web app's own alias.
+    "paths": { "/src/*": ["../../apps/web/src/*"], "~/*": ["../../apps/web/src/*"] },
+    "types": ["node", "vite/client"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "WebWorker"]
   },
-  "include": ["*.ts"]
+  "include": [
+    "*.ts",
+    "../../apps/web/src/**/*.d.ts",
+    // Installed for the Web app only, so `types` cannot resolve it from here.
+    "../../apps/web/node_modules/@types/wicg-file-system-access/index.d.ts"
+  ]
 }
