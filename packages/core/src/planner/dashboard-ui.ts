@@ -6,6 +6,11 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Checks the method, not the class: a pop-out's elements have their own constructors. */
+export function canFocus(element: Element | null): element is Element & HTMLOrSVGElement {
+  return element !== null && 'focus' in element && typeof element.focus === 'function'
+}
+
 // A planner may live in an Obsidian pop-out with its own document.
 export function controls(root: HTMLElement) {
   function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string) {

@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { controls } from './planner/dashboard-ui'
+import { canFocus, controls } from './planner/dashboard-ui'
 import { readTemplateSettings, templateFiles, type TemplateSettings } from './templates'
 
 function templateDialog(root: HTMLElement, title: string) {
@@ -27,7 +27,7 @@ function templateDialog(root: HTMLElement, title: string) {
 
   function show<T>(focus: HTMLElement, submission?: { label: string; read(): T | undefined }) {
     const doc = root.ownerDocument
-    const opener = doc.querySelector<HTMLElement | SVGElement>(':focus')
+    const opener = doc.activeElement
     let result: T | null = null
     // Keep compatibility with hosts whose browser predates Promise.withResolvers().
     return new Promise<T | null>((resolve) => {
@@ -48,7 +48,7 @@ function templateDialog(root: HTMLElement, title: string) {
         'close',
         () => {
           modal.remove()
-          if (doc.activeElement === doc.body && opener?.isConnected) {
+          if (doc.activeElement === doc.body && canFocus(opener) && opener.isConnected) {
             opener.focus({ preventScroll: true })
           }
           resolve(result)
