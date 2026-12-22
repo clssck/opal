@@ -29,7 +29,6 @@ import {
   Plugin,
   PluginSettingTab,
   Setting,
-  type SettingGroup,
   type TFile,
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
@@ -414,7 +413,7 @@ interface SettingsSection {
   items: {
     name: string
     desc: string
-    render: (row: Setting, group?: SettingGroup) => void | (() => void)
+    render: (row: Setting) => void | (() => void)
   }[]
 }
 
@@ -464,8 +463,8 @@ class OpalSettingsTab extends PluginSettingTab {
           {
             name: 'Snippets file',
             desc: 'Tab or Enter expands a trigger. Leave the path blank to disable substitutions.',
-            render: (row, group) =>
-              this.writing.displaySnippets(row, group?.listEl ?? this.containerEl),
+            render: (row) =>
+              this.writing.displaySnippets(row, row.settingEl.parentElement ?? this.containerEl),
           },
         ],
       },

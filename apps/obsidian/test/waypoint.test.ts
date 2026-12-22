@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { folderHome, projectHome } from '@opal/core/project'
 import { getWaypointFlag, WAYPOINT_BEGIN, WAYPOINT_END } from '@opal/core/waypoint'
-import { afterAll, beforeAll, expect, test, vi } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'bun:test'
 import type { Editor, Plugin, TFile } from 'obsidian'
 import { NativeWaypoint } from '../src/waypoint'
 
@@ -50,6 +50,12 @@ type Entry = Folder | Note
 type VaultEvent = 'create' | 'rename' | 'modify' | 'delete'
 type WorkspaceEvent = 'layout-change' | 'editor-change'
 
+const started = new Set<VaultFixture>()
+afterEach(() => {
+  for (const vault of started) vault.stop()
+  started.clear()
+})
+
 class VaultFixture {
   readonly root = new Folder('/')
   readonly entries = new Map<string, Entry>([['/', this.root]])
@@ -82,7 +88,12 @@ class VaultFixture {
   beforeWrite?: (file: Note) => Promise<void> | void
   beforeRead?: (file: Note) => Promise<void> | void
 
+  stop() {
+    for (const cleanup of this.cleanup.splice(0).reverse()) cleanup()
+  }
+
   start(enabled = true) {
+    started.add(this)
     const host = new NativeWaypoint(
       {
         app: {
@@ -495,7 +506,7 @@ test('disabling or unloading while the config is being read discards it', async 
     const host = vault.start()
     const pending = host.markerReady
     if (stop === 'disable') host.setEnabled(false)
-    else vault.cleanup.forEach((cleanup) => cleanup())
+    else vault.stop()
     gate.resolve()
     await pending
     for (let turn = 0; turn < 50; turn++) await Promise.resolve()
@@ -565,7 +576,7 @@ test('native waypoint honors external ownership and disabling during an atomic w
   expect(home.text).toContain('[[Note|Note]]')
   expect(await host.update(home.asFile())).toBe(false)
   expect(vault.writes).toEqual([home.path])
-  vault.cleanup.forEach((cleanup) => cleanup())
+  vault.stop()
   vault.note('Later.md')
   await host.rebuild()
   expect(home.text).not.toContain('Later')

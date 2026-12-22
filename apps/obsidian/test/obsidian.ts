@@ -250,8 +250,11 @@ function chain(): unknown {
 
 export class Setting {
   readonly controlEl = new El()
+  readonly settingEl: { parentElement: El | null }
   private title = ''
-  constructor(_container?: unknown) {}
+  constructor(container?: El) {
+    this.settingEl = { parentElement: container ?? null }
+  }
   setName(name: string) {
     this.title = name
     return this

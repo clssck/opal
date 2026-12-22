@@ -2,7 +2,7 @@
 import { modules, type ModuleId } from '@opal/core/modules'
 import { TaskPlanner } from '@opal/core/planner'
 import * as web from '@solidjs/web'
-import { afterAll, beforeEach, expect, mock, spyOn, test, vi } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test, vi } from 'bun:test'
 import * as host from './obsidian'
 
 // Every test file that loads the plugin source must share this one host object.
@@ -112,10 +112,15 @@ function fixture() {
 }
 
 type Plugin = InstanceType<typeof OpalPlugin> & host.Plugin
+const loaded: Plugin[] = []
+afterEach(() => {
+  for (const plugin of loaded.splice(0)) plugin.disable()
+})
 
 async function load(saved?: unknown) {
   const f = fixture()
   const plugin = new OpalPlugin(f.app as never, {} as never) as Plugin
+  loaded.push(plugin)
   plugin.stored = saved
   await plugin.onload()
   for (const ready of f.layoutReady) ready()
