@@ -72,7 +72,6 @@
 .ex-row.active {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text);
-  box-shadow: inset 2px 0 color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
 .ex-row.dragging {
