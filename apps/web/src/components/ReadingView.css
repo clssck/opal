@@ -160,7 +160,7 @@
   list-style: none;
 }
 .markdown .dv-task-source {
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: 0.9em;
 }
 .markdown .dv-empty {
@@ -292,8 +292,7 @@
 }
 .markdown .task-list-item[data-task-status='cancelled'] > .task-text {
   text-decoration: line-through;
-  color: var(--text-faint);
-  opacity: 0.8;
+  color: var(--text-muted);
 }
 .markdown .task-list-item.is-overdue > .task-text,
 .markdown .task-list-item.is-overdue .task-due {
@@ -527,6 +526,6 @@
   text-decoration: none;
 }
 .markdown .toc-empty {
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-style: italic;
 }

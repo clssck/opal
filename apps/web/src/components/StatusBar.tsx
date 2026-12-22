@@ -1,5 +1,6 @@
+import { isToolbarKey, toolbarIndex } from '@opal/core/toolbar-navigation'
 import { BookOpen, Code, PenLine } from '~/icons/lucide'
-import { type Component, Show } from 'solid-js'
+import { type Component, createSignal, Show } from 'solid-js'
 import { activeDocument, setMode, state, type ViewMode } from '../store'
 import { createDebouncedDocument } from './debouncedDocument'
 import './StatusBar.css'
@@ -24,6 +25,7 @@ function saveLabel(): string {
 
 export const StatusBar: Component = () => {
   const { path, content } = createDebouncedDocument()
+  const [focusedMode, setFocusedMode] = createSignal<ViewMode | null>(null)
   return (
     <footer class='statusbar'>
       <div class='sb-section'>
@@ -56,11 +58,21 @@ export const StatusBar: Component = () => {
           </span>
           <Show when={path()}>
             <div class='sb-modes' role='toolbar' aria-label='View mode'>
-              {MODES.map(({ id, label, icon: Icon }) => (
+              {MODES.map(({ id, label, icon: Icon }, index) => (
                 <button
                   type='button'
                   class={['sb-mode', { active: state.mode === id }]}
                   title={`${label} view`}
+                  tabindex={(focusedMode() ?? state.mode) === id ? 0 : -1}
+                  onFocus={() => setFocusedMode(id)}
+                  onBlur={() => setFocusedMode(null)}
+                  onKeyDown={(event) => {
+                    if (!isToolbarKey(event)) return
+                    const next = toolbarIndex(event.key, index, MODES.length)
+                    if (next < 0) return
+                    event.preventDefault()
+                    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+                  }}
                   aria-pressed={state.mode === id ? 'true' : 'false'}
                   onClick={() => setMode(id)}
                 >
