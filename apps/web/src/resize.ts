@@ -1,16 +1,10 @@
-// Pure geometry for the shell's sidebar resize separators — no DOM, no store.
-// AppShell wires these into both pointer drags and keyboard-operable separators;
-// the store's clampLeft/clampRight apply the same bounds when it persists. Kept
-// here so the direction/clamp math is unit-testable and reusable by the pending
-// split-pane work without reaching into store internals.
+// Shared geometry for pointer drags, keyboard separators and saved sidebar widths.
 
 export interface ResizeBounds {
   readonly min: number
   readonly max: number
 }
 
-// Mirror store.ts clampLeft / clampRight. The pending store cutover should fold
-// these into a single source of truth shared by the store and the shell.
 export const LEFT_BOUNDS: ResizeBounds = { min: 180, max: 520 }
 export const RIGHT_BOUNDS: ResizeBounds = { min: 220, max: 560 }
 

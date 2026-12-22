@@ -75,7 +75,8 @@ import { resolveLink } from './metadata/resolve'
 import type { IndexProgress } from './metadata/types'
 import { activeEditor } from './plugins/editor'
 import type { InstalledServiceWorkerUpdate } from './pwa/runtime'
-import { dockedSidebars } from './responsive'
+import { clampWidth, LEFT_BOUNDS, RIGHT_BOUNDS } from './resize'
+import { dockedSidebars, sidebarBounds } from './responsive'
 import {
   DEFAULT_SETTINGS,
   type OpalSettings,
@@ -1790,6 +1791,7 @@ async function restoreWorkspace(next: VaultAdapter, generation: number): Promise
   }
   const session = restored ?? createEmptyVaultSession(next.vaultId)
   const preferences = session.preferences
+  if (!preferences.sidebar.rightOpenExplicit) preferences.sidebar.rightOpen = false
   createPlanner(next, generation, preferences.planner)
   updateWorkspace({
     session,
@@ -3479,6 +3481,7 @@ function toggleSidebar(side: 'left' | 'right'): void {
   const preferred = session?.preferences.sidebar ?? DEFAULT_VAULT_SESSION_PREFERENCES.sidebar
   const opening = !ui[side] && ui.drawer !== side
   const sidebar = { ...preferred, [`${side}Open`]: opening }
+  if (side === 'right') sidebar.rightOpenExplicit = true
   const docked = dockedSidebars(window.innerWidth, sidebar)
   const temporary = ui.drawer === side || (opening && !docked[side])
   const drawer = temporary && opening ? side : null
@@ -3503,16 +3506,22 @@ export function toggleRight(): void {
 }
 
 export function setSidebarWidthVar(side: 'left' | 'right', px: number): number {
-  const clamped = side === 'left' ? clampLeft(px) : clampRight(px)
+  const other = side === 'left' ? 'right' : 'left'
+  const otherWidth = workspace.ui[other] ? workspace[`${other}Width`] : 0
+  const bounds = workspace.ui[side]
+    ? sidebarBounds(side, window.innerWidth, otherWidth)
+    : side === 'left'
+      ? LEFT_BOUNDS
+      : RIGHT_BOUNDS
+  const clamped = clampWidth(px, bounds)
   const varName = side === 'left' ? '--sidebar-w' : '--right-w'
   document.documentElement.style.setProperty(varName, `${clamped}px`)
   return clamped
 }
 
 export function setLeftWidth(px: number): void {
-  const clamped = clampLeft(px)
+  const clamped = setSidebarWidthVar('left', px)
   updateWorkspace({ leftWidth: clamped })
-  document.documentElement.style.setProperty('--sidebar-w', `${clamped}px`)
   updateSessionPreferences((preferences) => ({
     ...preferences,
     sidebar: { ...preferences.sidebar, leftWidth: clamped },
@@ -3526,9 +3535,8 @@ export function setLeftWidth(px: number): void {
 }
 
 export function setRightWidth(px: number): void {
-  const clamped = clampRight(px)
+  const clamped = setSidebarWidthVar('right', px)
   updateWorkspace({ rightWidth: clamped })
-  document.documentElement.style.setProperty('--right-w', `${clamped}px`)
   updateSessionPreferences((preferences) => ({
     ...preferences,
     sidebar: { ...preferences.sidebar, rightWidth: clamped },
@@ -4853,20 +4861,12 @@ function saveMode(mode: ViewMode): void {
   }
 }
 
-function clampLeft(px: number): number {
-  return Math.max(180, Math.min(520, Math.round(px)))
-}
-
-function clampRight(px: number): number {
-  return Math.max(220, Math.min(560, Math.round(px)))
-}
-
 function loadLeftWidth(): number {
   const v = parseInt(readLocalStorage(LEFT_WIDTH_KEY) ?? '', 10)
-  return clampLeft(Number.isNaN(v) ? 280 : v)
+  return clampWidth(Number.isNaN(v) ? 280 : v, LEFT_BOUNDS)
 }
 
 function loadRightWidth(): number {
   const v = parseInt(readLocalStorage(RIGHT_WIDTH_KEY) ?? '', 10)
-  return clampRight(Number.isNaN(v) ? 320 : v)
+  return clampWidth(Number.isNaN(v) ? 320 : v, RIGHT_BOUNDS)
 }

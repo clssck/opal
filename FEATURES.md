@@ -19,7 +19,7 @@ Each module starts enabled. Switch modules independently in Web Settings or Obsi
 
 ### Shortcuts shared by both apps
 
-- **Focus** shows Today, Upcoming, Overdue and Unplanned tasks. Choose a group, open a source line or complete a task without leaving the note. In Web, the right sidebar starts collapsed for new vaults. Open it with **Ctrl/⌘+Shift+B** to see **Focus → Today**. In Obsidian, enable Tasks & Calendar first, then use the target ribbon button or **Open Focus** command.
+- **Focus** shows Today, Upcoming, Overdue and Unplanned tasks. Choose a group, open a source line or complete a task without leaving the note. In Web, the right sidebar starts collapsed. Open it with **Ctrl/⌘+Shift+B** to see **Focus → Today**. Web remembers whether you leave the panel docked for each vault. In Obsidian, enable Tasks & Calendar first, then use the target ribbon button or **Open Focus** command.
 - **Edit task at cursor** and **Toggle task status at cursor** work on a task line in Source or Live Preview, not inside a code example. Toggle follows the configured status cycle.
 - **Open or create the current folder note** uses the folder’s namesake note, then `index.md` if present. At the vault root it uses `index.md`.
 

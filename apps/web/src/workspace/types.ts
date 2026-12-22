@@ -88,6 +88,8 @@ export interface VaultSessionPreferences {
   sidebar: {
     leftOpen: boolean
     rightOpen: boolean
+    /** Older sessions wrote rightOpen=true even when the sidebar was never toggled. */
+    rightOpenExplicit?: true
     leftWidth: number
     rightWidth: number
   }
@@ -229,6 +231,7 @@ const VaultSessionPreferencesSchema = v.object({
   sidebar: v.object({
     leftOpen: v.boolean(),
     rightOpen: v.boolean(),
+    rightOpenExplicit: v.optional(v.literal(true)),
     leftWidth: v.pipe(v.number(), v.finite(), v.minValue(180), v.maxValue(520)),
     rightWidth: v.pipe(v.number(), v.finite(), v.minValue(220), v.maxValue(560)),
   }),

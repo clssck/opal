@@ -8,8 +8,8 @@ import {
   Show,
 } from 'solid-js'
 import { warmShellChunks } from '../prefetch'
-import { LEFT_BOUNDS, pointerWidth, RESIZE_STEP, RIGHT_BOUNDS, widthFromKey } from '../resize'
-import { NARROW_MAX } from '../responsive'
+import { pointerWidth, RESIZE_STEP, widthFromKey } from '../resize'
+import { NARROW_MAX, sidebarBounds } from '../responsive'
 import {
   dismissNotice,
   getTaskPlanner,
@@ -69,7 +69,12 @@ export const AppShell: Component = () => {
   const [leftPx, setLeftPx] = createSignal(() => state.leftWidth)
   const [rightPx, setRightPx] = createSignal(() => state.rightWidth)
 
-  const [narrow, setNarrow] = createSignal(window.innerWidth <= NARROW_MAX)
+  const [width, setWidth] = createSignal(window.innerWidth)
+  const narrow = () => width() <= NARROW_MAX
+  const limits = (side: 'left' | 'right') => {
+    const other = side === 'left' ? 'right' : 'left'
+    return sidebarBounds(side, width(), state.ui[other] ? state[`${other}Width`] : 0)
+  }
   const closeDrawer = () => {
     if (state.ui.drawer === 'left') toggleLeft()
     else if (state.ui.drawer === 'right') toggleRight()
@@ -94,7 +99,7 @@ export const AppShell: Component = () => {
     warmShellChunks()
 
     const syncLayout = () => {
-      setNarrow(window.innerWidth <= NARROW_MAX)
+      setWidth(window.innerWidth)
       syncSidebarVisibilityForViewport()
     }
     syncLayout()
@@ -114,7 +119,7 @@ export const AppShell: Component = () => {
     const rect = bodyEl?.getBoundingClientRect()
     if (!rect) return
     e.preventDefault()
-    const bounds = side === 'left' ? LEFT_BOUNDS : RIGHT_BOUNDS
+    const bounds = limits(side)
 
     let pendingPx = side === 'left' ? state.leftWidth : state.rightWidth
     let didMove = false
@@ -135,8 +140,13 @@ export const AppShell: Component = () => {
         cancelAnimationFrame(rafId)
         rafId = undefined
       }
-      if (side === 'left') setLeftWidth(pendingPx)
-      else setRightWidth(pendingPx)
+      if (side === 'left') {
+        setLeftWidth(pendingPx)
+        setLeftPx(state.leftWidth)
+      } else {
+        setRightWidth(pendingPx)
+        setRightPx(state.rightWidth)
+      }
       shellEl?.classList.remove('is-resizing')
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
@@ -183,7 +193,7 @@ export const AppShell: Component = () => {
     }
   }
   const onSeparatorKey = (e: KeyboardEvent, side: 'left' | 'right') => {
-    const bounds = side === 'left' ? LEFT_BOUNDS : RIGHT_BOUNDS
+    const bounds = limits(side)
     const current = side === 'left' ? leftPx() : rightPx()
     const next = widthFromKey(e.key, side, current, RESIZE_STEP, bounds)
     if (next === null) return
@@ -218,8 +228,8 @@ export const AppShell: Component = () => {
             aria-label='Resize file explorer'
             aria-controls='opal-left-panel'
             aria-valuenow={leftPx()}
-            aria-valuemin={LEFT_BOUNDS.min}
-            aria-valuemax={LEFT_BOUNDS.max}
+            aria-valuemin={limits('left').min}
+            aria-valuemax={limits('left').max}
             tabindex={0}
             onPointerDown={(e) => startResize(e, 'left')}
             onKeyDown={(e) => onSeparatorKey(e, 'left')}
@@ -239,8 +249,8 @@ export const AppShell: Component = () => {
             aria-label='Resize right sidebar'
             aria-controls='opal-right-panel'
             aria-valuenow={rightPx()}
-            aria-valuemin={RIGHT_BOUNDS.min}
-            aria-valuemax={RIGHT_BOUNDS.max}
+            aria-valuemin={limits('right').min}
+            aria-valuemax={limits('right').max}
             tabindex={0}
             onPointerDown={(e) => startResize(e, 'right')}
             onKeyDown={(e) => onSeparatorKey(e, 'right')}

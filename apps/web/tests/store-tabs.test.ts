@@ -2786,6 +2786,44 @@ describe('persisted workspace continuity store', () => {
     persistence.saveError = null
   })
 
+  it('collapses the old always-open default once, then remembers intentional opens', async () => {
+    const vaultId = 'legacy-sidebar'
+    const legacy = createEmptyVaultSession(vaultId)
+    legacy.preferences.sidebar.rightOpen = true
+    persistence.sessions.set(vaultId, legacy)
+    await emptyVault(vaultId)
+    expect(state.ui.right).toBe(false)
+    toggleRight()
+    expect(state.ui).toMatchObject({ right: true, rightTab: 'focus' })
+    await flushSessionPersistence()
+    await emptyVault('other-sidebar')
+    await emptyVault(vaultId)
+    expect(state.ui).toMatchObject({ right: true, rightTab: 'focus' })
+  })
+
+  it('limits either separator before it would collapse a docked panel', async () => {
+    const initial = window.innerWidth
+    try {
+      window.innerWidth = 900
+      await emptyVault('resize-docked')
+      setLeftWidth(520)
+      expect(state.leftWidth).toBe(415)
+      expect(state.ui.left).toBe(true)
+      setLeftWidth(280)
+      window.innerWidth = 1224
+      syncSidebarVisibilityForViewport()
+      toggleRight()
+      setRightWidth(560)
+      expect(state.rightWidth).toBe(454)
+      expect(state.ui).toMatchObject({ left: true, right: true, drawer: null })
+      setRightWidth(320)
+      expect(state.rightWidth).toBe(320)
+    } finally {
+      window.innerWidth = initial
+      syncSidebarVisibilityForViewport()
+    }
+  })
+
   it('opens Today by default and keeps transient drawers out of the saved layout', async () => {
     await emptyVault('today-panel')
     expect(state.ui).toMatchObject({ left: true, right: false, drawer: null })
