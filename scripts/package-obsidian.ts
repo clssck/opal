@@ -25,6 +25,8 @@ const inputs = [
   'manifest.json',
   'package.json',
   'packages',
+  ':(exclude)packages/dom/browser.ts',
+  ':(exclude)packages/dom/src/browserAssets.ts',
   'tools/asset-pipeline/src/data-pack/LICENSE',
   'tsconfig.base.json',
   'tsconfig.json',
@@ -36,6 +38,21 @@ await $`tar -xf ${archive} -C ${out}`
 await unlink(archive)
 await Bun.write(resolve(out, 'SOURCE_REVISION'), `${revision}\n`)
 
+// The standalone site isn't part of a plugin source distribution. Exercise
+// Obsidian's DOM entry in Bun against the same host helpers as the plugin.
+const domManifest = Bun.file(resolve(out, 'packages/dom/package.json'))
+const dom = await domManifest.json()
+dom.exports['.'] = dom.exports['.']['opal-embedded']
+dom.exports['./assets'] = {
+  bun: './test/assets.ts',
+  default: dom.exports['./assets']['opal-embedded'],
+}
+await Bun.write(domManifest, JSON.stringify(dom, null, 2) + '\n')
+const domConfig = Bun.file(resolve(out, 'packages/dom/tsconfig.json'))
+const options = await domConfig.json()
+options.include = ['src', 'test']
+await Bun.write(domConfig, JSON.stringify(options, null, 2) + '\n')
+
 const manifest = Bun.file(resolve(out, 'package.json'))
 const pkg = await manifest.json()
 pkg.workspaces = [
@@ -46,7 +63,7 @@ pkg.scripts = {
   build: 'bun run build:obsidian',
   'build:obsidian': pkg.scripts['build:obsidian'],
   typecheck: pkg.scripts.typecheck,
-  test: pkg.scripts['test:shared'],
+  test: 'bun test --preload ./packages/canvas/ui/test/obsidianWindow.ts',
   lint: pkg.scripts.lint,
   check: pkg.scripts.check,
 }
@@ -59,4 +76,6 @@ ts.references = ts.references.filter(
 await Bun.write(config, JSON.stringify(ts, null, 2) + '\n')
 // Prune the Web and tooling dependency graph without upgrading shared versions.
 await $`bun install --lockfile-only --ignore-scripts`.cwd(out)
-await $`bun fmt --no-config package.json tsconfig.json`.cwd(out)
+await $`bun fmt --no-config package.json tsconfig.json packages/dom/package.json packages/dom/tsconfig.json`.cwd(
+  out,
+)
