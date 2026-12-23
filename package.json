@@ -18,7 +18,7 @@
     "build": "bun run build:obsidian",
     "build:obsidian": "bun run --cwd apps/obsidian build",
     "typecheck": "bun check --no-script -b",
-    "test": "bun test",
+    "test": "bun test --preload ./packages/canvas/ui/test/obsidianWindow.ts",
     "lint": "bun lint --no-script",
     "check": "bun run typecheck && bun run lint && bun fmt --check"
   },
