@@ -20,6 +20,7 @@ interface FailureHooks {
   remove?: (path: string) => void
   beforeCreate?: (path: string) => void
   beforeCreateAsync?: (path: string) => Promise<void>
+  beforeGetFile?: (path: string) => Promise<void>
 }
 
 export class MemoryFileSystem {
@@ -234,6 +235,7 @@ class MemoryFileHandle {
   }
 
   async getFile(): Promise<File> {
+    await this.fs.failures.beforeGetFile?.(this.fs.pathOf(this.node))
     const file = new File([this.node.data], this.node.name, { lastModified: this.node.mtime })
     if (this.fs.forbidArrayBuffer) {
       Object.defineProperty(file, 'arrayBuffer', {

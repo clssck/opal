@@ -11,10 +11,15 @@ vi.mock('idb-keyval', () => ({
   },
 }))
 
-import { HandleAdapter, supportsNativeFileMove } from '../src/vault/handleAdapter'
+import { digestText } from '../src/vault/digest'
+import {
+  HandleAdapter,
+  MOVE_MANIFEST_LIMITS,
+  supportsNativeFileMove,
+} from '../src/vault/handleAdapter'
 import { loadMoveJournals } from '../src/vault/persist'
 import { resolveFile } from '../src/vault/walk'
-import { MemoryFileSystem } from './fixtures/filesystem'
+import { MemoryFileSystem, type MemoryTree } from './fixtures/filesystem'
 
 beforeEach(() => storage.clear())
 
@@ -317,6 +322,114 @@ describe('staged verified move', () => {
       }),
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(fs.text('source.md')).toBe('safe')
+  })
+})
+
+describe('bounded move recovery inspection', () => {
+  it('inspects source, destination, and stage serially while preserving matching evidence', async () => {
+    const fs = new MemoryFileSystem({
+      Source: { 'note.md': 'safe' },
+      Archive: { Moved: { 'note.md': 'safe' } },
+      '.opal-moves': { move: { payload: { 'note.md': 'safe' } } },
+    })
+    const vault = adapter(fs)
+    const source = await vault.stat('Source/note.md')
+    if (!source) throw new Error('expected source stat')
+    const journal: MoveJournalV1 = {
+      version: 1,
+      id: 'move',
+      vaultId: 'vault-fsa',
+      vaultKind: 'fsa',
+      from: 'Source',
+      to: 'Archive/Moved',
+      stagePath: '.opal-moves/move/payload',
+      mode: 'staged',
+      phase: 'committing',
+      manifest: {
+        sourceKind: 'folder',
+        directories: [''],
+        files: [
+          {
+            path: 'note.md',
+            size: 4,
+            mtimeMs: source.mtimeMs,
+            digest: digestText('safe'),
+          },
+        ],
+        bytes: 4,
+      },
+      createdAt: 1,
+    }
+    let activeReads = 0
+    let maximumActiveReads = 0
+    fs.failures.beforeGetFile = async () => {
+      activeReads++
+      maximumActiveReads = Math.max(maximumActiveReads, activeReads)
+      await Promise.resolve()
+      activeReads--
+    }
+
+    await expect(vault.inspectMoveRecovery(journal)).resolves.toEqual({
+      source: 'matches',
+      destination: 'matches',
+      stage: 'matches',
+    })
+    expect(maximumActiveReads).toBe(1)
+  })
+
+  it('rejects an over-depth recovery tree before hashing its deepest file', async () => {
+    let nested: MemoryTree = { 'note.md': 'safe' }
+    for (let depth = 0; depth <= MOVE_MANIFEST_LIMITS.maxDepth; depth++) {
+      nested = { [`level-${depth}`]: nested }
+    }
+    const fs = new MemoryFileSystem({ Source: nested })
+    const journal: MoveJournalV1 = {
+      version: 1,
+      id: 'deep',
+      vaultId: 'vault-fsa',
+      vaultKind: 'fsa',
+      from: 'Source',
+      to: 'Destination',
+      stagePath: '.opal-moves/deep/payload',
+      mode: 'staged',
+      phase: 'staging',
+      manifest: { sourceKind: 'folder', directories: [''], files: [], bytes: 0 },
+      createdAt: 1,
+    }
+
+    await expect(adapter(fs).inspectMoveRecovery(journal)).rejects.toThrow(/path depth limit/)
+  })
+
+  it('rejects an oversized persisted manifest before inspecting recovery paths', async () => {
+    const journal: MoveJournalV1 = {
+      version: 1,
+      id: 'oversized',
+      vaultId: 'vault-fsa',
+      vaultKind: 'fsa',
+      from: 'missing-source',
+      to: 'missing-destination',
+      stagePath: '.opal-moves/oversized/payload',
+      mode: 'staged',
+      phase: 'staging',
+      manifest: {
+        sourceKind: 'file',
+        directories: [],
+        files: [
+          {
+            path: '',
+            size: MOVE_MANIFEST_LIMITS.maxBytes + 1,
+            mtimeMs: 1,
+            digest: 'untrusted',
+          },
+        ],
+        bytes: MOVE_MANIFEST_LIMITS.maxBytes + 1,
+      },
+      createdAt: 1,
+    }
+
+    await expect(adapter(new MemoryFileSystem()).inspectMoveRecovery(journal)).rejects.toThrow(
+      /aggregate byte limit/,
+    )
   })
 })
 

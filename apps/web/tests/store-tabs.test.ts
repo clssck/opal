@@ -10,6 +10,7 @@ import { openableFilesForTree, resolveIndexForTree } from '../src/tree'
 import type { FileStat } from '../src/types'
 import {
   ConflictError,
+  MoveManifestLimitError,
   type BinaryWriteData,
   type DiscoveryEvent,
   type MoveJournalV1,
@@ -135,7 +136,7 @@ vi.mock('../src/vault/ownership', () => ({
   createVaultOwnership: (
     _vaultId: string,
     hooks: {
-      onAcquire(): Promise<void>
+      onAcquire(signal: AbortSignal): Promise<void>
       onRelease(): Promise<void>
       onChange?(active: boolean): void
     },
@@ -149,7 +150,7 @@ vi.mock('../src/vault/ownership', () => ({
       const run = (async () => {
         await ownershipTest.gate?.promise
         holding = true
-        await hooks.onAcquire()
+        await hooks.onAcquire(new AbortController().signal)
         active = true
         hooks.onChange?.(true)
       })()
@@ -301,6 +302,7 @@ import {
   flushSessionPersistence,
   installUnsavedChangesGuard,
   forgetVaultOnThisDevice,
+  cancelMove,
   freezeEditorMutations,
   getMetadata,
   getTaskPlanner,
@@ -384,6 +386,7 @@ class TestVault implements VaultAdapter {
     stage: 'missing',
   }
   recoverResult: MoveRecoveryAction = 'clear'
+  inspectionError: Error | null = null
   probeError: Error | null = null
 
   readonly kind: VaultKind
@@ -532,7 +535,12 @@ class TestVault implements VaultAdapter {
     this.moveGate = null
   }
 
-  async inspectMoveRecovery(): Promise<MoveRecoveryEvidence> {
+  async inspectMoveRecovery(
+    _journal: MoveJournalV1,
+    signal?: AbortSignal,
+  ): Promise<MoveRecoveryEvidence> {
+    signal?.throwIfAborted()
+    if (this.inspectionError) throw this.inspectionError
     return this.recoveryEvidence
   }
 
@@ -2643,6 +2651,34 @@ describe('persisted workspace continuity store', () => {
     adapter.probeError = null
     await renameEntry('old.md', 'new.md')
     expect(activePath()).toBe('new.md')
+  })
+
+  it('offers recovery after the user cancels a move that left staged files', async () => {
+    const adapter = await emptyVault('cancelled-move')
+    adapter.files.set('old.md', { content: 'disk', stat: statFor('disk', 1) })
+    persistence.journals = [completedMoveJournal(adapter.vaultId, 'old.md', 'new.md')]
+    adapter.recoveryEvidence = { source: 'matches', destination: 'missing', stage: 'matches' }
+    adapter.deferMove()
+    const moving = renameEntry('old.md', 'new.md')
+    await adapter.moveStarted
+    cancelMove()
+    adapter.rejectMove(new DOMException('Move cancelled', 'AbortError'))
+    await moving
+
+    expect(state.move.phase).toBe('needs-recovery')
+    expect(state.move.recoveries).toHaveLength(1)
+  })
+
+  it('opens the vault and leaves a move for the user when startup cannot verify it', async () => {
+    const adapter = new TestVault('startup-unverifiable-move')
+    adapter.inspectionError = new MoveManifestLimitError('Move manifest exceeds the file limit.')
+    persistence.journals = [completedMoveJournal(adapter.vaultId, 'source.md', 'destination.md')]
+
+    await openVault(adapter)
+
+    expect(state.move.phase).toBe('needs-recovery')
+    expect(state.move.recoveries[0]?.evidence.source).toBe('unknown')
+    expect(persistence.journals).toHaveLength(1)
   })
 
   it('keeps the workspace and journal when startup recovery finds changed evidence', async () => {
