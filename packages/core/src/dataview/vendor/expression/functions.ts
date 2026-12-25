@@ -1,6 +1,7 @@
 /** Default function implementations for the expression evaluator. */
 
 import { DateTime } from 'luxon'
+import { isSafeRegex } from '../../../regexSafety'
 import { type LiteralType, Link, type Literal, Values, Widgets } from '../data-model/value'
 import { currentLocale } from '../util/locale'
 import type { LiteralReprAll, LiteralTypeOrAll } from './binaryop'
@@ -16,6 +17,41 @@ import { dictionary } from '../util/dictionary'
  * invalid number/type of arguments are passed.
  */
 export type FunctionImpl = (context: Context, ...rest: Literal[]) => Literal
+
+const MAX_REGEX_PATTERN_LENGTH = 500
+const MAX_REGEX_INPUT_LENGTH = 10_000
+
+interface CheckedRegexOptions {
+  flags?: string
+  matchEntire?: boolean
+  invalidMessage?: string
+}
+
+function checkedRegex(
+  pattern: string,
+  input: string,
+  { flags = '', matchEntire = false, invalidMessage }: CheckedRegexOptions = {},
+): RegExp {
+  if (pattern.length > MAX_REGEX_PATTERN_LENGTH)
+    throw Error(`Regular expression is too long (maximum ${MAX_REGEX_PATTERN_LENGTH} characters)`)
+
+  const source =
+    matchEntire && !pattern.startsWith('^') && !pattern.endsWith('$') ? `^${pattern}$` : pattern
+  let regex: RegExp
+  try {
+    regex = new RegExp(source, flags)
+  } catch (error) {
+    if (invalidMessage) throw Error(invalidMessage)
+    throw error
+  }
+
+  if (!isSafeRegex(source)) throw Error('Unsafe or unsupported regular expression')
+  if (input.length > MAX_REGEX_INPUT_LENGTH)
+    throw Error(
+      `Regular expression input is too long (maximum ${MAX_REGEX_INPUT_LENGTH} characters)`,
+    )
+  return regex
+}
 
 /** A function variant used in the function builder which holds the argument types. */
 interface FunctionVariant {
@@ -576,17 +612,18 @@ export namespace DefaultFunctions {
     .build()
 
   export const regextest = new FunctionBuilder('regextest')
-    .add2('string', 'string', (pattern: string, field: string) => RegExp(pattern).test(field))
+    .add2('string', 'string', (pattern: string, field: string) =>
+      checkedRegex(pattern, field).test(field),
+    )
     .add2('null', '*', (_n, _a) => false)
     .add2('*', 'null', (_a, _n) => false)
     .vectorize(2, [0, 1])
     .build()
 
   export const regexmatch = new FunctionBuilder('regexmatch')
-    .add2('string', 'string', (pattern: string, field: string) => {
-      if (!pattern.startsWith('^') && !pattern.endsWith('$')) pattern = '^' + pattern + '$'
-      return !!field.match(pattern)
-    })
+    .add2('string', 'string', (pattern: string, field: string) =>
+      checkedRegex(pattern, field, { matchEntire: true }).test(field),
+    )
     .add2('null', '*', (_n, _a) => false)
     .add2('*', 'null', (_a, _n) => false)
     .vectorize(2, [0, 1])
@@ -594,12 +631,11 @@ export namespace DefaultFunctions {
 
   export const regexreplace = new FunctionBuilder('regexreplace')
     .add3('string', 'string', 'string', (field: string, pat: string, rep: string) => {
-      try {
-        let reg = new RegExp(pat, 'g')
-        return field.replace(reg, rep)
-      } catch {
-        throw Error(`Invalid regexp '${pat}' in regexreplace`)
-      }
+      const regex = checkedRegex(pat, field, {
+        flags: 'g',
+        invalidMessage: `Invalid regexp '${pat}' in regexreplace`,
+      })
+      return field.replace(regex, rep)
     })
     .add3('null', '*', '*', () => null)
     .add3('*', 'null', '*', () => null)
@@ -629,7 +665,7 @@ export namespace DefaultFunctions {
 
   // Ensure undefined matches turn into empty strings for split/2 and split/3.
   const splitImpl = (str: string, delim: string, limit?: number): string[] =>
-    str.split(new RegExp(delim), limit).map((str) => str || '')
+    str.split(checkedRegex(delim, str), limit).map((str) => str || '')
 
   /** Split a string on a given string. */
   export const split: FunctionImpl = new FunctionBuilder('split')
@@ -658,9 +694,31 @@ export namespace DefaultFunctions {
     .vectorize(2, [0, 1])
     .build()
 
+  const MAX_PADDING_WIDTH = 10_000
+  // Shared by every row of one query, so it must leave room for large vaults.
+  const MAX_PADDING_OUTPUT = 10_000_000
+
+  function pad(
+    side: 'left' | 'right',
+    str: string,
+    len: number,
+    padding: string,
+    context: Context,
+  ): string {
+    // Like padStart/padEnd: fractions truncate, and NaN or negative widths pad nothing.
+    len = Math.trunc(len)
+    if (!(len > str.length) || padding.length === 0) return str
+    if (len > MAX_PADDING_WIDTH)
+      throw new Error(`pad${side}() width exceeds the maximum of ${MAX_PADDING_WIDTH}`)
+    context.reservePaddingOutput(len, MAX_PADDING_OUTPUT)
+    return side === 'left' ? str.padStart(len, padding) : str.padEnd(len, padding)
+  }
+
   export const padleft: FunctionImpl = new FunctionBuilder('padleft')
-    .add2('string', 'number', (str, len) => str.padStart(len, ' '))
-    .add3('string', 'number', 'string', (str, len, padding) => str.padStart(len, padding))
+    .add2('string', 'number', (str, len, context) => pad('left', str, len, ' ', context))
+    .add3('string', 'number', 'string', (str, len, padding, context) =>
+      pad('left', str, len, padding, context),
+    )
     .add2('null', '*', () => null)
     .add2('*', 'null', () => null)
     .add3('null', '*', '*', () => null)
@@ -671,8 +729,10 @@ export namespace DefaultFunctions {
     .build()
 
   export const padright: FunctionImpl = new FunctionBuilder('padright')
-    .add2('string', 'number', (str, len) => str.padEnd(len, ' '))
-    .add3('string', 'number', 'string', (str, len, padding) => str.padEnd(len, padding))
+    .add2('string', 'number', (str, len, context) => pad('right', str, len, ' ', context))
+    .add3('string', 'number', 'string', (str, len, padding, context) =>
+      pad('right', str, len, padding, context),
+    )
     .add2('null', '*', () => null)
     .add2('*', 'null', () => null)
     .add3('null', '*', '*', () => null)

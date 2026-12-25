@@ -13,9 +13,11 @@ import {
   type MoveOptions,
   type MovePhase,
   type MoveProgress,
+  MoveManifestLimitError,
   type MoveRecoveryAction,
   type MoveRecoveryEvidence,
   type MoveResult,
+  type ReadBinaryOptions,
   type ReadBinaryResult,
   type ReadResult,
   type VaultAdapter,
@@ -29,6 +31,21 @@ type MovableFileHandle = FileSystemFileHandle & {
   move?: (destination: FileSystemDirectoryHandle, name?: string) => Promise<void>
 }
 const fallbackDestinationLocks = new Map<string, Promise<void>>()
+
+export const MOVE_MANIFEST_LIMITS = {
+  maxFiles: 50_000,
+  maxDirectories: 10_000,
+  maxDepth: 64,
+  maxBytes: 10 * 1024 * 1024 * 1024,
+  batchSize: 128,
+} as const
+
+interface ManifestCaptureState {
+  files: number
+  directories: number
+  bytes: number
+  entriesSinceYield: number
+}
 
 async function withDestinationLock<T>(
   vaultId: string,
@@ -72,10 +89,56 @@ export function supportsNativeFileMove(
   return kind === 'opfs' && typeof (handle as MovableFileHandle).move === 'function'
 }
 
-function abortIfRequested(signal?: AbortSignal): void {
+function abortIfRequested(signal?: AbortSignal, message = 'Move aborted'): void {
   if (!signal?.aborted) return
   if (typeof signal.throwIfAborted === 'function') signal.throwIfAborted()
-  throw new DOMException('Move aborted', 'AbortError')
+  throw new DOMException(message, 'AbortError')
+}
+
+function pathDepth(path: string): number {
+  return path === '' ? 0 : path.split('/').filter(Boolean).length
+}
+
+function assertManifestWithinLimits(manifest: MoveManifest): void {
+  if (manifest.files.length > MOVE_MANIFEST_LIMITS.maxFiles) {
+    throw new MoveManifestLimitError('Move manifest exceeds the file limit.')
+  }
+  if (manifest.directories.length > MOVE_MANIFEST_LIMITS.maxDirectories) {
+    throw new MoveManifestLimitError('Move manifest exceeds the directory limit.')
+  }
+  let bytes = 0
+  for (const directory of manifest.directories) {
+    if (pathDepth(directory) > MOVE_MANIFEST_LIMITS.maxDepth) {
+      throw new MoveManifestLimitError('Move manifest exceeds the path depth limit.')
+    }
+  }
+  for (const file of manifest.files) {
+    if (pathDepth(file.path) > MOVE_MANIFEST_LIMITS.maxDepth) {
+      throw new MoveManifestLimitError('Move manifest exceeds the path depth limit.')
+    }
+    if (!Number.isSafeInteger(file.size) || file.size < 0) {
+      throw new MoveManifestLimitError('Move manifest contains an invalid file size.')
+    }
+    bytes += file.size
+    if (!Number.isSafeInteger(bytes) || bytes > MOVE_MANIFEST_LIMITS.maxBytes) {
+      throw new MoveManifestLimitError('Move manifest exceeds the aggregate byte limit.')
+    }
+  }
+  if (manifest.bytes !== bytes) {
+    throw new MoveManifestLimitError('Move manifest has an invalid aggregate byte count.')
+  }
+}
+
+async function manifestCheckpoint(
+  state: ManifestCaptureState,
+  signal?: AbortSignal,
+): Promise<void> {
+  abortIfRequested(signal)
+  state.entriesSinceYield++
+  if (state.entriesSinceYield < MOVE_MANIFEST_LIMITS.batchSize) return
+  state.entriesSinceYield = 0
+  await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0))
+  abortIfRequested(signal)
 }
 
 // A missing entry, or a path segment of the wrong kind, is the only failure that
@@ -149,9 +212,51 @@ export class HandleAdapter implements VaultAdapter {
     return { content, stat: { ...statOf(file), textDigest: digestText(content) } }
   }
 
-  async readBinary(path: string): Promise<ReadBinaryResult> {
+  async readBinary(path: string, options: ReadBinaryOptions = {}): Promise<ReadBinaryResult> {
+    const signal = options.signal
+    abortIfRequested(signal, 'Binary read aborted')
     const file = await (await resolveFile(this.root, path)).getFile()
-    return { data: await file.arrayBuffer(), stat: statOf(file) }
+    abortIfRequested(signal, 'Binary read aborted')
+    if (
+      options.maxBytes !== undefined &&
+      (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 0)
+    ) {
+      throw new RangeError('Binary read limit must be a non-negative safe integer.')
+    }
+    if (options.maxBytes !== undefined && file.size > options.maxBytes) {
+      throw new RangeError(`Binary file exceeds the ${options.maxBytes}-byte read limit.`)
+    }
+    if (!signal) return { data: await file.arrayBuffer(), stat: statOf(file) }
+
+    // File.arrayBuffer() cannot be cancelled. A bounded streaming read lets stale
+    // renders stop without retaining another complete image allocation.
+    const reader = file.stream().getReader()
+    const bytes = new Uint8Array(file.size)
+    let offset = 0
+    const onAbort = () => void reader.cancel(signal.reason).catch(() => undefined)
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      while (true) {
+        abortIfRequested(signal, 'Binary read aborted')
+        const next = await reader.read()
+        abortIfRequested(signal, 'Binary read aborted')
+        if (next.done) break
+        if (offset + next.value.byteLength > bytes.byteLength) {
+          throw new RangeError('Binary file changed size while it was being read.')
+        }
+        bytes.set(next.value, offset)
+        offset += next.value.byteLength
+      }
+      if (offset !== bytes.byteLength) {
+        throw new RangeError('Binary file ended before its declared size was read.')
+      }
+      return { data: bytes.buffer, stat: statOf(file) }
+    } catch (error) {
+      await reader.cancel(error).catch(() => undefined)
+      throw error
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
   }
 
   // Only a definite "no such file" answer means null; permission loss, a
@@ -383,15 +488,15 @@ export class HandleAdapter implements VaultAdapter {
     if (journal.vaultId !== this.vaultId || journal.vaultKind !== this.kind) {
       throw new Error('Move journal belongs to a different vault.')
     }
-    const [source, destination, stage] = await Promise.all([
-      this.manifestEvidence(journal.from, journal.manifest, true, signal),
-      this.manifestEvidence(journal.to, journal.manifest, false, signal),
-      journal.stagePath
-        ? this.manifestEvidence(journal.stagePath, journal.manifest, false, signal)
-        : Promise.resolve<MoveEvidence>('missing'),
-    ])
+    assertManifestWithinLimits(journal.manifest)
+    const source = await this.manifestEvidence(journal.from, journal.manifest, true, signal)
+    const destination = await this.manifestEvidence(journal.to, journal.manifest, false, signal)
+    const stage = journal.stagePath
+      ? await this.manifestEvidence(journal.stagePath, journal.manifest, false, signal)
+      : 'missing'
     return { source, destination, stage }
   }
+
   async recoverMove(
     persisted: MoveJournalV1,
     options: MoveOptions = {},
@@ -550,10 +655,25 @@ export class HandleAdapter implements VaultAdapter {
 
   private async captureManifest(path: string, signal?: AbortSignal): Promise<MoveManifest> {
     abortIfRequested(signal)
+    const state: ManifestCaptureState = {
+      files: 0,
+      directories: 0,
+      bytes: 0,
+      entriesSinceYield: 0,
+    }
     const fileHandle = await this.resolveFileIfPresent(path)
+    abortIfRequested(signal)
     if (fileHandle) {
       const file = await fileHandle.getFile()
       abortIfRequested(signal)
+      state.files = 1
+      state.bytes = file.size
+      if (!Number.isSafeInteger(state.bytes) || state.bytes < 0) {
+        throw new MoveManifestLimitError('Move manifest contains an invalid file size.')
+      }
+      if (state.bytes > MOVE_MANIFEST_LIMITS.maxBytes) {
+        throw new MoveManifestLimitError('Move manifest exceeds the aggregate byte limit.')
+      }
       return {
         sourceKind: 'file',
         directories: [],
@@ -570,41 +690,77 @@ export class HandleAdapter implements VaultAdapter {
     }
 
     const directory = await resolveDir(this.root, path)
+    abortIfRequested(signal)
     const directories: string[] = []
     const files: MoveManifestFile[] = []
-    const visit = async (dir: FileSystemDirectoryHandle, relative: string): Promise<void> => {
+    const visit = async (
+      dir: FileSystemDirectoryHandle,
+      relative: string,
+      depth: number,
+    ): Promise<void> => {
       abortIfRequested(signal)
+      if (depth > MOVE_MANIFEST_LIMITS.maxDepth) {
+        throw new MoveManifestLimitError('Move manifest exceeds the path depth limit.')
+      }
+      state.directories++
+      if (state.directories > MOVE_MANIFEST_LIMITS.maxDirectories) {
+        throw new MoveManifestLimitError('Move manifest exceeds the directory limit.')
+      }
       directories.push(relative)
-      const entries: FileSystemHandle[] = []
+      let entries: FileSystemHandle[] = []
+      const processEntries = async (): Promise<void> => {
+        entries.sort((left, right) =>
+          left.name === right.name ? 0 : left.name < right.name ? -1 : 1,
+        )
+        for (const entry of entries) {
+          abortIfRequested(signal)
+          const child = joinPath(relative, entry.name)
+          const childDepth = depth + 1
+          if (childDepth > MOVE_MANIFEST_LIMITS.maxDepth) {
+            throw new MoveManifestLimitError('Move manifest exceeds the path depth limit.')
+          }
+          if (entry.kind === 'directory') {
+            await visit(entry as FileSystemDirectoryHandle, child, childDepth)
+          } else {
+            state.files++
+            if (state.files > MOVE_MANIFEST_LIMITS.maxFiles) {
+              throw new MoveManifestLimitError('Move manifest exceeds the file limit.')
+            }
+            const file = await (entry as FileSystemFileHandle).getFile()
+            abortIfRequested(signal)
+            if (!Number.isSafeInteger(file.size) || file.size < 0) {
+              throw new MoveManifestLimitError('Move manifest contains an invalid file size.')
+            }
+            state.bytes += file.size
+            if (!Number.isSafeInteger(state.bytes) || state.bytes > MOVE_MANIFEST_LIMITS.maxBytes) {
+              throw new MoveManifestLimitError('Move manifest exceeds the aggregate byte limit.')
+            }
+            files.push({
+              path: child,
+              size: file.size,
+              mtimeMs: file.lastModified,
+              digest: await digestFile(file, signal),
+            })
+          }
+          await manifestCheckpoint(state, signal)
+        }
+        entries = []
+      }
       for await (const entry of dir.values()) {
         abortIfRequested(signal)
         entries.push(entry)
+        if (entries.length === MOVE_MANIFEST_LIMITS.batchSize) await processEntries()
       }
-      entries.sort((left, right) =>
-        left.name === right.name ? 0 : left.name < right.name ? -1 : 1,
-      )
-      for (const entry of entries) {
-        const child = joinPath(relative, entry.name)
-        if (entry.kind === 'directory') {
-          await visit(entry as FileSystemDirectoryHandle, child)
-        } else {
-          const file = await (entry as FileSystemFileHandle).getFile()
-          abortIfRequested(signal)
-          files.push({
-            path: child,
-            size: file.size,
-            mtimeMs: file.lastModified,
-            digest: await digestFile(file, signal),
-          })
-        }
-      }
+      if (entries.length > 0) await processEntries()
     }
-    await visit(directory, '')
+    await visit(directory, '', 0)
+    directories.sort((left, right) => (left === right ? 0 : left < right ? -1 : 1))
+    files.sort((left, right) => (left.path === right.path ? 0 : left.path < right.path ? -1 : 1))
     return {
       sourceKind: 'folder',
       directories,
       files,
-      bytes: files.reduce((total, file) => total + file.size, 0),
+      bytes: state.bytes,
     }
   }
 
@@ -618,7 +774,7 @@ export class HandleAdapter implements VaultAdapter {
       const actual = await this.captureManifest(path, signal)
       return manifestMatches(manifest, actual, includeMtime) ? 'matches' : 'changed'
     } catch (error) {
-      if (signal?.aborted) throw error
+      if (signal?.aborted || error instanceof MoveManifestLimitError) throw error
       if (error instanceof DOMException && error.name === 'NotFoundError') return 'missing'
       return 'unknown'
     }

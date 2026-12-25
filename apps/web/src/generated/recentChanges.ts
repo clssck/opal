@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
-    summary: 'Keep grouped settings compatible with 1.8.7',
-    pullRequest: null,
+    summary: 'Bound Dataview padding allocations',
+    pullRequest: 29,
   },
   {
-    summary: 'Resolve Obsidian directory source checks across Opal',
-    pullRequest: null,
+    summary: 'Bound Markdown embedded image loading',
+    pullRequest: 27,
   },
   {
-    summary: 'Keep offline icon packs within Sync limits and patch dependencies',
-    pullRequest: null,
+    summary: 'Bound vault move-recovery traversal',
+    pullRequest: 22,
   },
 ]

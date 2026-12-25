@@ -1,5 +1,6 @@
 import type { DvLink } from '@opal/core/dataview'
 import { embeddedNoteText } from '@opal/core/dataview/embed'
+import { EmbeddedImageLoader } from '../markdown/imageLoader'
 import { extensionOf, IMAGE_MIME_TYPES } from '../markdown/util'
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import type { VaultAdapter } from '../vault/adapter'
@@ -19,13 +20,25 @@ export class DataviewEmbeds {
   private links = new Map<string, DvLink>()
   private nonce?: string
   private disposed = false
+  private readonly controller = new AbortController()
+  private readonly imageLoader: EmbeddedImageLoader | null
+  private unlinkSignal?: () => void
   readonly blobs: string[] = []
 
   constructor(
-    private readonly adapter: Pick<VaultAdapter, 'read' | 'readBinary'> | null,
+    private readonly adapter: Pick<VaultAdapter, 'read' | 'readBinary' | 'stat'> | null,
     private readonly resolve: ResolveIndex,
     private readonly fromPath: string,
-  ) {}
+    signal?: AbortSignal,
+  ) {
+    if (signal?.aborted) this.controller.abort(signal.reason)
+    else if (signal) {
+      const abort = () => this.controller.abort(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      this.unlinkSignal = () => signal.removeEventListener('abort', abort)
+    }
+    this.imageLoader = adapter ? new EmbeddedImageLoader(adapter, this.controller.signal) : null
+  }
 
   readonly mark = (link: DvLink): string => {
     this.nonce ??= crypto.randomUUID()
@@ -67,9 +80,7 @@ export class DataviewEmbeds {
       let load = files.get(path)
       if (!load) {
         load = (
-          type
-            ? adapter.readBinary(path).then(({ data }) => new Blob([data], { type }))
-            : adapter.read(path).then(({ content }) => content)
+          type ? this.imageLoader!.load(path) : adapter.read(path).then(({ content }) => content)
         ).catch(() => null)
         files.set(path, load)
       }
@@ -111,6 +122,9 @@ export class DataviewEmbeds {
 
   dispose(): void {
     this.disposed = true
+    this.controller.abort(new DOMException('Embedded image render disposed', 'AbortError'))
+    this.unlinkSignal?.()
+    this.unlinkSignal = undefined
     this.links.clear()
     for (const url of this.blobs) URL.revokeObjectURL(url)
     this.blobs.length = 0
