@@ -24,7 +24,7 @@ export interface VaultOwnership {
 }
 
 interface VaultOwnershipHooks {
-  onAcquire: () => Promise<void>
+  onAcquire: (signal: AbortSignal) => Promise<void>
   onRelease: () => Promise<void>
   onChange?: (active: boolean) => void
 }
@@ -60,6 +60,7 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
     if (!holding || !heldUntilRelease || !active) return Promise.resolve()
     if (releasing !== null) return releasing
 
+    acquireAbort?.abort(new DOMException('Vault ownership released', 'AbortError'))
     const release = heldUntilRelease
     const run = (async () => {
       await hooks.onRelease()
@@ -96,7 +97,7 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
         heldUntilRelease = release
         holding = true
         try {
-          await hooks.onAcquire()
+          await hooks.onAcquire(controller.signal)
           if (!disposed) setActive(true)
           acquired.resolve()
           await release.promise
@@ -136,8 +137,10 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
     if (!isOwnershipMessage(data)) return
     // A competing tab can request the lock while onAcquire is restoring
     // the workspace. Its one request must not be lost during that await.
-    if (holding && !active && acquiring) void acquiring.then(releaseOwner).catch(() => undefined)
-    else void releaseOwner().catch(() => undefined)
+    if (holding && !active && acquiring) {
+      acquireAbort?.abort(new DOMException('Vault ownership requested', 'AbortError'))
+      void acquiring.then(releaseOwner).catch(() => undefined)
+    } else void releaseOwner().catch(() => undefined)
   }
 
   return {
@@ -172,7 +175,7 @@ export function createVaultOwnership(vaultId: string, hooks: VaultOwnershipHooks
       disposed = true
       document.removeEventListener('visibilitychange', requestIfVisible)
       window.removeEventListener('focus', requestIfVisible)
-      acquireAbort?.abort()
+      acquireAbort?.abort(new DOMException('Vault ownership disposed', 'AbortError'))
       channel.close()
       for (const waiter of activeWaiters) waiter.resolve()
       activeWaiters.clear()

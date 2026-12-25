@@ -332,6 +332,63 @@ it('stops serving the old revision of a changed note it cannot read, and recover
   await checkFresh('Source.md')
 })
 
+const MAX_INDEXED_NOTE_BYTES = 8 * 1024 * 1024
+
+it('skips oversized notes before reading and evicts their previously indexed revision', async () => {
+  const fs = new MemoryFileSystem({ 'Kept.md': after, 'Oversized.md': before })
+  await client.init(fs.root, vaultId)
+  fs.putText('Oversized.md', 'x'.repeat(MAX_INDEXED_NOTE_BYTES + 1))
+  const reads: string[] = []
+  const text = File.prototype.text
+  vi.spyOn(File.prototype, 'text').mockImplementation(async function (this: File) {
+    reads.push(this.name)
+    return text.call(this)
+  })
+  const progress: { oversized: number; done: boolean }[] = []
+  client.onProgress((update) => progress.push(update))
+
+  await client.init(fs.root, vaultId)
+
+  expect(reads).not.toContain('Oversized.md')
+  expect((await client.pages()).map((page) => page.path)).toEqual(['Kept.md'])
+  expect(await client.search('violet')).toEqual([])
+  expect(progress.at(-1)).toMatchObject({ oversized: 1, done: true })
+})
+
+it('bounds read ahead by bytes and continues indexing ordinary notes after a byte flush', async () => {
+  const noteBytes = 2 * 1024 * 1024
+  const body = new Uint8Array(noteBytes)
+  const notes = Object.fromEntries(
+    Array.from({ length: 17 }, (_, index) => [`large-${index}.md`, body]),
+  )
+  const release = Promise.withResolvers<void>()
+  const firstWindow = Promise.withResolvers<void>()
+  let started = 0
+  vi.spyOn(File.prototype, 'text').mockImplementation(async function (this: File) {
+    started++
+    if (started === 16) firstWindow.resolve()
+    await release.promise
+    return `# ${this.name}`
+  })
+
+  const scan = client.init(new MemoryFileSystem(notes).root, vaultId)
+  await firstWindow.promise
+  expect(started).toBe(16)
+  release.resolve()
+  await scan
+  expect(await client.pages()).toHaveLength(17)
+})
+
+it('removes an indexed note when a live update exceeds the per-note byte limit', async () => {
+  await client.init(new MemoryFileSystem({ 'Source.md': before }).root, vaultId)
+  const content = 'x'.repeat(MAX_INDEXED_NOTE_BYTES + 1)
+
+  await client.update('Source.md', content, { mtimeMs: 200, size: content.length })
+
+  expect(await client.pages()).toEqual([])
+  expect(await client.search('violet')).toEqual([])
+})
+
 it.each(['*', 'meta_kv', 'tasks'])(
   'discards and rebuilds only this vault’s cache when SQLite reports damage (%s)',
   async (where) => {

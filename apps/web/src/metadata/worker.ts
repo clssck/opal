@@ -79,6 +79,12 @@ let dbReady: Promise<Database | null> = Promise.resolve(null)
 const STAT_WINDOW = 64
 const READ_AHEAD = 32
 const WRITE_BATCH = 500
+// Parsed notes retain their source text and derived trees until SQLite accepts
+// them. Bound both one hostile note and the combined read/write pipeline by
+// declared UTF-8 bytes; the fixed budgets also cover UTF-16 expansion.
+const MAX_INDEXED_NOTE_BYTES = 8 * 1024 * 1024
+const INDEX_READ_AHEAD_BYTES = 32 * 1024 * 1024
+const INDEX_WRITE_BATCH_BYTES = 16 * 1024 * 1024
 const SEARCH_MARK_START = '\u0001'
 const SEARCH_MARK_END = '\u0002'
 const SEARCH_EXCERPT_MAX = 220
@@ -407,7 +413,7 @@ async function purgeLocalIndexData(): Promise<void> {
   dbReady = Promise.resolve(null)
   paused = false
   await purgeAllVaultDbs(staleOpened)
-  postProgress({ indexed: 0, total: 0, done: true })
+  postProgress({ indexed: 0, total: 0, oversized: 0, done: true })
   emitChanged()
 }
 
@@ -459,6 +465,7 @@ async function reindexAll(
 
   let total = 0
   let indexed = 0
+  let oversized = 0
   let projection: string[] | undefined
   try {
     // A rename can move files the scan hasn't indexed yet. Only that case needs
@@ -468,13 +475,14 @@ async function reindexAll(
       scanMutations = mutations
       const walkedFiles = await walkMarkdownFiles(root, token, (walked) => {
         total = walked
-        postProgress({ indexed: 0, total, done: total === 0 })
+        postProgress({ indexed: 0, total, oversized: 0, done: total === 0 })
       })
       if (cancelInitIfStale(id, token)) return
       if (!walkedFiles) throw new Error('Metadata file scan did not complete.')
 
       const existing = loadNoteKeys(db)
       const plan = planReindex(walkedFiles, existing, total)
+      oversized = plan.oversized
       if (cancelInitIfStale(id, token)) return
       // A note a live edit just added is absent from this pass's walk; keep it.
       const evict = plan.evict.filter((path) => !isLiveMutation(mutations, path))
@@ -507,7 +515,7 @@ async function reindexAll(
       if (token === indexToken) initialFields = undefined
     }, 10_000)
   }
-  postProgress({ indexed, total, done: true })
+  postProgress({ indexed, total, oversized, done: true })
   respond(id, { count: indexed })
 }
 
@@ -582,6 +590,7 @@ interface ReindexPlan {
   evict: string[]
   newPaths: Set<string>
   indexed: number
+  oversized: number
 }
 
 function planReindex(
@@ -591,26 +600,40 @@ function planReindex(
 ): ReindexPlan {
   const walkedPaths = new Set(walkedFiles.map((entry) => entry.path))
   const toRead: WalkedFile[] = []
+  const evict: string[] = []
   const newPaths = new Set<string>()
   let indexed = total - walkedFiles.length
+  let oversized = 0
 
   for (const entry of walkedFiles) {
     const prev = existing.get(entry.path)
+    if (!isIndexableNoteSize(entry.size)) {
+      if (prev) evict.push(entry.path)
+      oversized++
+      indexed = advanceReindexProgress(indexed, total, oversized)
+      continue
+    }
     if (prev && prev.mtime === entry.mtime && prev.size === entry.size) {
-      indexed = advanceReindexProgress(indexed, total)
+      indexed = advanceReindexProgress(indexed, total, oversized)
       continue
     }
     toRead.push(entry)
     if (!prev) newPaths.add(entry.path)
   }
 
-  const evict = [...existing.keys()].filter((path) => !walkedPaths.has(path))
-  return { toRead, evict, newPaths, indexed }
+  evict.push(...[...existing.keys()].filter((path) => !walkedPaths.has(path)))
+  return { toRead, evict, newPaths, indexed, oversized }
 }
 
-function advanceReindexProgress(indexed: number, total: number): number {
+function isIndexableNoteSize(size: number): boolean {
+  return Number.isFinite(size) && size >= 0 && size <= MAX_INDEXED_NOTE_BYTES
+}
+
+function advanceReindexProgress(indexed: number, total: number, oversized: number): number {
   const next = indexed + 1
-  if (next % 64 === 0 && next < total) postProgress({ indexed: next, total, done: false })
+  if (next % 64 === 0 && next < total) {
+    postProgress({ indexed: next, total, oversized, done: false })
+  }
   return next
 }
 
@@ -627,33 +650,50 @@ async function parseAndApplyChangedNotes(
   const pending: ParsedNote[] = []
   const unreadable: string[] = []
   let indexed = plan.indexed
+  let pendingBytes = 0
 
-  // Reads run READ_AHEAD notes ahead of the one being consumed, and are topped
-  // up before every write: a flush blocks this thread, but not the reads. Notes
-  // are still consumed, and so written, in plan order.
-  const ahead: Promise<ParsedNote | null>[] = []
+  // Reads run ahead by both count and declared bytes. Pending parsed notes share
+  // the same retained-byte budget, so resolved promises cannot accumulate behind
+  // a count-only write batch. Notes are still consumed and written in plan order.
+  const ahead: {
+    entry: WalkedFile
+    bytes: number
+    result: Promise<ParsedNote | null>
+  }[] = []
   const { toRead } = plan
-  for (let i = 0; i < Math.min(READ_AHEAD, toRead.length); i++) {
-    ahead.push(parseWalkedFile(toRead[i]))
+  let aheadBytes = 0
+  let nextRead = 0
+  const fillReadAhead = () => {
+    while (nextRead < toRead.length && ahead.length < READ_AHEAD) {
+      const entry = toRead[nextRead]
+      if (pendingBytes + aheadBytes + entry.size > INDEX_READ_AHEAD_BYTES) break
+      ahead.push({ entry, bytes: entry.size, result: parseWalkedFile(entry) })
+      aheadBytes += entry.size
+      nextRead++
+    }
   }
-  for (let i = 0; i < toRead.length; i++) {
-    const slot = i % READ_AHEAD
-    const note = await ahead[slot]
+  fillReadAhead()
+  while (ahead.length) {
+    const read = ahead.shift()!
+    const note = await read.result
+    aheadBytes -= read.bytes
     if (token !== indexToken) return null
-    const next = toRead[i + READ_AHEAD]
-    if (next) ahead[slot] = parseWalkedFile(next)
     if (note) {
       pending.push(note)
+      pendingBytes += read.bytes
       if (projection) {
         const row = serializeFields(note)
         if (!row || (remaining -= row.length) < 0) projection = undefined
         else projection.push(row)
       }
-    } else unreadable.push(toRead[i].path)
-    indexed = advanceReindexProgress(indexed, total)
-    if (pending.length >= WRITE_BATCH) {
+    } else unreadable.push(read.entry.path)
+    indexed = advanceReindexProgress(indexed, total, plan.oversized)
+    fillReadAhead()
+    if (pending.length >= WRITE_BATCH || pendingBytes >= INDEX_WRITE_BATCH_BYTES) {
       flushParsedNotes(db, pending, plan.newPaths, mutations)
+      pendingBytes = 0
       if (token !== indexToken) return null
+      fillReadAhead()
     }
   }
 
@@ -678,6 +718,9 @@ function serializeFields({ path, mtime, size, meta }: ParsedNote): string | unde
 }
 
 async function parseWalkedFile(entry: WalkedFile): Promise<ParsedNote | null> {
+  // Keep the check at the read boundary as well as in planning so a future
+  // caller cannot start an oversized full-file read accidentally.
+  if (!isIndexableNoteSize(entry.size)) return null
   try {
     const text = await entry.file.text()
     const meta = parseMarkdown(entry.path, text)
@@ -804,6 +847,12 @@ function updateNote(
   stat: RequestOf<'update'>['stat'],
 ): boolean {
   const [previous] = db.selectObjects('SELECT mtime, size FROM notes WHERE path = ?', [path])
+  const contentSize = new Blob([content]).size
+  if (!isIndexableNoteSize(contentSize) || (stat && !isIndexableNoteSize(stat.size))) {
+    if (!previous) return false
+    deleteNotePaths(db, [path])
+    return true
+  }
   if (
     stat &&
     previous?.mtime === stat.mtimeMs &&
@@ -816,7 +865,7 @@ function updateNote(
   const note: ParsedNote = {
     path,
     mtime: stat?.mtimeMs ?? Date.now(),
-    size: stat?.size ?? new Blob([content]).size,
+    size: stat?.size ?? contentSize,
     content,
     meta,
     tasks: meta.tasks,

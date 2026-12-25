@@ -213,6 +213,14 @@ export interface ReadBinaryResult {
   stat: FileStat
 }
 
+/** Thrown when a folder is too large or too deep to verify a move of it. */
+export class MoveManifestLimitError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'MoveManifestLimitError'
+  }
+}
+
 /** Thrown by write() when the file on disk changed since Opal last read it. */
 export class ConflictError extends Error {
   constructor(

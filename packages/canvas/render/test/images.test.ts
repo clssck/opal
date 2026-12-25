@@ -2,13 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { Asset } from "@opal/canvas-model";
 import { ImageStore, setImageFetcher } from "../src";
 
-const asset = (id: string): Asset => ({
+const asset = (id: string, width = 4, height = 4): Asset => ({
 	id,
 	mime: "image/png",
 	src: `/api/boards/AAAAAAAAAAAAAAAA/assets/${id.repeat(64).slice(0, 64)}`,
 	hash: id.repeat(64).slice(0, 64),
-	width: 4,
-	height: 4,
+	width,
+	height,
 });
 const realCreateImageBitmap = globalThis.createImageBitmap;
 
@@ -81,5 +81,68 @@ describe("ImageStore.sync", () => {
 		expect(requested).toEqual([asset("a").src!, asset("b").src!]);
 		expect(store.get("a")).toBeUndefined();
 		expect(store.get("b")).toBeDefined();
+	});
+
+	test("limits concurrent decodes and prioritizes an on-screen queued asset", async () => {
+		const started: string[] = [];
+		const blocked = new Map<string, (blob: Blob) => void>();
+		const fifth = Promise.withResolvers<void>();
+		let hold = true;
+		setImageFetcher((src) => {
+			started.push(src);
+			if (started.length === 5) fifth.resolve();
+			if (!hold) return Promise.resolve(new Blob([new Uint8Array([1])], { type: "image/png" }));
+			const download = Promise.withResolvers<Blob>();
+			blocked.set(src, download.resolve);
+			return download.promise;
+		});
+		globalThis.createImageBitmap = (async () => ({
+			close() {},
+			width: 1000,
+			height: 1000,
+		})) as unknown as typeof createImageBitmap;
+		const store = new ImageStore();
+		const assets = Object.fromEntries(["a", "b", "c", "d", "e", "f"].map((id) => [id, asset(id, 1000, 1000)]));
+		store.sync(assets, new Set(Object.keys(assets)));
+
+		expect(started).toEqual([asset("a").src!, asset("b").src!, asset("c").src!, asset("d").src!]);
+		store.drawn([["f", 100]]);
+		blocked.get(started[0]!)!(new Blob([new Uint8Array([1])], { type: "image/png" }));
+		await fifth.promise;
+		expect(started[4]).toBe(asset("f").src!);
+
+		hold = false;
+		for (const release of blocked.values()) release(new Blob([new Uint8Array([1])], { type: "image/png" }));
+		await store.ready();
+		expect(started).toHaveLength(6);
+		store.dispose();
+	});
+
+	test("reserves the bitmap budget before starting decodes", async () => {
+		const started: string[] = [];
+		const blocked: ((blob: Blob) => void)[] = [];
+		let hold = true;
+		setImageFetcher((src) => {
+			started.push(src);
+			if (!hold) return Promise.resolve(new Blob([new Uint8Array([1])], { type: "image/png" }));
+			const download = Promise.withResolvers<Blob>();
+			blocked.push(download.resolve);
+			return download.promise;
+		});
+		globalThis.createImageBitmap = (async () => ({
+			close() {},
+			width: 1000,
+			height: 1000,
+		})) as unknown as typeof createImageBitmap;
+		const store = new ImageStore(undefined, { budgetBytes: 8_000_000 });
+		const assets = Object.fromEntries(["a", "b", "c"].map((id) => [id, asset(id, 1000, 1000)]));
+		store.sync(assets, new Set(Object.keys(assets)));
+
+		expect(started).toHaveLength(2);
+		hold = false;
+		for (const release of blocked) release(new Blob([new Uint8Array([1])], { type: "image/png" }));
+		await store.ready();
+		expect(started).toHaveLength(3);
+		store.dispose();
 	});
 });
