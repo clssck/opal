@@ -21,6 +21,9 @@
   outline-offset: 2px;
 }
 
+/* Holds only a modal dialog, which renders in the top layer: take no layout space. */
 .opal-planner.opal-task-overlay {
-  display: contents;
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
 }

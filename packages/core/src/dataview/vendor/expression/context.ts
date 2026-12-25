@@ -40,7 +40,7 @@ export class Context {
     public linkHandler: LinkHandler,
     public settings: QuerySettings,
     globals: Record<string, Literal> = EMPTY_ROW,
-    public binaryOps: BinaryOpHandler = createBinaryOps(linkHandler.normalize),
+    public binaryOps: BinaryOpHandler = createBinaryOps(linkHandler.normalize.bind(linkHandler)),
     public functions: Record<string, FunctionImpl> = DEFAULT_FUNCTIONS,
   ) {
     this.globals = dictionary(globals)
@@ -83,9 +83,10 @@ export class Context {
     switch (field.type) {
       case 'literal':
         return Result.success(field.value)
-      case 'variable':
+      case 'variable': {
         const key = fieldKey(data, field.name)
         return Result.success(key === undefined ? this.get(field.name) : (data[key] ?? null))
+      }
       case 'negated':
         return this.evaluate(field.child, data).map((s) => !Values.isTruthy(s))
       case 'binaryop':
@@ -94,7 +95,7 @@ export class Context {
           this.evaluate(field.right, data),
           (a, b) => this.binaryOps.evaluate(field.op, a, b, this),
         )
-      case 'list':
+      case 'list': {
         let result = []
         for (let child of field.values) {
           let subeval = this.evaluate(child, data)
@@ -102,7 +103,8 @@ export class Context {
           result.push(subeval.value)
         }
         return Result.success(result)
-      case 'object':
+      }
+      case 'object': {
         let objResult = dictionary<Literal>()
         for (let [key, child] of Object.entries(field.values)) {
           let subeval = this.evaluate(child, data)
@@ -110,6 +112,7 @@ export class Context {
           objResult[key] = subeval.value
         }
         return Result.success(objResult)
+      }
       case 'lambda':
         // Just relying on JS to capture 'data' for us implicitly; unsure
         // if this is correct thing to do. Could cause weird behaviors.
@@ -121,7 +124,7 @@ export class Context {
 
           return ctx.evaluate(field.value, copy).orElseThrow()
         })
-      case 'function':
+      case 'function': {
         let rawFunc =
           field.func.type == 'variable'
             ? Result.success<string, string>(field.func.name)
@@ -149,7 +152,8 @@ export class Context {
         } catch (e) {
           return Result.failure(e instanceof Error ? e.message : String(e))
         }
-      case 'index':
+      }
+      case 'index': {
         // TODO: Will move this out to an 'primitives' module and add more content to it.
         let literalIndex = this.evaluate(field.index, data)
         let checkedIndex: Result<string | number | null, string> = literalIndex.flatMap((s) =>
@@ -176,20 +180,22 @@ export class Context {
         if (!object) return Result.failure('Unrecognized object to index into: ' + object)
 
         switch (object.type) {
-          case 'object':
+          case 'object': {
             if (!Values.isString(index))
               return Result.failure('can only index into objects with strings (a.b or a["b"])')
             const objectKey = fieldKey(object.value, index)
             return Result.success(
               objectKey === undefined ? null : (object.value[objectKey] ?? null),
             )
-          case 'link':
+          }
+          case 'link': {
             if (!Values.isString(index))
               return Result.failure('can only index into links with strings (a.b or a["b"])')
             let linkValue = this.linkHandler.resolve(object.value.path)
             if (Values.isNull(linkValue)) return Result.success(null)
             const linkKey = fieldKey(linkValue, index)
             return Result.success(linkKey === undefined ? null : (linkValue[linkKey] ?? null))
+          }
           case 'array':
             if (Values.isNumber(index)) {
               if (!Number.isInteger(index) || index < 0 || !Object.hasOwn(object.value, index))
@@ -274,6 +280,7 @@ export class Context {
           default:
             return Result.success(null)
         }
+      }
     }
   }
 }

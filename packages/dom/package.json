@@ -1,0 +1,16 @@
+{
+  "name": "@opal/dom",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "opal-embedded": "./src/index.ts",
+      "default": "./browser.ts"
+    },
+    "./obsidian": "./src/index.ts",
+    "./assets": {
+      "opal-embedded": "./src/embeddedAssets.ts",
+      "default": "./src/browserAssets.ts"
+    }
+  }
+}

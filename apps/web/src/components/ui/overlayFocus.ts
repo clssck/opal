@@ -83,8 +83,8 @@ const domEnv: OverlayFocusEnv<HTMLElement> = {
   restore: (el) => {
     if (el?.isConnected) el.focus({ preventScroll: true })
   },
-  defer: (fn) => setTimeout(fn, 0) as unknown as number,
-  cancelDefer: (handle) => clearTimeout(handle),
+  defer: (fn) => window.setTimeout(fn, 0),
+  cancelDefer: (handle) => window.clearTimeout(handle),
 }
 
 /** The default tracker shared by every OverlayDialog instance. */

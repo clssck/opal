@@ -21,7 +21,7 @@ export function isToolbarKey(event: KeyboardEvent): boolean {
   return !(
     event.defaultPrevented ||
     event.isComposing ||
-    event.keyCode === 229 ||
+    event.key === 'Process' ||
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||

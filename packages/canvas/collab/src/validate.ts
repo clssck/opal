@@ -41,7 +41,8 @@ function ids(value: unknown, max: number, what: string): Id[] | string {
 
 function vec(value: unknown): Vec2 | null {
 	if (!Array.isArray(value) || value.length !== 2) return null;
-	const [x, y] = value;
+	const x: unknown = value[0];
+	const y: unknown = value[1];
 	if (!finite(x) || !finite(y) || Math.abs(x) > MAX_COORD || Math.abs(y) > MAX_COORD) return null;
 	return [x, y];
 }

@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import { workerFactory } from "#worker-factory";
 import type { Id } from "@opal/canvas-model";
 import type { RenderRequest, RenderStats, SceneDelta } from "./engine";
@@ -51,7 +52,7 @@ interface SvgWaiter {
 
 class WorkerHost implements StaticHost {
 	readonly kind = "worker";
-	readonly canvas = document.createElement("canvas");
+	readonly canvas = makeElement(currentDocument(), "canvas");
 	private readonly bitmaps = this.canvas.getContext("bitmaprenderer");
 	private readonly requests = new Map<number, RenderRequest>();
 	private readonly svgs = new Map<number, SvgWaiter>();

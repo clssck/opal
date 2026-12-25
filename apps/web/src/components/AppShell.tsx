@@ -107,8 +107,8 @@ export const AppShell: Component = () => {
 
     return () => {
       window.removeEventListener('resize', syncLayout)
-      clearTimeout(leftCommit)
-      clearTimeout(rightCommit)
+      window.clearTimeout(leftCommit)
+      window.clearTimeout(rightCommit)
     }
   })
   // Drag a handle to resize the adjacent sidebar live. Window listeners (not
@@ -129,7 +129,7 @@ export const AppShell: Component = () => {
       didMove = true
       pendingPx = pointerWidth(side, ev.clientX, rect, bounds)
       if (rafId !== undefined) return
-      rafId = requestAnimationFrame(() => {
+      rafId = window.requestAnimationFrame(() => {
         rafId = undefined
         setSidebarWidthVar(side, pendingPx)
       })
@@ -137,7 +137,7 @@ export const AppShell: Component = () => {
     const up = (ev: PointerEvent) => {
       if (didMove) pendingPx = pointerWidth(side, ev.clientX, rect, bounds)
       if (rafId !== undefined) {
-        cancelAnimationFrame(rafId)
+        window.cancelAnimationFrame(rafId)
         rafId = undefined
       }
       if (side === 'left') {
@@ -166,13 +166,13 @@ export const AppShell: Component = () => {
   let rightCommit: number | undefined
   const scheduleCommit = (side: 'left' | 'right') => {
     if (side === 'left') {
-      clearTimeout(leftCommit)
+      window.clearTimeout(leftCommit)
       leftCommit = window.setTimeout(() => {
         leftCommit = undefined
         setLeftWidth(leftPx())
       }, 250)
     } else {
-      clearTimeout(rightCommit)
+      window.clearTimeout(rightCommit)
       rightCommit = window.setTimeout(() => {
         rightCommit = undefined
         setRightWidth(rightPx())
@@ -182,12 +182,12 @@ export const AppShell: Component = () => {
   const flushCommit = (side: 'left' | 'right') => {
     if (side === 'left') {
       if (leftCommit === undefined) return
-      clearTimeout(leftCommit)
+      window.clearTimeout(leftCommit)
       leftCommit = undefined
       setLeftWidth(leftPx())
     } else {
       if (rightCommit === undefined) return
-      clearTimeout(rightCommit)
+      window.clearTimeout(rightCommit)
       rightCommit = undefined
       setRightWidth(rightPx())
     }

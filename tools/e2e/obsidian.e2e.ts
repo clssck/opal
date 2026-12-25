@@ -244,14 +244,17 @@ test('Opal settings save and restore preferences from the vault', async ({ obsid
     })
   }).toPass({ timeout: 5000 })
   const filter = { name: 'Outstanding', view: 'all', query: 'not done' }
-  const preferences = JSON.parse(await readFile(path, 'utf8'))
+  const preferences = JSON.parse(await readFile(path, 'utf8')) as {
+    planner: { filters: unknown[] }
+  }
   preferences.planner.filters = [filter]
   await writeFile(path, JSON.stringify(preferences))
   await settings.getByRole('button', { name: 'Load from vault' }).click()
   await settings.getByRole('button', { name: 'Replace settings' }).click()
   const saved = join(vault, '.obsidian', 'plugins', 'opal-tools', 'data.json')
   await expect(async () => {
-    expect(JSON.parse(await readFile(saved, 'utf8')).tasks.filters).toEqual([filter])
+    const data = JSON.parse(await readFile(saved, 'utf8')) as { tasks: { filters: unknown[] } }
+    expect(data.tasks.filters).toEqual([filter])
   }).toPass({ timeout: 5000 })
 })
 

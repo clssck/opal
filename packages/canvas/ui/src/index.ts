@@ -1,3 +1,4 @@
+import { makeElement } from "@opal/dom";
 import { Editor, importImageFile, type ToolId } from "@opal/canvas-editor";
 import type { Vec2 } from "@opal/canvas-model";
 import {
@@ -73,11 +74,11 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	let source = host.source;
 	let committed = parseCanvas(source);
 	const doc = container.ownerDocument;
-	const root = doc.createElement("div");
+	const root = makeElement(doc, "div");
 	root.className = "opal-canvas";
 	container.append(root);
 	function block(parent: HTMLElement, name: string) {
-		const el = doc.createElement("div");
+		const el = makeElement(doc, "div");
 		el.className = `oc-${name}`;
 		parent.append(el);
 		return el;
@@ -107,7 +108,7 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	panel.hidden = true;
 	panel.setAttribute("role", "region");
 	const panelHeader = block(panel, "panel-header");
-	const title = doc.createElement("strong");
+	const title = makeElement(doc, "strong");
 	panelHeader.append(title);
 	const body = block(panel, "panel-body");
 	const notice = block(root, "notice");
@@ -131,7 +132,9 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	stage.addEventListener(
 		"paste",
 		(event) => {
-			if (editor.readOnly || event.target instanceof HTMLTextAreaElement || event.clipboardData?.files.length) return;
+			const target = event.target;
+			const inTextArea = target && "tagName" in target && target.tagName === "TEXTAREA";
+			if (editor.readOnly || inTextArea || event.clipboardData?.files.length) return;
 			const text = event.clipboardData?.getData("text/plain");
 			if (!text) return;
 			try {
@@ -220,7 +223,7 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 		click: (control: HTMLButtonElement, event: MouseEvent) => void,
 		text = false,
 	) {
-		const control = doc.createElement("button");
+		const control = makeElement(doc, "button");
 		control.type = "button";
 		control.className = "oc-button";
 		control.title = label;
@@ -237,7 +240,7 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 		return control;
 	}
 	function caption(control: HTMLButtonElement, label: string) {
-		const span = doc.createElement("span");
+		const span = makeElement(doc, "span");
 		span.textContent = label;
 		control.append(span);
 	}
@@ -377,6 +380,7 @@ export function mountCanvas(container: HTMLElement, host: CanvasHost): CanvasVie
 	const view = groupBlock(footer, "Zoom");
 	button(view, "Zoom out", Minus, () => editor.zoomBy(0.8));
 	const zoom = button(view, "Reset zoom", null, () => editor.zoomReset());
+	zoom.classList.add("oc-zoom-readout");
 	button(view, "Zoom in", Plus, () => editor.zoomBy(1.25));
 	button(view, "Fit to view", Maximize2, () => editor.zoomToFit());
 	const edit = button(

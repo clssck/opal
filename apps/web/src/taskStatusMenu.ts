@@ -267,7 +267,7 @@ function showTaskStatusMenu(anchor: HTMLElement, resolveTarget: TargetResolver):
   if (!el.isConnected) document.body.appendChild(el)
   addGlobalListeners()
   schedulePosition()
-  requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
     if (menuEl === el && activeAnchor === anchor) el.classList.add('is-open')
   })
 }
@@ -333,7 +333,7 @@ export function attachTaskStatusMenu(
   const openMenu = (event: Event): void => {
     stop(event)
     show()
-    requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
       if (activeAnchor === anchor) menuEl?.querySelector<HTMLButtonElement>('button')?.focus()
     })
   }

@@ -393,8 +393,8 @@ describe("excalidraw native files", () => {
 });
 
 describe("excalidraw library", () => {
-	test("reads the upstream v1 fixture", () => {
-		const lib = fromExcalidrawLibrary(fixture("fixture_library.excalidrawlib").toString("utf8"));
+	test("reads the upstream v1 fixture", async () => {
+		const lib = fromExcalidrawLibrary((await fixture("fixture_library.excalidrawlib")).toString("utf8"));
 		expect(lib.items.length).toBeGreaterThan(0);
 		for (const item of lib.items) expect(item.elements.length).toBeGreaterThan(0);
 	});
@@ -421,8 +421,11 @@ describe("excalidraw library", () => {
  * capture is the same content after Select All + Shift+Arrow (+15, +10). Images are absent because the app keeps
  * image bytes in IndexedDB, not in the element list.
  */
+const pastedCapture = await fixture("excalidraw-app-pasted.elements.json");
+const movedCapture = await fixture("excalidraw-app-moved.elements.json");
+
 describe("elements saved by the real Excalidraw app", () => {
-	const load = (name: string) =>
+	const load = (capture: Buffer) =>
 		fromExcalidraw(
 			JSON.stringify({
 				type: "excalidraw",
@@ -430,11 +433,11 @@ describe("elements saved by the real Excalidraw app", () => {
 				source: "https://excalidraw.com",
 				appState: {},
 				files: {},
-				elements: JSON.parse(fixture(name).toString("utf8")),
+				elements: JSON.parse(capture.toString("utf8")),
 			}),
 		);
-	const pasted = load("excalidraw-app-pasted.elements.json");
-	const moved = load("excalidraw-app-moved.elements.json");
+	const pasted = load(pastedCapture);
+	const moved = load(movedCapture);
 	const original = richScene();
 
 	test("pasted content (regenerated ids) restores polygons, tables and labels as single elements", () => {

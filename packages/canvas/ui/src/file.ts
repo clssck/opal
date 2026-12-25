@@ -34,8 +34,8 @@ function checkSource(source: string, checkKeys: boolean) {
 			}
 			if (i >= source.length) return false;
 			if (checkKeys && level?.atKey) {
-				const key: string = escaped ? JSON.parse(source.slice(start, i + 1)) : source.slice(start + 1, i);
-				requireValid(safeKey(key) && !level.keys.has(key), "unsafe or duplicate property");
+				const key: unknown = escaped ? JSON.parse(source.slice(start, i + 1)) : source.slice(start + 1, i);
+				requireValid(typeof key === "string" && safeKey(key) && !level.keys.has(key), "unsafe or duplicate property");
 				level.keys.add(key);
 				level.atKey = false;
 			}
@@ -107,7 +107,7 @@ type Check = (value: unknown) => boolean;
 
 function record(value: unknown): value is Record<string, unknown> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-	const proto = Object.getPrototypeOf(value);
+	const proto: unknown = Object.getPrototypeOf(value);
 	return proto === Object.prototype || proto === null;
 }
 

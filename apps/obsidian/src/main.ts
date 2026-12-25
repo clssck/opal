@@ -18,6 +18,7 @@ import {
 } from '@opal/core/preferences'
 import { confirmPreferences } from '@opal/core/preferences-ui'
 import { renderDiagram } from '@opal/diagrams'
+import { makeFragment } from '@opal/dom'
 import { render } from '@solidjs/web'
 import {
   type App,
@@ -192,7 +193,7 @@ export default class OpalPlugin extends Plugin {
               throw new Error('Invalid diagram output')
             return parsed.documentElement
           } catch (error) {
-            const fragment = el.ownerDocument.createDocumentFragment()
+            const fragment = makeFragment(el.ownerDocument)
             return [
               fragment.createEl('p', {
                 text: error instanceof Error ? error.message : 'Invalid diagram',

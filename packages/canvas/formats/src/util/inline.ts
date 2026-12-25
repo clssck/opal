@@ -1,10 +1,9 @@
 import { type Asset, type Scene, usedAssetIds } from "@opal/canvas-model";
+import { fetchAsset as sameOrigin } from "@opal/dom/assets";
 import { base64Encode, utf8Decode } from "./bytes";
 
 /** Fetch one server asset. The default is a same-origin request; hosts add share-link headers. */
 export type AssetFetch = (src: string) => Promise<Response>;
-
-const sameOrigin: AssetFetch = (src) => fetch(src, { credentials: "same-origin" });
 
 /**
  * Copy of `scene` in which every asset stored on the server (`src` without inline `data`) that an image element shows

@@ -32,8 +32,9 @@
 .opal-canvas *::after {
   box-sizing: border-box;
 }
-.opal-canvas [hidden] {
-  display: none !important;
+/* Repeated selectors: hidden outranks every component and host display rule. */
+.opal-canvas.opal-canvas [hidden][hidden] {
+  display: none;
 }
 .opal-canvas .oc-stage {
   position: relative;
@@ -54,8 +55,11 @@
   box-shadow: none;
 }
 .opal-canvas :focus-visible {
-  outline: 2px solid var(--oc-accent) !important;
   outline-offset: -2px;
+}
+/* Repeated selectors: the ring outranks component and host outline rules. */
+.opal-canvas.opal-canvas :focus-visible:focus-visible {
+  outline: 2px solid var(--oc-accent);
 }
 .opal-canvas
   :is(
@@ -186,7 +190,7 @@
   }
 }
 /* Zoom readout keeps its width as digits change. */
-.opal-canvas .oc-footer button.oc-button:not(:has(svg)) {
+.opal-canvas .oc-footer button.oc-zoom-readout {
   min-inline-size: 6ch;
   font-variant-numeric: tabular-nums;
 }

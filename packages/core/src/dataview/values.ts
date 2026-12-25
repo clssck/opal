@@ -94,7 +94,7 @@ function fromYaml(value: unknown, resolve: Resolve): Literal {
   }
   if (value instanceof Date) return DateTime.fromJSDate(value)
   if (Array.isArray(value)) return value.map((item) => fromYaml(item, resolve))
-  const data: DataObject = Object.create(null)
+  const data = Object.create(null) as DataObject
   if (typeof value === 'object')
     for (const [key, child] of Object.entries(value)) data[key] = fromYaml(child, resolve)
   return data
@@ -120,7 +120,7 @@ function fields(
   resolve: Resolve,
   frontmatter?: DvPage['frontmatter'],
 ): DataObject {
-  const result: DataObject = Object.create(null)
+  const result = Object.create(null) as DataObject
   // The legacy fields map contains the last raw inline value, not the
   // original YAML value. A YAML list counts as one value in a repeated field.
   for (const [key, value] of Object.entries(frontmatter ?? raw))
@@ -147,7 +147,7 @@ function fields(
 // The CSV snapshot keeps literal cell text (including leading zeros). Apply
 // Papa's dynamic typing at the DQL boundary, then the normal date/link rules.
 export function csvFields(row: Record<string, string>, resolve: Resolve): DataObject {
-  const values: Record<string, unknown> = Object.create(null)
+  const values = Object.create(null) as Record<string, unknown>
   for (const [key, raw] of Object.entries(row)) {
     if (raw === '') values[key] = null
     else if (raw === 'true' || raw === 'TRUE') values[key] = true

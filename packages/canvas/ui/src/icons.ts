@@ -1,3 +1,4 @@
+import { makeElement, makeFragment } from "@opal/dom";
 import { createSearchIndex, type SearchIndex, type SearchRow } from "@opal/canvas-assets";
 import type { Editor } from "@opal/canvas-editor";
 import { newId, type InlineAsset } from "@opal/canvas-model";
@@ -62,7 +63,7 @@ export function findIcon(name: string): InlineAsset | undefined {
 export function showIcons(panel: HTMLElement, editor: Editor, close: () => void): () => void {
 	const doc = panel.ownerDocument;
 	function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
-		const node = doc.createElement(tag);
+		const node = makeElement(doc, tag);
 		if (className) node.className = className;
 		return node;
 	}
@@ -191,7 +192,7 @@ export function showIcons(panel: HTMLElement, editor: Editor, close: () => void)
 	}
 
 	function preview() {
-		const fragment = doc.createDocumentFragment();
+		const fragment = makeFragment(doc);
 		for (const { id, label, entries } of groups) {
 			const group = el("section", "oc-icon-group");
 			const head = el("div", "oc-icon-group-head");

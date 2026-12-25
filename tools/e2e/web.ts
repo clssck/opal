@@ -6,7 +6,7 @@ export { expect }
 
 // Run the development client: Solid's invalid lifecycle checks are dev-only.
 // Each test gets a fresh browser context, including IndexedDB and OPFS.
-export const test = base.extend<{}, { origin: string }>({
+export const test = base.extend<object, { origin: string }>({
   origin: [
     // Playwright requires object destructuring even for a fixture with no dependencies.
     // oxlint-disable-next-line no-empty-pattern

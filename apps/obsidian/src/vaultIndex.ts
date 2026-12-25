@@ -333,10 +333,11 @@ export abstract class VaultIndex<T> {
     if (this.timer !== undefined) return
     // Nested zero-delay timers are clamped in Chromium. A scheduler turn
     // still yields to input without paying that delay between scan slices.
-    if (!delay && typeof window.scheduler?.yield === 'function') {
+    const host: Window & { scheduler?: { yield(): Promise<void> } } = window
+    if (!delay && typeof host.scheduler?.yield === 'function') {
       const generation = this.generation
       this.timer = null
-      void window.scheduler.yield().then(() => {
+      void host.scheduler.yield().then(() => {
         if (generation === this.generation) return this.drain(generation)
       })
       return

@@ -13,9 +13,9 @@ import {
 	elementBounds,
 	normalizeLinear,
 } from "@opal/canvas-model";
-import { readFileSync } from "node:fs";
 
-export const fixture = (name: string): Buffer => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
+export const fixture = async (name: string): Promise<Buffer> =>
+	Buffer.from(await Bun.file(new URL(`./fixtures/${name}`, import.meta.url)).arrayBuffer());
 
 export const ALL_SHAPES: ShapeKind[] = [
 	"rectangle",

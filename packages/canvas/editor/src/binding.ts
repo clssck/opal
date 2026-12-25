@@ -178,18 +178,18 @@ export function routeConnector(conn: ConnectorElement, lookup: Lookup): Route {
 	const elbow = conn.routing === "elbow";
 
 	const sAim = aimPoint(eT, conn.end, e0);
-	const S: Attach | null = sBound ? attach(sT!, conn.start!, sAim, elbow) : null;
+	const S: Attach | null = sBound ? attach(sT, conn.start!, sAim, elbow) : null;
 	const eAim = S ? S.point : aimPoint(sT, conn.start, s0);
-	const E: Attach | null = eBound ? attach(eT!, conn.end!, eAim, elbow) : null;
+	const E: Attach | null = eBound ? attach(eT, conn.end!, eAim, elbow) : null;
 	// A floating start was aimed at the end's centre; re-aim at the final end point for accuracy.
-	const S2 = sBound && !conn.start!.anchor && E ? attach(sT!, conn.start!, E.point, elbow) : S;
+	const S2 = sBound && !conn.start!.anchor && E ? attach(sT, conn.start!, E.point, elbow) : S;
 	const sp: Pt = S2 ? S2.point : s0;
 	const ep: Pt = E ? E.point : e0;
 
 	let pts: Pt[];
 	if (elbow) {
-		const a: ElbowEnd = { point: sp, heading: S2 ? S2.normal : null, box: sBound ? elementBounds(sT!) : null };
-		const b: ElbowEnd = { point: ep, heading: E ? E.normal : null, box: eBound ? elementBounds(eT!) : null };
+		const a: ElbowEnd = { point: sp, heading: S2 ? S2.normal : null, box: sBound ? elementBounds(sT) : null };
+		const b: ElbowEnd = { point: ep, heading: E ? E.normal : null, box: eBound ? elementBounds(eT) : null };
 		pts = routeElbow(a, b);
 	} else if (conn.routing === "curved") {
 		const d = dist(sp, ep);

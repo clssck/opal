@@ -25,6 +25,7 @@
     "@opal/canvas-render": "workspace:*",
     "@opal/core": "workspace:*",
     "@opal/diagrams": "workspace:*",
+    "@opal/dom": "workspace:*",
     "fflate": "^0.8.4",
     "lucide": "^1.94.0",
     "markdown-it": "^15.1.1"

@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { controls } from './planner/dashboard-ui'
+import { canFocus, controls } from './planner/dashboard-ui'
 import { readTemplateSettings, templateFiles, type TemplateSettings } from './templates'
 
 function templateDialog(root: HTMLElement, title: string) {
@@ -48,12 +48,7 @@ function templateDialog(root: HTMLElement, title: string) {
         'close',
         () => {
           modal.remove()
-          if (
-            doc.activeElement === doc.body &&
-            opener?.isConnected &&
-            'focus' in opener &&
-            typeof opener.focus === 'function'
-          ) {
+          if (doc.activeElement === doc.body && canFocus(opener) && opener.isConnected) {
             opener.focus({ preventScroll: true })
           }
           resolve(result)

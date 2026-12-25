@@ -11,6 +11,7 @@ import {
 } from '@opal/core/dataview'
 import { createCalendar } from '@opal/core/dataview/calendar'
 import { embeddedNoteText } from '@opal/core/dataview/embed'
+import { makeFragment } from '@opal/dom'
 import { type App, Keymap, Notice, parseLinktext, resolveSubpath, type TFile } from 'obsidian'
 
 const imageExtension = /^(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i
@@ -62,9 +63,7 @@ export function prepareDataviewEmbeds(app: App, root: HTMLElement, origin: strin
       image.src = app.vault.getResourcePath(file)
     } else if (file.extension.toLowerCase() === 'md') {
       anchor.dataset.revision = `${file.stat.mtime}:${file.stat.size}`
-      const wrapper = root.ownerDocument
-        .createDocumentFragment()
-        .createSpan('opal-dataview-note-embed')
+      const wrapper = makeFragment(root.ownerDocument).createSpan('opal-dataview-note-embed')
       anchor.replaceWith(wrapper)
       wrapper.append(anchor)
       notes ??= []
@@ -92,9 +91,10 @@ export async function mountDataviewEmbeds(app: App, host: HTMLElement, notes: No
       const body = embeddedNoteText(text, anchor.dataset.target!)
       if (body) {
         // Text only: never invoke MarkdownRenderer, even for an apparently safe note.
-        const preview = host.ownerDocument
-          .createDocumentFragment()
-          .createSpan({ cls: 'opal-dataview-embed-body', text: body })
+        const preview = makeFragment(host.ownerDocument).createSpan({
+          cls: 'opal-dataview-embed-body',
+          text: body,
+        })
         anchor.after(preview)
       }
     }

@@ -69,7 +69,7 @@ export function autoPlace({ elements, unplaced, fitFrames, unrouted }: PlaceInpu
 						layoutIds.has(e.start.elementId) &&
 						layoutIds.has(e.end.elementId)),
 			)
-			.map((e) => (layoutIds.has(e.id) ? ({ ...e, x: 0, y: 0 } as Element) : e));
+			.map((e) => (layoutIds.has(e.id) ? { ...e, x: 0, y: 0 } : e));
 		const plan = sub.length > 0 ? planTidy(sub, new Set()) : null;
 		const staged = new Map<Id, [number, number]>();
 		let minX = Infinity;

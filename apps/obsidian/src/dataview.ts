@@ -9,6 +9,7 @@ import {
 } from '@opal/core/dataview'
 import { captureCalendarState, mountCalendars } from '@opal/core/dataview/calendar'
 import { DataviewTable, focusedDataviewHeader } from '@opal/core/dataview/table'
+import { makeFragment } from '@opal/dom'
 import {
   type App,
   MarkdownRenderChild,
@@ -78,7 +79,7 @@ class QueryBlock extends MarkdownRenderChild {
 
   render(pages: readonly DvPage[] | undefined) {
     const el = this.containerEl
-    const root = el.ownerDocument.createDocumentFragment().createDiv('opal-dataview')
+    const root = makeFragment(el.ownerDocument).createDiv('opal-dataview')
     const controls: TaskControls = new Map()
     let taskRevision = ''
     const origin = this.origin()

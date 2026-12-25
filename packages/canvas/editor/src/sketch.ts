@@ -95,7 +95,7 @@ function slideToGrid(pivot: Pt, dir: Pt, p: Pt, grid: number): Pt {
 	const out: [number, number] = [0, 0];
 	out[d] = v;
 	// Rounding the ratio keeps a 45 degree line exactly 45 degrees instead of off by float dust.
-	out[o] = pivot[o]! + delta * (Math.round((dir[o]! / dir[d]!) * 1e9) / 1e9);
+	out[o] = pivot[o]! + delta * (Math.round((dir[o]! / dir[d]) * 1e9) / 1e9);
 	return out;
 }
 

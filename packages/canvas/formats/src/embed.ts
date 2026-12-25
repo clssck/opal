@@ -97,7 +97,7 @@ function svgRootContent(svg: string): string | undefined {
 	let content = decodeEntities(m[1] ?? m[2] ?? "");
 	// draw.io also wrote base64 and percent-encoded content in older versions (diagramly/Editor.js:2982-2990).
 	if (content.charAt(0) !== "<" && content.charAt(0) !== "%")
-		content = decodeURIComponent(escape(bytesToBinary(base64Decode(content))));
+		content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(base64Decode(content));
 	if (content.charAt(0) === "%") content = decodeURIComponent(content);
 	return content;
 }

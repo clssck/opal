@@ -51,7 +51,7 @@ const priorityLabels = [
   'Lowest priority',
 ]
 const collator = new Intl.Collator(undefined, { numeric: true })
-const sortText = collator.compare
+const sortText = collator.compare.bind(collator)
 const executable = /^(?:(?:filter|sort|group)\s+by|view\s+columns\s+by)\s+function\b/i
 const tagFields: Readonly<Record<string, true>> = { tag: true, tags: true, 'depends on': true }
 

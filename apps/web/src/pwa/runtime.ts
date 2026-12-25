@@ -4,7 +4,7 @@ export interface InstalledServiceWorkerUpdate {
 }
 
 export interface ServiceWorkerRuntimeOptions {
-  onUpdateReady(update: InstalledServiceWorkerUpdate): void
+  onUpdateReady: (update: InstalledServiceWorkerUpdate) => void
   baseUrl?: string
 }
 
@@ -15,7 +15,7 @@ export interface ServiceWorkerRuntime {
 
 export interface UpdateActivationHandshake {
   serviceWorkerContainer: ServiceWorkerContainer
-  onControllerChange(): void
+  onControllerChange: () => void
 }
 
 export interface InstalledUpdateReloadOptions {

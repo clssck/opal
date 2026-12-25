@@ -16,6 +16,7 @@
     "@opal/canvas-ui": "workspace:*",
     "@opal/core": "workspace:*",
     "@opal/diagrams": "workspace:*",
+    "@opal/dom": "workspace:*",
     "@solidjs/web": "^2.0.6",
     "solid-js": "^2.0.6"
   },

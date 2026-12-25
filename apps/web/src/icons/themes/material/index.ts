@@ -8,7 +8,7 @@ const svgs = import.meta.glob('./svg/*.svg', {
   query: '?raw',
   import: 'default',
   eager: true,
-}) as Record<string, string>
+})
 
 export const materialTheme: IconTheme = {
   id: 'material',

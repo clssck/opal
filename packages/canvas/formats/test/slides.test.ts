@@ -1,3 +1,4 @@
+import { $ } from "bun";
 import { describe, expect, test } from "bun:test";
 import {
 	embedInSvg,
@@ -13,11 +14,9 @@ import {
 import { richScene } from "./helpers";
 import { PNG_SIGNATURE, crc32, writePngChunks } from "../src/util/png";
 import { zlibCompress, zlibDecompress } from "../src/util/zlib";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 const text = (bytes: Uint8Array): string => new TextDecoder("latin1").decode(bytes);
+const tempDir = async (): Promise<string> => (await $`mktemp -d`.text()).trim();
 
 /** Encode raw pixels as PNG, cycling through all five scanline filters so the PDF writer's unfilter is exercised. */
 function makePng(
@@ -144,9 +143,8 @@ describe("zipStore", () => {
 	});
 
 	test("system unzip accepts the archive", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "zip-"));
-		const file = join(dir, "t.zip");
-		writeFileSync(file, zipStore([{ name: "x/y.txt", data: new TextEncoder().encode("hi") }]));
+		const file = `${await tempDir()}/t.zip`;
+		await Bun.write(file, zipStore([{ name: "x/y.txt", data: new TextEncoder().encode("hi") }]));
 		const proc = Bun.spawn(["unzip", "-t", file], { stdout: "pipe", stderr: "pipe" });
 		expect(await proc.exited).toBe(0);
 	});
@@ -229,9 +227,8 @@ describe("writePdf", () => {
 	});
 
 	test("qpdf accepts the file when installed", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "pdf-"));
-		const file = join(dir, "t.pdf");
-		writeFileSync(
+		const file = `${await tempDir()}/t.pdf`;
+		await Bun.write(
 			file,
 			writePdf([
 				{ image: rgba, width: 960, height: 540 },
@@ -336,9 +333,8 @@ describe("writePptx", () => {
 	test("embedded pictures are byte-identical to the input and the system unzip accepts the package", async () => {
 		const entries = unzipStore(deck());
 		expect(Buffer.compare(entries.find((e) => e.name === "ppt/media/image1.png")!.data, png)).toBe(0);
-		const dir = mkdtempSync(join(tmpdir(), "pptx-"));
-		const file = join(dir, "t.pptx");
-		writeFileSync(file, deck());
+		const file = `${await tempDir()}/t.pptx`;
+		await Bun.write(file, deck());
 		const proc = Bun.spawn(["unzip", "-t", file], { stdout: "pipe", stderr: "pipe" });
 		expect(await proc.exited).toBe(0);
 	});

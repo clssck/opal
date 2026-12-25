@@ -10,6 +10,7 @@ import {
 } from '@codemirror/view'
 import { evaluateInline, inlineValue, type DvPage } from '@opal/core/dataview'
 import { inlineFieldRanges } from '@opal/core/metadata'
+import { makeFragment } from '@opal/dom'
 import {
   type App,
   editorInfoField,
@@ -39,7 +40,7 @@ function renderInline(
   pages: readonly DvPage[] | undefined,
   origin: string,
 ): HTMLElement {
-  const result = doc.createDocumentFragment().createSpan('opal-dataview-inline')
+  const result = makeFragment(doc).createSpan('opal-dataview-inline')
   if (!('expression' in part)) result.classList.add('opal-dataview-inline-field')
   if (!pages) {
     result.classList.add('opal-dataview-status')
@@ -191,7 +192,7 @@ export class ReadingInline extends MarkdownRenderChild {
             )?.closest('a')
           )
             continue
-          const host = doc.createDocumentFragment().createSpan('opal-dataview-reading')
+          const host = makeFragment(doc).createSpan('opal-dataview-reading')
           const original = range.extractContents()
           range.insertNode(host)
           host.append(original)
@@ -204,10 +205,11 @@ export class ReadingInline extends MarkdownRenderChild {
         continue
       const expression = inlineExpression(code.textContent ?? '')
       if (!expression || (queries && !queries.has(expression))) continue
-      const host = doc.createDocumentFragment().createSpan('opal-dataview-reading')
+      const original = makeFragment(doc)
+      const host = original.createSpan('opal-dataview-reading')
       code.replaceWith(host)
       host.append(code)
-      parts.push({ host, part: { expression }, original: doc.createDocumentFragment() })
+      parts.push({ host, part: { expression }, original })
     }
     if (parts.length) return new ReadingInline(app, root, origin, parts)
   }
@@ -278,9 +280,7 @@ class InlineWidget extends WidgetType {
   }
 
   toDOM(view: EditorView) {
-    const host = view.dom.ownerDocument
-      .createDocumentFragment()
-      .createSpan('opal-dataview-live-inline')
+    const host = makeFragment(view.dom.ownerDocument).createSpan('opal-dataview-live-inline')
     this.updateDOM(host)
     // The host survives updateDOM; don't pin the first widget's pages in its listeners.
     const {

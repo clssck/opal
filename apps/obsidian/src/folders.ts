@@ -96,7 +96,7 @@ export class NativeFolders {
     const unwatchExplorer = (doc: Document) => {
       if (explorerDocs.delete(doc)) doc.removeEventListener('click', click, true)
     }
-    watchExplorer(document)
+    watchExplorer(workspace.rootSplit?.doc ?? activeDocument)
     plugin.registerEvent(workspace.on('window-open', ({ doc }) => watchExplorer(doc)))
     plugin.registerEvent(workspace.on('window-close', ({ doc }) => unwatchExplorer(doc)))
     plugin.register(() => {

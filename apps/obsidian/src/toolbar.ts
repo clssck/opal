@@ -9,6 +9,7 @@ import {
   toolbarGroups,
   toolbarZoom,
 } from '@opal/core/toolbar'
+import { makeFragment } from '@opal/dom'
 import {
   editorEditorField,
   editorInfoField,
@@ -22,7 +23,8 @@ import { tableTools } from './tables'
 
 function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
   const doc = view.dom.ownerDocument
-  const dom = doc.createDocumentFragment().createDiv('opal-editing-toolbar')
+  const dom = makeFragment(doc).createDiv('opal-editing-toolbar')
+  let panels: HTMLElement | null = null
   dom.setAttribute('role', 'toolbar')
   dom.setAttribute('aria-label', 'Editing toolbar')
   const toggles = new Map<FormatAction, HTMLButtonElement>()
@@ -113,6 +115,8 @@ function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
     dom,
     top: true,
     mount() {
+      panels = dom.parentElement
+      panels?.classList.add('opal-toolbar-panels')
       view.scrollDOM.addEventListener('focusin', focusChanged)
       refresh()
       view.requestMeasure(measure)
@@ -122,6 +126,7 @@ function toolbar(view: EditorView, plugin: Plugin, tables: boolean): Panel {
       if (update.geometryChanged) view.requestMeasure(measure)
     },
     destroy() {
+      panels?.classList.remove('opal-toolbar-panels')
       view.scrollDOM.removeEventListener('focusin', focusChanged)
       view.scrollDOM.classList.remove('opal-zoom')
       view.scrollDOM.style.removeProperty('--opal-note-size')

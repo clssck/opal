@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import type { Id } from "@opal/canvas-model";
 import { Canvas2DBackend } from "./canvas2d";
 import { StaticEngine, type RenderRequest } from "./engine";
@@ -11,7 +12,7 @@ import type { SvgExportOptions } from "./svg";
  */
 export class MainHost implements StaticHost {
 	readonly kind = "main";
-	readonly canvas = document.createElement("canvas");
+	readonly canvas = makeElement(currentDocument(), "canvas");
 	private readonly engine = new StaticEngine(new Canvas2DBackend(this.canvas));
 	private readonly offFonts = onHandFontLoaded((faces) => {
 		if (this.engine.fontsChanged(faces)) this.cb.onFontsLoaded(this.engine.fonts);

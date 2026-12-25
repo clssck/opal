@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { $ } from "bun";
 import { describe, expect, test } from "bun:test";
 import Ajv from "ajv";
 import schema from "../schema/model-v1.schema.json";
@@ -480,8 +480,8 @@ describe("fixtures/mewdraw-dbt/scripts/check_spec.py agrees with the TypeScript 
 		expect(r.out).toContain("block scalars");
 	});
 
-	test("cleanup", () => {
-		rmSync(dir, { recursive: true, force: true });
+	test("cleanup", async () => {
+		await $`rm -rf ${dir}`;
 	});
 });
 

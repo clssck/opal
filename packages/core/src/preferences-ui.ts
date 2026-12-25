@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { controls } from './planner/dashboard-ui'
+import { canFocus, controls } from './planner/dashboard-ui'
 import { describePreferences, PREFERENCES_PATH, type PortablePreferences } from './preferences'
 
 /** Resolve true only when the user accepts replacing local settings with this file. */
@@ -55,7 +55,7 @@ export function confirmPreferences(
       'close',
       () => {
         modal.remove()
-        if (doc.activeElement === doc.body && opener instanceof HTMLElement && opener.isConnected) {
+        if (doc.activeElement === doc.body && canFocus(opener) && opener.isConnected) {
           opener.focus({ preventScroll: true })
         }
         resolve(accepted)

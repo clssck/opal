@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import type { Scene } from "@opal/canvas-model";
 import { layoutExport, type ExportLayout } from "./exportCommon";
 import type { Ctx2D } from "./paint";
@@ -30,7 +31,7 @@ function estimateSvgLength(layout: ExportLayout): number {
 function createCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
 	return typeof OffscreenCanvas !== "undefined"
 		? new OffscreenCanvas(width, height)
-		: Object.assign(document.createElement("canvas"), { width, height });
+		: Object.assign(makeElement(currentDocument(), "canvas"), { width, height });
 }
 
 /** webp where the browser encodes it (it hands back a PNG otherwise, and says so in `blob.type`). */

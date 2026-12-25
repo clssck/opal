@@ -16,6 +16,7 @@
     "@opal/canvas-render": "workspace:*",
     "@opal/canvas-assets": "workspace:*",
     "@opal/canvas-recognize": "workspace:*",
+    "@opal/dom": "workspace:*",
     "@opal/canvas-collab": "workspace:*"
   }
 }

@@ -1,3 +1,4 @@
+import { makeElement } from '@opal/dom'
 import { taskParts } from '../dataview/task-markdown'
 import type { DvTaskPart } from '../dataview/types'
 import { transformInlineCode } from '../markdownLines'
@@ -19,7 +20,7 @@ function element<K extends keyof HTMLElementTagNameMap>(
   cls: string,
   text?: string,
 ): HTMLElementTagNameMap[K] {
-  const node = parent.ownerDocument.createElement(tag)
+  const node = makeElement(parent.ownerDocument, tag)
   if (cls) node.className = cls
   if (text) node.textContent = text
   parent.append(node)

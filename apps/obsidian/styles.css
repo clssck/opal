@@ -272,7 +272,6 @@
 .opal-dataview-inline-field {
   border-radius: var(--radius-s);
   background: var(--background-secondary);
-  box-decoration-break: clone;
 }
 
 .opal-dataview-inline-key {
@@ -379,7 +378,7 @@
   color: var(--text-normal);
 }
 
-.cm-panels:has(> .opal-editing-toolbar) {
+.cm-panels.opal-toolbar-panels {
   flex-shrink: 0;
   max-block-size: 35%;
   overflow: auto;

@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { createSearchIndex, type PackIndex, type SearchIndex, type SearchRow } from "@opal/canvas-assets";
 import { ALIAS_RULES, applyAliases } from "../src/aliases";
 
-const PACKS_DIR = join(import.meta.dir, "..", "..", "..", "assets", "packs");
-const packIndex = (await Bun.file(join(PACKS_DIR, "index.json")).json()) as PackIndex;
-const rows = (await Bun.file(join(PACKS_DIR, packIndex.search)).json()) as SearchRow[];
+const PACKS_DIR = `${import.meta.dir}/../../../assets/packs`;
+const packIndex = (await Bun.file(`${PACKS_DIR}/index.json`).json()) as PackIndex;
+const rows = (await Bun.file(`${PACKS_DIR}/${packIndex.search}`).json()) as SearchRow[];
 // The same ranking index the server (`/api/icons/search`) and the browser build from this file.
 const index: SearchIndex = createSearchIndex(rows);
 

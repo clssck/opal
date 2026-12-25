@@ -23,7 +23,7 @@
 .opal-canvas .oc-embed textarea[name='mermaid-source'] {
   resize: vertical;
   line-height: 1.45;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-monospace, var(--font-mono, monospace));
 }
 
 .opal-canvas .oc-embed img {

@@ -139,8 +139,9 @@ class Evaluation {
     }
     if (depth >= DEFAULT_QUERY_SETTINGS.maxRecursiveRenderDepth) return '…'
     if (Array.isArray(value)) return value.map((item) => this.cell(item, depth + 1))
-    const result: Record<string, DvCell> = Object.create(null)
-    for (const [key, item] of Object.entries(value)) result[key] = this.cell(item, depth + 1)
+    const result = Object.create(null) as Record<string, DvCell>
+    if (Values.isObject(value))
+      for (const [key, item] of Object.entries(value)) result[key] = this.cell(item, depth + 1)
     return result
   }
 }
@@ -263,7 +264,7 @@ export function evaluate(ast: DvAst, pages: readonly DvPage[], origin = ''): DvR
     return { kind: 'task', tasks }
   }
   // Project by ordinal so repeated headings and hostile aliases never collide.
-  const fields: Record<string, Field> = Object.create(null)
+  const fields = Object.create(null) as Record<string, Field>
   if (header.type === 'table')
     header.fields.forEach((field, index) => {
       fields[index] = field.field

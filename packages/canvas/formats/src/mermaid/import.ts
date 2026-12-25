@@ -5,7 +5,7 @@
  * Flowcharts become shapes and connectors (subgraphs become frames); ER diagrams become tables joined by crow's-foot
  * connectors. Nothing here runs Mermaid itself: `parse.ts` reads the supported syntax subset and dagre assigns positions.
  */
-import { type EdgeLabel, graphlib, layout } from "@dagrejs/dagre";
+import { type EdgeLabel, type GraphLabel, graphlib, layout, type NodeLabel } from "@dagrejs/dagre";
 import {
 	type ArrowHead,
 	type Asset,
@@ -227,8 +227,8 @@ interface EdgeSpec {
 	endHead: ArrowHead;
 }
 
-function newGraph(direction: Direction): graphlib.Graph {
-	const g = new graphlib.Graph({ compound: true, multigraph: true });
+function newGraph(direction: Direction) {
+	const g = new graphlib.Graph<GraphLabel, NodeLabel, EdgeLabel>({ compound: true, multigraph: true });
 	g.setGraph({ rankdir: direction, nodesep: 60, ranksep: 70, edgesep: 20, marginx: 0, marginy: 0 });
 	g.setDefaultEdgeLabel(() => ({}));
 	return g;
@@ -285,7 +285,7 @@ function flowchartScene(graph: FlowGraph, icons: ReadonlyMap<string, Asset>): Sc
 		sizes.set(node.id, size);
 		g.setNode(`n:${node.id}`, { width: size.w, height: size.h });
 	}
-	for (const sub of graph.subgraphs) g.setNode(`g:${sub.id}`, {});
+	for (const sub of graph.subgraphs) g.setNode(`g:${sub.id}`, { width: 0, height: 0 });
 	for (const sub of graph.subgraphs) if (sub.parent) g.setParent(`g:${sub.id}`, `g:${sub.parent}`);
 	for (const node of graph.nodes) {
 		if (!node.subgraph) continue;
@@ -393,7 +393,7 @@ function flowchartScene(graph: FlowGraph, icons: ReadonlyMap<string, Asset>): Sc
 		const from = placed.get(e.from);
 		const to = placed.get(e.to);
 		if (!from || !to) return;
-		const points = (g.edge(`n:${e.from}`, `n:${e.to}`, String(i)) as EdgeLabel).points;
+		const points = g.edge(`n:${e.from}`, `n:${e.to}`, String(i)).points;
 		const spec: EdgeSpec = {
 			from: e.from,
 			to: e.to,
@@ -466,7 +466,7 @@ function erScene(graph: ErGraph): Scene {
 		const from = placed.get(r.from);
 		const to = placed.get(r.to);
 		if (!from || !to) return;
-		const points = (g.edge(`e:${r.from}`, `e:${r.to}`, String(i)) as EdgeLabel).points;
+		const points = g.edge(`e:${r.from}`, `e:${r.to}`, String(i)).points;
 		const spec: EdgeSpec = {
 			from: r.from,
 			to: r.to,

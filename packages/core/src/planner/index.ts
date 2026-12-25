@@ -1,3 +1,4 @@
+import { makeElement } from '@opal/dom'
 import type { TaskItem } from '../tasks'
 import { mountDashboard, openTaskEditor } from './dashboard'
 import {
@@ -26,6 +27,9 @@ export class TaskPlanner {
   private readonly mounts = new Set<() => void>()
   private readonly host: PlannerHost
   private readonly persist: PlannerHost['save']
+  // Vault-wide alarms must outlive the popout that enabled them.
+  private readonly clock = typeof window === 'undefined' ? self : window
+  private readonly doc = this.clock.document
   private timer?: number
   private overlay?: HTMLElement
   private alarms: { time: number; key: string; task: TaskItem }[] = []
@@ -77,11 +81,11 @@ export class TaskPlanner {
     if (this.destroyed || this.enabled === enabled) return
     this.enabled = enabled
     if (enabled) {
-      globalThis.document?.addEventListener('visibilitychange', this.tick)
+      this.doc?.addEventListener('visibilitychange', this.tick)
       this.setTasks(this.raw)
     } else {
-      globalThis.document?.removeEventListener('visibilitychange', this.tick)
-      clearTimeout(this.timer)
+      this.doc?.removeEventListener('visibilitychange', this.tick)
+      this.clock.clearTimeout(this.timer)
       this.alarms = []
       this.overlay?.remove()
       this.overlay = undefined
@@ -127,7 +131,7 @@ export class TaskPlanner {
 
   private readonly tick = (): void => {
     if (!this.enabled) return
-    clearTimeout(this.timer)
+    this.clock.clearTimeout(this.timer)
     const now = new Date()
     const today = localDay(now)
     if (today !== this.snapshot.today) {
@@ -148,7 +152,7 @@ export class TaskPlanner {
       this.alarms.at(-1)?.time ?? Infinity,
       now.getTime() + 60_000,
     )
-    this.timer = Number(setTimeout(this.tick, Math.max(1, next - now.getTime())))
+    this.timer = Number(this.clock.setTimeout(this.tick, Math.max(1, next - now.getTime())))
   }
 
   private publish(): void {
@@ -176,7 +180,7 @@ export class TaskPlanner {
   edit(root: HTMLElement, task: TaskItem): void {
     if (!this.enabled) return
     this.overlay?.remove()
-    const overlay = root.ownerDocument.createElement('div')
+    const overlay = makeElement(root.ownerDocument, 'div')
     overlay.className = 'opal-planner opal-task-overlay'
     this.overlay = overlay
     root.append(overlay)

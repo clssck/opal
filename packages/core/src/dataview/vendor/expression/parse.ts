@@ -281,7 +281,7 @@ export const EXPRESSION = P.createLanguage<ExpressionLanguage>({
 
   // A tag of the form '#stuff/hello-there'.
   tag: (_) =>
-    P.regexp(/#[^\u2000-\u206F\u2E00-\u2E7F'!"#$%&()*+,.:;<=>?@^`{|}~\[\]\\\s]+/).desc(
+    P.regexp(/#[^\u2000-\u206F\u2E00-\u2E7F'!"#$%&()*+,.:;<=>?@^`{|}~[\]\\\s]+/).desc(
       "tag ('#hello/stuff')",
     ),
 
@@ -295,7 +295,7 @@ export const EXPRESSION = P.createLanguage<ExpressionLanguage>({
 
   // An Obsidian link of the form [[<link>]].
   link: (_) =>
-    P.regexp(/\[\[([^\[\]]*?)\]\]/u, 1)
+    P.regexp(/\[\[([^[\]]*?)\]\]/u, 1)
       .map((linkInner) => parseInnerLink(linkInner))
       .desc('file link'),
 
@@ -378,7 +378,7 @@ export const EXPRESSION = P.createLanguage<ExpressionLanguage>({
             dt.setZone('UTC' + pm + hr, { keepLocalTime: true }),
           ),
           P.seqMap(P.string('Z'), () => dt.setZone('utc', { keepLocalTime: true })),
-          P.seqMap(P.string('['), P.regexp(/[0-9A-Za-z+-\/]+/u), P.string(']'), (_a, zone, _b) =>
+          P.seqMap(P.string('['), P.regexp(/[0-9A-Za-z+-/]+/u), P.string(']'), (_a, zone, _b) =>
             dt.setZone(zone, { keepLocalTime: true }),
           ),
         ),
@@ -648,6 +648,6 @@ export function parseField(text: string): Result<Field, string> {
   try {
     return Result.success(EXPRESSION.field.tryParse(text))
   } catch (error) {
-    return Result.failure('' + error)
+    return Result.failure(String(error))
   }
 }

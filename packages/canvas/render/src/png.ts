@@ -1,3 +1,4 @@
+import { currentDocument, makeElement } from "@opal/dom";
 import { usedAssetIds, type Scene } from "@opal/canvas-model";
 import { layoutExport, type ExportOptions } from "./exportCommon";
 import { elementUsesHandFont, loadHandFont } from "./fonts";
@@ -30,7 +31,7 @@ export async function exportPng(scene: Scene, opts: PngExportOptions = {}): Prom
 	const canvas =
 		typeof OffscreenCanvas !== "undefined"
 			? new OffscreenCanvas(width, height)
-			: Object.assign(document.createElement("canvas"), { width, height });
+			: Object.assign(makeElement(currentDocument(), "canvas"), { width, height });
 	const ctx: Ctx2D | null = canvas.getContext("2d");
 	if (!ctx) throw new Error("exportPng: 2d context unavailable");
 

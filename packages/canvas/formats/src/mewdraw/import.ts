@@ -141,6 +141,7 @@ const STYLE_FROM_FILE = new Map((Object.entries(STYLE_KEYS) as [keyof Style, str
 
 const isDict = (v: unknown): v is Dict => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isList: (v: unknown) => v is unknown[] = Array.isArray;
 
 const join = (path: string, key: string | number): string =>
 	typeof key === "number" ? `${path}[${key}]` : path === "" ? key : `${path}.${key}`;
@@ -241,7 +242,7 @@ class Reader {
 	list(rec: Dict, path: string, key: string): unknown[] | undefined {
 		if (rec[key] === undefined || rec[key] === null) return undefined;
 		const v = rec[key];
-		if (Array.isArray(v)) return v;
+		if (isList(v)) return v;
 		this.fail(join(path, key), `expected a list, got ${describe(v)}`);
 		return undefined;
 	}

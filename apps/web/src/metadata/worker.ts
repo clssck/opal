@@ -1195,7 +1195,7 @@ function backlinks(db: Database, target: string): Backlink[] {
   const froms = [...out.keys()]
   const contentRows = db.selectObjects(
     `SELECT path, content FROM notes WHERE path IN (${froms.map(() => '?').join(',')})`,
-    froms as BindingSpec,
+    froms,
   ) as Row[]
   const contentByPath = new Map<string, string>()
   for (const row of contentRows) contentByPath.set(stringValue(row.path), stringValue(row.content))
@@ -1471,7 +1471,7 @@ function readTasks(
     range,
   )
   for (const row of rows) {
-    const task = taskFromRow(JSON.parse(String(row)))
+    const task = taskFromRow(JSON.parse(String(row)) as Row)
     tasks.push(task)
     pages?.get(task.path)!.tasks.push(task)
   }
@@ -1541,7 +1541,7 @@ function jsonObject(value: unknown): Record<string, unknown> {
   const raw = stringValue(value)
   if (!raw) return {}
   try {
-    const parsed = JSON.parse(raw)
+    const parsed: unknown = JSON.parse(raw)
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>
     }
@@ -1555,7 +1555,7 @@ function jsonStringArray(value: unknown): string[] {
   const raw = stringValue(value)
   if (!raw) return []
   try {
-    const parsed = JSON.parse(raw)
+    const parsed: unknown = JSON.parse(raw)
     if (Array.isArray(parsed))
       return parsed.filter((item): item is string => typeof item === 'string')
   } catch {

@@ -105,12 +105,13 @@ export namespace Values {
         return wrapped.value.markdown()
       case 'function':
         return '<function>'
-      case 'array':
+      case 'array': {
         let result = ''
         if (recursive) result += '['
         result += wrapped.value.map((f) => toString(f, setting, true)).join(', ')
         if (recursive) result += ']'
         return result
+      }
       case 'object':
         return (
           '{ ' +
@@ -204,7 +205,7 @@ export namespace Values {
       case 'boolean':
         if (wrap1.value == wrap2.value) return 0
         else return wrap1.value ? 1 : -1
-      case 'link':
+      case 'link': {
         let link1 = wrap1.value
         let link2 = wrap2.value as Link
         let normalize = linkNormalizer ?? ((x: string) => x)
@@ -224,6 +225,7 @@ export namespace Values {
 
         // Since both have a subpath, compare by subpath.
         return (link1.subpath ?? '').localeCompare(link2.subpath ?? '')
+      }
       case 'date':
         return wrap1.value < (wrap2.value as DateTime)
           ? -1
@@ -236,7 +238,7 @@ export namespace Values {
           : wrap1.value.equals(wrap2.value as Duration)
             ? 0
             : 1
-      case 'array':
+      case 'array': {
         let f1 = wrap1.value
         let f2 = wrap2.value as Literal[]
         for (let index = 0; index < Math.min(f1.length, f2.length); index++) {
@@ -247,7 +249,8 @@ export namespace Values {
           if (comp != 0) return comp
         }
         return f1.length - f2.length
-      case 'object':
+      }
+      case 'object': {
         let o1 = wrap1.value
         let o2 = wrap2.value as DataObject
         let k1 = Array.from(Object.keys(o1))
@@ -264,6 +267,7 @@ export namespace Values {
         }
 
         return 0
+      }
       case 'widget':
       case 'function':
         return 0

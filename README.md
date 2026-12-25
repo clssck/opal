@@ -45,7 +45,15 @@ bun install --frozen-lockfile
 bun run build:obsidian
 ```
 
-Copy the contents of `apps/obsidian/dist/` into the plugin directory above. `bun run build` builds both Web and the plugin. For a test with a disposable vault, follow the [manual test guide](MANUAL_TEST.md).
+Copy the contents of `apps/obsidian/dist/` into the plugin directory above. For a test with a disposable vault, follow the [manual test guide](MANUAL_TEST.md).
+
+### Plugin releases
+
+The [development branch](https://github.com/clssck/opal/tree/main) builds both Web and the plugin. Plugin snapshots contain the plugin workspace, shared packages, tests, assets and licenses, not the standalone Web app or its tooling. `SOURCE_REVISION` in a snapshot identifies the full source commit.
+
+From the development branch, run `bun run package:obsidian <new-directory>` to export committed sources. Commit that snapshot on a separate `review/opal-plugin-*` branch for a directory preview. Don't merge the snapshot back into `main`.
+
+For release, tag the reviewed snapshot with the manifest version (e.g. `1.2.3`, without `v`) and push the tag. After the tag's **Plugin** workflow passes, download its `opal-obsidian` artifact. Verify `main.js`, `styles.css` and `manifest.json` with `gh attestation verify <file> --repo clssck/opal --source-ref refs/tags/<version>` and publish those exact files.
 
 ## License and credits
 
@@ -53,4 +61,4 @@ Opal's original code is [MIT licensed](LICENSE). Third-party code, fonts, icons 
 
 - The query engine adapts parts of Michael Brenan's [Dataview](https://github.com/blacksmithgu/obsidian-dataview) under the [MIT license](packages/core/src/dataview/vendor/LICENSE.txt). See the [source and changes](packages/core/src/dataview/vendor/SOURCE.txt).
 - Table formulas use [Advanced Tables](https://github.com/tgrosinger/md-advanced-tables). The plugin bundle includes `table-licenses.txt` and the [Excalifont license](packages/canvas/render/fonts/OFL.txt).
-- See the [icon pack terms](assets/packs/LICENSES.md), [Apache 2.0](licenses/Apache-2.0.txt), [Lucide and Feather licenses](licenses/Lucide.txt), and the [web icon themes](apps/web/src/icons/themes) for asset credits and restrictions.
+- See the [icon pack terms](assets/packs/LICENSES.md), [Apache 2.0](licenses/Apache-2.0.txt), [Lucide and Feather licenses](licenses/Lucide.txt), and the [web icon themes](https://github.com/clssck/opal/tree/main/apps/web/src/icons/themes) for asset credits and restrictions.

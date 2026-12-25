@@ -685,8 +685,8 @@ function convertEdge(cell: Cell, ctx: Ctx, id: string, orig: Element | null): Co
 
 	const sh = headOf(props, "start");
 	const eh = headOf(props, "end");
-	const xs = pts.map((p) => p[0] - a![0]);
-	const ys = pts.map((p) => p[1] - a![1]);
+	const xs = pts.map((p) => p[0] - a[0]);
+	const ys = pts.map((p) => p[1] - a[1]);
 	// Edge labels may be separate child cells of the edge (draw.io "edge label" vertices).
 	let text = labelOf(cell, props);
 	if (text === "") {
@@ -704,7 +704,7 @@ function convertEdge(cell: Cell, ctx: Ctx, id: string, orig: Element | null): Co
 			style,
 		),
 		type: "connector",
-		points: pts.map((p): Vec2 => [p[0] - a![0], p[1] - a![1]]),
+		points: pts.map((p): Vec2 => [p[0] - a[0], p[1] - a[1]]),
 		routing,
 		startHead: sh.head,
 		endHead: eh.head,

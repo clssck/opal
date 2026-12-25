@@ -53,7 +53,7 @@ export function executeCore(
     let errors: { index: number; message: string }[] = []
 
     switch (op.type) {
-      case 'where':
+      case 'where': {
         let whereResult: Pagerow[] = []
         for (let index = 0; index < rows.length; index++) {
           let row = rows[index]
@@ -64,7 +64,8 @@ export function executeCore(
 
         rows = whereResult
         break
-      case 'sort':
+      }
+      case 'sort': {
         let sortFields = op.fields
         // A key that is entirely numeric text sorts by its number; parse it once per row, not per comparison.
         let taggedData: {
@@ -114,7 +115,8 @@ export function executeCore(
 
         rows = taggedData.map((v) => v.data)
         break
-      case 'limit':
+      }
+      case 'limit': {
         let limiting = context.evaluate(op.amount)
         if (!limiting.successful)
           return Result.failure("Failed to execute 'limit' statement: " + limiting.error)
@@ -129,7 +131,8 @@ export function executeCore(
           return Result.failure('LIMIT must be a non-negative integer')
         if (limiting.value < rows.length) rows = rows.slice(0, limiting.value)
         break
-      case 'group':
+      }
+      case 'group': {
         let groupData: { data: Pagerow; key: Literal }[] = []
         for (let index = 0; index < rows.length; index++) {
           let value = context.evaluate(op.field.field, rows[index].data)
@@ -175,7 +178,8 @@ export function executeCore(
         })
         identMeaning = { type: 'group', name: op.field.name, on: identMeaning }
         break
-      case 'flatten':
+      }
+      case 'flatten': {
         let flattenResult: Pagerow[] = []
         for (let index = 0; index < rows.length; index++) {
           let row = rows[index]
@@ -197,6 +201,7 @@ export function executeCore(
         if (identMeaning.type == 'group' && identMeaning.name == op.field.name)
           identMeaning = identMeaning.on
         break
+      }
       default:
         return Result.failure("Unrecognized query operation '" + op.type + "'")
     }
