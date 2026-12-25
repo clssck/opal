@@ -56,9 +56,7 @@ describe('vault ownership during restoration', () => {
       await unlocked.promise
       expect(owner.holdsLock()).toBe(false)
       expect(transitions).toEqual(
-        action === 'request'
-          ? ['aborted', 'active', 'flushed', 'inactive']
-          : ['aborted'],
+        action === 'request' ? ['aborted', 'active', 'flushed', 'inactive'] : ['aborted'],
       )
       owner.dispose()
     },

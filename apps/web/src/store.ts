@@ -107,6 +107,7 @@ import {
   ExistsError,
   type MoveJournalV1,
   type MoveProgress,
+  MoveManifestLimitError,
   type MoveRecoveryAction,
   type MoveRecoveryEvidence,
   type ReadResult,
@@ -1641,6 +1642,10 @@ export function restartVaultDiscovery(): Promise<void> {
   return discoverVault(currentAdapter, false)
 }
 
+// Opening a vault waits for this inspection. Past the limit the move is left for
+// the user to resolve, where hashing runs without a limit and can be cancelled.
+const MOVE_INSPECTION_TIMEOUT_MS = 15_000
+
 async function inspectPersistedMoves(
   currentAdapter: VaultAdapter,
   signal?: AbortSignal,
@@ -1653,9 +1658,29 @@ async function inspectPersistedMoves(
   const journals = await loadMoveJournals(currentAdapter.vaultId)
   const recoveries: MoveRecoveryItem[] = []
   let changed = false
+  if (!isCurrent()) return changed
+  if (journals.length > 0) {
+    updateWorkspace({ move: { phase: 'moving', progress: null, error: null, recoveries: [] } })
+  }
   for (const journal of journals) {
     if (!isCurrent()) return changed
-    const evidence = await currentAdapter.inspectMoveRecovery(journal, signal)
+    const timeout = AbortSignal.timeout(MOVE_INSPECTION_TIMEOUT_MS)
+    let evidence: MoveRecoveryEvidence
+    try {
+      evidence = await currentAdapter.inspectMoveRecovery(
+        journal,
+        signal ? AbortSignal.any([signal, timeout]) : timeout,
+      )
+    } catch (error) {
+      if (!isCurrent()) return changed
+      if (!timeout.aborted && !(error instanceof MoveManifestLimitError)) throw error
+      recoveries.push({
+        journal,
+        evidence: { source: 'unknown', destination: 'unknown', stage: 'unknown' },
+        recommended: 'needs-recovery',
+      })
+      continue
+    }
     if (!isCurrent()) return changed
     const recommended = classifyMoveRecovery(journal, evidence)
     if (
@@ -1836,9 +1861,6 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
       else ownershipSignal.addEventListener('abort', abortForOwnership, { once: true })
       moveController?.abort(new DOMException('Move recovery superseded', 'AbortError'))
       moveController = controller
-      updateWorkspace({
-        move: { phase: 'moving', progress: null, error: null, recoveries: [] },
-      })
       try {
         await inspectPersistedMoves(next, controller.signal)
       } catch (error) {
@@ -1855,22 +1877,19 @@ async function activateVault(next: VaultAdapter, generation: number): Promise<vo
         ownershipSignal.removeEventListener('abort', abortForOwnership)
         if (moveController === controller) {
           moveController = null
-          if (
-            controller.signal.aborted &&
-            generation === sessionGeneration &&
-            adapter === next
-          ) {
+          if (controller.signal.aborted && generation === sessionGeneration && adapter === next) {
             updateWorkspace({
               move: { phase: 'idle', progress: null, error: null, recoveries: [] },
             })
           }
         }
       }
-      if (ownershipSignal.aborted || generation !== sessionGeneration || adapter !== next) return
+      if (generation !== sessionGeneration || adapter !== next) return
       if (initialOwnershipAcquire) {
         initialOwnershipAcquire = false
         return
       }
+      if (ownershipSignal.aborted) return
       await revalidateActiveDocuments()
       const document = activeDocument()
       if (document && isMarkdownPath(document.path)) scheduleMetadataStartup()
@@ -2980,26 +2999,24 @@ async function inspectFailedMove(
   currentAdapter: VaultAdapter,
   from: string,
   to: string,
-  signal?: AbortSignal,
 ): Promise<boolean> {
   const journals = (await loadMoveJournals(currentAdapter.vaultId)).filter(
     (journal) => journal.from === from && journal.to === to,
   )
   const recoveries: MoveRecoveryItem[] = []
   for (const journal of journals) {
-    signal?.throwIfAborted()
-    const evidence = await currentAdapter.inspectMoveRecovery(journal, signal)
+    const evidence = await currentAdapter.inspectMoveRecovery(journal)
     const recommended = classifyMoveRecovery(journal, evidence)
     if (
       evidence.source === 'missing' &&
       evidence.destination === 'matches' &&
       (recommended === 'clear' || recommended === 'cleanup-stage')
     ) {
-      const recovered = await currentAdapter.recoverMove(journal, { signal })
+      const recovered = await currentAdapter.recoverMove(journal)
       if (recovered !== 'needs-recovery') return true
       recoveries.push({
         journal,
-        evidence: await currentAdapter.inspectMoveRecovery(journal, signal),
+        evidence: await currentAdapter.inspectMoveRecovery(journal),
         recommended: recovered,
       })
       continue
@@ -3139,7 +3156,8 @@ async function moveOnDisk(
     return true
   } catch (error) {
     try {
-      if (await inspectFailedMove(currentAdapter, from, to, controller.signal)) return true
+      // A cancelled move still needs its journal inspected, so its signal stays out.
+      if (await inspectFailedMove(currentAdapter, from, to)) return true
     } catch (inspectionError) {
       updateWorkspace({
         move: {

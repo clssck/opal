@@ -13,6 +13,7 @@ import {
   type MoveOptions,
   type MovePhase,
   type MoveProgress,
+  MoveManifestLimitError,
   type MoveRecoveryAction,
   type MoveRecoveryEvidence,
   type MoveResult,
@@ -35,21 +36,8 @@ export const MOVE_MANIFEST_LIMITS = {
   maxDirectories: 10_000,
   maxDepth: 64,
   maxBytes: 10 * 1024 * 1024 * 1024,
-  maxDurationMs: 15_000,
   batchSize: 128,
 } as const
-
-class MoveManifestLimitError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'MoveManifestLimitError'
-  }
-}
-
-interface ManifestDeadline {
-  readonly signal: AbortSignal
-  readonly expiresAt: number
-}
 
 interface ManifestCaptureState {
   files: number
@@ -106,39 +94,6 @@ function abortIfRequested(signal?: AbortSignal): void {
   throw new DOMException('Move aborted', 'AbortError')
 }
 
-function checkManifestDeadline(deadline: ManifestDeadline): void {
-  abortIfRequested(deadline.signal)
-  if (performance.now() <= deadline.expiresAt) return
-  throw new MoveManifestLimitError('Move manifest inspection exceeded the time limit.')
-}
-
-async function withManifestDeadline<T>(
-  signal: AbortSignal | undefined,
-  operation: (deadline: ManifestDeadline) => Promise<T>,
-): Promise<T> {
-  abortIfRequested(signal)
-  const controller = new AbortController()
-  const forwardAbort = (): void => controller.abort(signal?.reason)
-  signal?.addEventListener('abort', forwardAbort, { once: true })
-  const deadline: ManifestDeadline = {
-    signal: controller.signal,
-    expiresAt: performance.now() + MOVE_MANIFEST_LIMITS.maxDurationMs,
-  }
-  const timeout = globalThis.setTimeout(
-    () =>
-      controller.abort(
-        new MoveManifestLimitError('Move manifest inspection exceeded the time limit.'),
-      ),
-    MOVE_MANIFEST_LIMITS.maxDurationMs,
-  )
-  try {
-    return await operation(deadline)
-  } finally {
-    globalThis.clearTimeout(timeout)
-    signal?.removeEventListener('abort', forwardAbort)
-  }
-}
-
 function pathDepth(path: string): number {
   return path === '' ? 0 : path.split('/').filter(Boolean).length
 }
@@ -174,15 +129,15 @@ function assertManifestWithinLimits(manifest: MoveManifest): void {
 }
 
 async function manifestCheckpoint(
-  deadline: ManifestDeadline,
   state: ManifestCaptureState,
+  signal?: AbortSignal,
 ): Promise<void> {
-  checkManifestDeadline(deadline)
+  abortIfRequested(signal)
   state.entriesSinceYield++
   if (state.entriesSinceYield < MOVE_MANIFEST_LIMITS.batchSize) return
   state.entriesSinceYield = 0
   await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0))
-  checkManifestDeadline(deadline)
+  abortIfRequested(signal)
 }
 
 // A missing entry, or a path segment of the wrong kind, is the only failure that
@@ -231,7 +186,6 @@ interface MoveRecoveryRun {
   readonly journal: MoveJournalV1
   readonly stagePath: string
   readonly options: MoveOptions
-  readonly deadline: ManifestDeadline
   progress(phase: MovePhase, filesCopied?: number, bytesCopied?: number): MoveProgress
   enter(phase: MovePhase): Promise<void>
   cleanupStage(): Promise<void>
@@ -488,28 +442,14 @@ export class HandleAdapter implements VaultAdapter {
     journal: MoveJournalV1,
     signal?: AbortSignal,
   ): Promise<MoveRecoveryEvidence> {
-    return withManifestDeadline(signal, (deadline) =>
-      this.inspectMoveRecoveryWithinDeadline(journal, deadline),
-    )
-  }
-
-  private async inspectMoveRecoveryWithinDeadline(
-    journal: MoveJournalV1,
-    deadline: ManifestDeadline,
-  ): Promise<MoveRecoveryEvidence> {
     if (journal.vaultId !== this.vaultId || journal.vaultKind !== this.kind) {
       throw new Error('Move journal belongs to a different vault.')
     }
     assertManifestWithinLimits(journal.manifest)
-    const source = await this.manifestEvidence(journal.from, journal.manifest, true, deadline)
-    const destination = await this.manifestEvidence(
-      journal.to,
-      journal.manifest,
-      false,
-      deadline,
-    )
+    const source = await this.manifestEvidence(journal.from, journal.manifest, true, signal)
+    const destination = await this.manifestEvidence(journal.to, journal.manifest, false, signal)
     const stage = journal.stagePath
-      ? await this.manifestEvidence(journal.stagePath, journal.manifest, false, deadline)
+      ? await this.manifestEvidence(journal.stagePath, journal.manifest, false, signal)
       : 'missing'
     return { source, destination, stage }
   }
@@ -518,35 +458,31 @@ export class HandleAdapter implements VaultAdapter {
     persisted: MoveJournalV1,
     options: MoveOptions = {},
   ): Promise<MoveRecoveryAction> {
-    return withManifestDeadline(options.signal, async (deadline) => {
-      const boundedOptions = { ...options, signal: deadline.signal }
-      const evidence = await this.inspectMoveRecoveryWithinDeadline(persisted, deadline)
-      const action = classifyMoveRecovery(persisted, evidence)
-      if (action === 'needs-recovery') return action
+    const evidence = await this.inspectMoveRecovery(persisted, options.signal)
+    const action = classifyMoveRecovery(persisted, evidence)
+    if (action === 'needs-recovery') return action
 
-      const expectedStage = `.opal-moves/${persisted.id}/payload`
-      if (
-        persisted.mode === 'staged' &&
-        action !== 'clear' &&
-        persisted.stagePath !== expectedStage
-      ) {
-        throw new Error('Move journal has an invalid staging path.')
-      }
-      const run = this.moveRecoveryRun(persisted, expectedStage, boundedOptions, deadline)
-      if (action === 'cleanup-stage') await run.cleanupStage()
-      else if (action === 'finish-source-removal') await this.finishRecoveredSourceRemoval(run)
-      else if (action === 'retry-native') await this.retryNativeMove(run)
-      else if (action !== 'clear') await this.recommitStagedMove(run, action, evidence)
-      if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, persisted.id)
-      return action
-    })
+    const expectedStage = `.opal-moves/${persisted.id}/payload`
+    if (
+      persisted.mode === 'staged' &&
+      action !== 'clear' &&
+      persisted.stagePath !== expectedStage
+    ) {
+      throw new Error('Move journal has an invalid staging path.')
+    }
+    const run = this.moveRecoveryRun(persisted, expectedStage, options)
+    if (action === 'cleanup-stage') await run.cleanupStage()
+    else if (action === 'finish-source-removal') await this.finishRecoveredSourceRemoval(run)
+    else if (action === 'retry-native') await this.retryNativeMove(run)
+    else if (action !== 'clear') await this.recommitStagedMove(run, action, evidence)
+    if (!options.preserveJournalOnSuccess) await clearMoveJournal(this.vaultId, persisted.id)
+    return action
   }
 
   private moveRecoveryRun(
     persisted: MoveJournalV1,
     stagePath: string,
     options: MoveOptions,
-    deadline: ManifestDeadline,
   ): MoveRecoveryRun {
     let journal = persisted
     const progress = (phase: MovePhase, filesCopied = 0, bytesCopied = 0): MoveProgress => ({
@@ -561,7 +497,6 @@ export class HandleAdapter implements VaultAdapter {
       journal: persisted,
       stagePath,
       options,
-      deadline,
       progress,
       enter: async (phase: MovePhase): Promise<void> => {
         journal = { ...journal, phase }
@@ -574,10 +509,10 @@ export class HandleAdapter implements VaultAdapter {
   }
 
   private async finishRecoveredSourceRemoval(run: MoveRecoveryRun): Promise<void> {
-    const { journal, options, deadline } = run
+    const { journal, options } = run
     await run.enter('removing-source')
-    const destination = await this.captureManifest(journal.to, options.signal, deadline)
-    const source = await this.captureManifest(journal.from, options.signal, deadline)
+    const destination = await this.captureManifest(journal.to, options.signal)
+    const source = await this.captureManifest(journal.from, options.signal)
     if (
       !manifestMatches(journal.manifest, source, true) ||
       !manifestMatches(journal.manifest, destination, false)
@@ -603,7 +538,7 @@ export class HandleAdapter implements VaultAdapter {
       const destination = await resolveDir(this.root, parentPath(journal.to))
       await source.move(destination, nameOf(journal.to))
       await run.enter('verifying-destination')
-      const actual = await this.captureManifest(journal.to, options.signal, run.deadline)
+      const actual = await this.captureManifest(journal.to, options.signal)
       if (!manifestMatches(journal.manifest, actual, false) || (await this.exists(journal.from))) {
         throw new Error('Native move retry verification failed.')
       }
@@ -627,7 +562,7 @@ export class HandleAdapter implements VaultAdapter {
         options.onProgress?.(run.progress('staging', files, bytes)),
       )
       await run.enter('verifying-stage')
-      const staged = await this.captureManifest(stagePath, options.signal, run.deadline)
+      const staged = await this.captureManifest(stagePath, options.signal)
       if (!manifestMatches(journal.manifest, staged, false)) {
         throw new Error('Recovered move staging verification failed.')
       }
@@ -645,13 +580,13 @@ export class HandleAdapter implements VaultAdapter {
         true,
       )
       await run.enter('verifying-destination')
-      const destination = await this.captureManifest(journal.to, options.signal, run.deadline)
+      const destination = await this.captureManifest(journal.to, options.signal)
       if (!manifestMatches(journal.manifest, destination, false)) {
         throw new Error('Recovered move destination verification failed.')
       }
       await run.enter('removing-source')
-      const finalDestination = await this.captureManifest(journal.to, options.signal, run.deadline)
-      const source = await this.captureManifest(journal.from, options.signal, run.deadline)
+      const finalDestination = await this.captureManifest(journal.to, options.signal)
+      const source = await this.captureManifest(journal.from, options.signal)
       if (
         !manifestMatches(journal.manifest, finalDestination, false) ||
         !manifestMatches(journal.manifest, source, true)
@@ -675,17 +610,8 @@ export class HandleAdapter implements VaultAdapter {
     }
   }
 
-  private async captureManifest(
-    path: string,
-    signal?: AbortSignal,
-    deadline?: ManifestDeadline,
-  ): Promise<MoveManifest> {
-    if (!deadline) {
-      return withManifestDeadline(signal, (bounded) =>
-        this.captureManifest(path, bounded.signal, bounded),
-      )
-    }
-    checkManifestDeadline(deadline)
+  private async captureManifest(path: string, signal?: AbortSignal): Promise<MoveManifest> {
+    abortIfRequested(signal)
     const state: ManifestCaptureState = {
       files: 0,
       directories: 0,
@@ -693,10 +619,10 @@ export class HandleAdapter implements VaultAdapter {
       entriesSinceYield: 0,
     }
     const fileHandle = await this.resolveFileIfPresent(path)
-    checkManifestDeadline(deadline)
+    abortIfRequested(signal)
     if (fileHandle) {
       const file = await fileHandle.getFile()
-      checkManifestDeadline(deadline)
+      abortIfRequested(signal)
       state.files = 1
       state.bytes = file.size
       if (!Number.isSafeInteger(state.bytes) || state.bytes < 0) {
@@ -713,7 +639,7 @@ export class HandleAdapter implements VaultAdapter {
             path: '',
             size: file.size,
             mtimeMs: file.lastModified,
-            digest: await digestFile(file, deadline.signal),
+            digest: await digestFile(file, signal),
           },
         ],
         bytes: file.size,
@@ -721,7 +647,7 @@ export class HandleAdapter implements VaultAdapter {
     }
 
     const directory = await resolveDir(this.root, path)
-    checkManifestDeadline(deadline)
+    abortIfRequested(signal)
     const directories: string[] = []
     const files: MoveManifestFile[] = []
     const visit = async (
@@ -729,7 +655,7 @@ export class HandleAdapter implements VaultAdapter {
       relative: string,
       depth: number,
     ): Promise<void> => {
-      checkManifestDeadline(deadline)
+      abortIfRequested(signal)
       if (depth > MOVE_MANIFEST_LIMITS.maxDepth) {
         throw new MoveManifestLimitError('Move manifest exceeds the path depth limit.')
       }
@@ -744,7 +670,7 @@ export class HandleAdapter implements VaultAdapter {
           left.name === right.name ? 0 : left.name < right.name ? -1 : 1,
         )
         for (const entry of entries) {
-          checkManifestDeadline(deadline)
+          abortIfRequested(signal)
           const child = joinPath(relative, entry.name)
           const childDepth = depth + 1
           if (childDepth > MOVE_MANIFEST_LIMITS.maxDepth) {
@@ -758,7 +684,7 @@ export class HandleAdapter implements VaultAdapter {
               throw new MoveManifestLimitError('Move manifest exceeds the file limit.')
             }
             const file = await (entry as FileSystemFileHandle).getFile()
-            checkManifestDeadline(deadline)
+            abortIfRequested(signal)
             if (!Number.isSafeInteger(file.size) || file.size < 0) {
               throw new MoveManifestLimitError('Move manifest contains an invalid file size.')
             }
@@ -770,15 +696,15 @@ export class HandleAdapter implements VaultAdapter {
               path: child,
               size: file.size,
               mtimeMs: file.lastModified,
-              digest: await digestFile(file, deadline.signal),
+              digest: await digestFile(file, signal),
             })
           }
-          await manifestCheckpoint(deadline, state)
+          await manifestCheckpoint(state, signal)
         }
         entries = []
       }
       for await (const entry of dir.values()) {
-        checkManifestDeadline(deadline)
+        abortIfRequested(signal)
         entries.push(entry)
         if (entries.length === MOVE_MANIFEST_LIMITS.batchSize) await processEntries()
       }
@@ -786,9 +712,7 @@ export class HandleAdapter implements VaultAdapter {
     }
     await visit(directory, '', 0)
     directories.sort((left, right) => (left === right ? 0 : left < right ? -1 : 1))
-    files.sort((left, right) =>
-      left.path === right.path ? 0 : left.path < right.path ? -1 : 1,
-    )
+    files.sort((left, right) => (left.path === right.path ? 0 : left.path < right.path ? -1 : 1))
     return {
       sourceKind: 'folder',
       directories,
@@ -801,13 +725,13 @@ export class HandleAdapter implements VaultAdapter {
     path: string,
     manifest: MoveManifest,
     includeMtime: boolean,
-    deadline: ManifestDeadline,
+    signal?: AbortSignal,
   ): Promise<MoveEvidence> {
     try {
-      const actual = await this.captureManifest(path, deadline.signal, deadline)
+      const actual = await this.captureManifest(path, signal)
       return manifestMatches(manifest, actual, includeMtime) ? 'matches' : 'changed'
     } catch (error) {
-      if (deadline.signal.aborted || error instanceof MoveManifestLimitError) throw error
+      if (signal?.aborted || error instanceof MoveManifestLimitError) throw error
       if (error instanceof DOMException && error.name === 'NotFoundError') return 'missing'
       return 'unknown'
     }
