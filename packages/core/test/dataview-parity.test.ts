@@ -214,6 +214,43 @@ describe('DQL operations', () => {
     })
     expect(evaluateInline('progress(3, 5)', rows)).toEqual({ kind: 'progress', value: 3, max: 5 })
   })
+  it('keeps safe regex functions while rejecting expensive patterns and oversized operands', () => {
+    expect(evaluateInline('regextest("^opal[0-9]+$", "opal42")', rows)).toBe(true)
+    expect(evaluateInline('regexmatch("opal[0-9]+", "opal42")', rows)).toBe(true)
+    expect(evaluateInline('regexreplace("opal-42", "[0-9]+", "7")', rows)).toBe('opal-7')
+    expect(evaluateInline('split("alpha, beta", ", *")', rows)).toEqual(['alpha', 'beta'])
+
+    for (const pattern of [
+      '^#?project-[a-z]+(-[0-9]+)?$',
+      '(foo|bar)+',
+      '([0-9]{1,3}[.]){3}[0-9]{1,3}',
+    ])
+      expect(() => evaluateInline(`regextest("${pattern}", "x")`, rows)).not.toThrow()
+
+    for (const expression of [
+      'regextest("(a|aa)+$", "aaaaaaaa!")',
+      'regextest("([a-c]|B)+$", "aaaaaaaa!")',
+      'regextest("(a?){25}a{25}", "aaaaaaaa!")',
+      'regextest("(a+)+$", "aaaaaaaa!")',
+      'regexmatch("(a+)+$", "aaaaaaaa!")',
+      'regexreplace("aaaaaaaa!", "(a+)+$", "")',
+      'split("aaaaaaaa!", "(a+)+$")',
+    ]) {
+      expect(() => evaluateInline(expression, rows)).toThrow('Unsafe or unsupported')
+    }
+
+    const longPattern = 'a'.repeat(501)
+    expect(() => evaluateInline(`regextest(${JSON.stringify(longPattern)}, "a")`, rows)).toThrow(
+      'maximum 500',
+    )
+    const longInput = 'a'.repeat(10_001)
+    expect(() => evaluateInline(`regextest("a", ${JSON.stringify(longInput)})`, rows)).toThrow(
+      'maximum 10000',
+    )
+    expect(() => evaluateInline('regexreplace("a", "[", "b")', rows)).toThrow(
+      "Invalid regexp '[' in regexreplace",
+    )
+  })
   it('does not expose JS or inherited functions through data or DQL', () => {
     for (const expression of [
       'this.constructor',

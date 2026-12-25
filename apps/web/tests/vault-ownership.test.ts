@@ -34,7 +34,11 @@ describe('vault ownership during restoration', () => {
         },
       })
       const owner = createVaultOwnership('restoring', {
-        onAcquire: () => restored.promise,
+        onAcquire: (signal) => {
+          expect(signal.aborted).toBe(false)
+          signal.addEventListener('abort', () => transitions.push('aborted'), { once: true })
+          return restored.promise
+        },
         onChange: (active) => transitions.push(active ? 'active' : 'inactive'),
         onRelease: async () => {
           transitions.push('flushed')
@@ -46,11 +50,14 @@ describe('vault ownership during restoration', () => {
       if (action === 'request')
         channel.onmessage?.(new MessageEvent('message', { data: { t: 'request' } }))
       else owner.dispose()
+      expect(transitions).toContain('aborted')
       restored.resolve()
       await ready
       await unlocked.promise
       expect(owner.holdsLock()).toBe(false)
-      expect(transitions).toEqual(action === 'request' ? ['active', 'flushed', 'inactive'] : [])
+      expect(transitions).toEqual(
+        action === 'request' ? ['aborted', 'active', 'flushed', 'inactive'] : ['aborted'],
+      )
       owner.dispose()
     },
   )

@@ -8,7 +8,7 @@ import { StatusBar } from '../src/components/StatusBar'
 
 const [state, update] = createStore({
   active: true,
-  index: { done: true, total: 1 },
+  index: { done: true, total: 1, oversized: 0 },
   mode: 'live',
   saveStatus: {} as Record<string, string>,
   note: { path: 'Plan.md', content: 'Notes', revision: 1, savedRevision: 0 },
@@ -55,9 +55,11 @@ it('keeps a single view-mode tab stop without switching editors while browsing m
     update((draft) => {
       draft.note.savedRevision = 1
       delete draft.saveStatus['Plan.md']
+      draft.index.oversized = 2
     })
     flush()
     expect(root.textContent).toContain('Saved')
+    expect(root.textContent).toContain('2 notes too large to index')
   } finally {
     dispose()
     root.remove()

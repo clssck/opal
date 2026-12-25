@@ -179,11 +179,11 @@ function sanitizeInto(source: XmlElement, out: XmlNode[], holder: string, state:
   }
 }
 
-/** Parses and sanitizes SVG text into a tree. Throws SvgError if the input is not an SVG document. */
-export function parseSanitizedSvg(svgText: string): XmlElement {
+function parseSanitizedSvgWithLimit(svgText: string, maxLength: number): XmlElement {
+  if (svgText.length > maxLength) throw new SvgError(`SVG is too large (${svgText.length} > ${maxLength} characters)`);
   let root: XmlElement;
   try {
-    root = parseXml(svgText);
+    root = parseXml(svgText, { maxAttributeCharacters: maxLength, maxTextCharacters: maxLength });
   } catch (error) {
     throw new SvgError(`Not a valid SVG document: ${(error as Error).message}`);
   }
@@ -198,6 +198,11 @@ export function parseSanitizedSvg(svgText: string): XmlElement {
   sanitizeInto(root, clean.children, 'svg', state);
   if (state.usesXlink) clean.attrs.set('xmlns:xlink', XLINK_NS);
   return clean;
+}
+
+/** Parses and sanitizes bounded SVG text into a tree. Throws SvgError if the input is not an SVG document. */
+export function parseSanitizedSvg(svgText: string): XmlElement {
+  return parseSanitizedSvgWithLimit(svgText, DEFAULT_MAX_USER_SVG_LENGTH);
 }
 
 /**
@@ -434,9 +439,7 @@ export interface NormalizeUserSvgOptions {
  */
 export function normalizeUserSvg(svgText: string, options: NormalizeUserSvgOptions = {}): NormalizedSvg {
   const maxLength = options.maxLength ?? DEFAULT_MAX_USER_SVG_LENGTH;
-  if (svgText.length > maxLength) throw new SvgError(`SVG is too large (${svgText.length} > ${maxLength} characters)`);
-
-  const root = parseSanitizedSvg(svgText);
+  const root = parseSanitizedSvgWithLimit(svgText, maxLength);
   const size = intrinsicSize(root) ?? { w: DEFAULT_SIZE, h: DEFAULT_SIZE };
   if (!parseViewBox(root)) root.attrs.set('viewBox', `0 0 ${size.w} ${size.h}`);
   root.attrs.delete('width');

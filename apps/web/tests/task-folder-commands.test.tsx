@@ -32,7 +32,7 @@ vi.mock('../src/workspace/persist', () => ({
 vi.mock('../src/vault/ownership', () => ({
   createVaultOwnership: (
     _vaultId: string,
-    hooks: { onAcquire(): Promise<void>; onChange?(active: boolean): void },
+    hooks: { onAcquire(signal: AbortSignal): Promise<void>; onChange?(active: boolean): void },
   ) => {
     let active = false
     let acquiring: Promise<void> | undefined
@@ -40,7 +40,7 @@ vi.mock('../src/vault/ownership', () => ({
       start: vi.fn(),
       whenActive: () => {
         if (active) return Promise.resolve()
-        acquiring ??= hooks.onAcquire().then(() => {
+        acquiring ??= hooks.onAcquire(new AbortController().signal).then(() => {
           active = true
           hooks.onChange?.(true)
         })
