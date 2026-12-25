@@ -89,5 +89,7 @@ export interface GraphData {
 export interface IndexProgress {
   indexed: number
   total: number
+  /** Markdown files skipped before reading because they exceed the indexing limit. */
+  oversized: number
   done: boolean
 }

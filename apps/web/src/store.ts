@@ -391,7 +391,7 @@ const [state, setState] = createStore<OpalState>({
   gateError: null,
   installedServiceWorkerUpdate: null,
   metadataHealth: { status: 'idle', error: null },
-  index: { indexed: 0, total: 0, done: true },
+  index: { indexed: 0, total: 0, oversized: 0, done: true },
   indexVersion: 0,
   snippets: [],
 })
@@ -653,7 +653,7 @@ function failMetadataClient(
   client.dispose()
   const detail = errMsg(error)
   setState((s) => {
-    Object.assign(s.index, { indexed: 0, total: 0, done: true })
+    Object.assign(s.index, { indexed: 0, total: 0, oversized: 0, done: true })
     s.metadataHealth.status = 'failed'
     s.metadataHealth.error = {
       code: detail.includes('OPFS lock') ? 'cache-locked' : code,
@@ -1077,7 +1077,7 @@ function resetVaultSession(): void {
     s.vaultKind = null
     s.active = true
     s.notice = null
-    Object.assign(s.index, { indexed: 0, total: 0, done: true })
+    Object.assign(s.index, { indexed: 0, total: 0, oversized: 0, done: true })
     s.indexVersion += 1
     s.snippets = []
   })

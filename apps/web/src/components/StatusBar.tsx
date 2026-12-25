@@ -40,6 +40,12 @@ export const StatusBar: Component = () => {
         <Show when={state.index.done && state.index.total > 0}>
           <span class='sb-item sb-count'>{state.index.total} notes</span>
         </Show>
+        <Show when={state.index.done && state.index.oversized > 0}>
+          <span class='sb-item sb-count'>
+            {state.index.oversized} {state.index.oversized === 1 ? 'note' : 'notes'} too large to
+            index
+          </span>
+        </Show>
       </div>
       <Show when={activeDocument()}>
         <div class='sb-section sb-section-right'>
