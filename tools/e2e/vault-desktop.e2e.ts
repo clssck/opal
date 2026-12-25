@@ -101,7 +101,7 @@ async function persisted(page: Page, edited: string, noteCount: number) {
               const records = tx.objectStore(store)
               const [count, last] = await Promise.all([
                 read(records.count()),
-                read<FileStat | undefined>(records.get(edited)),
+                read(records.get(edited) as IDBRequest<FileStat | undefined>),
               ])
               const current =
                 last?.mtime === stat.mtime && last.ctime === stat.ctime && last.size === stat.size
@@ -192,8 +192,8 @@ function waitFor(page: Page, want: Want, since: number, timeout = 60_000): Promi
         let tick: number | undefined
         const finish = (timedOut: boolean) => {
           observer.disconnect()
-          clearInterval(tick)
-          clearTimeout(stable)
+          window.clearInterval(tick)
+          window.clearTimeout(stable)
           resolve({ ms: (found ?? Date.now()) - since, timedOut, state: read() })
         }
         const check = () => {
@@ -217,7 +217,7 @@ function waitFor(page: Page, want: Want, since: number, timeout = 60_000): Promi
               )
             }
           } else {
-            clearTimeout(stable)
+            window.clearTimeout(stable)
             found = undefined
           }
         }

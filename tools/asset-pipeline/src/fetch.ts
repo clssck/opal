@@ -1,12 +1,11 @@
-import { mkdir, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { $ } from "bun";
 import { unzipSync } from "fflate";
 import type { ArchiveSource, LocalDataSource } from "./sources";
 
 /** Repository root: this file lives in tools/asset-pipeline/src. */
-export const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
-export const PACKAGE_ROOT = join(import.meta.dir, "..");
-const CACHE_DIR = join(REPO_ROOT, ".cache", "asset-sources");
+export const REPO_ROOT = `${import.meta.dir}/../../..`;
+export const PACKAGE_ROOT = `${import.meta.dir}/..`;
+const CACHE_DIR = `${REPO_ROOT}/.cache/asset-sources`;
 
 function sha256(bytes: Uint8Array): string {
 	return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -17,7 +16,7 @@ function sha256(bytes: Uint8Array): string {
  * A hash mismatch after a fresh download is fatal: the upstream file changed and the pin must be reviewed.
  */
 export async function loadArchive(source: ArchiveSource): Promise<Uint8Array> {
-	const path = join(CACHE_DIR, source.file);
+	const path = `${CACHE_DIR}/${source.file}`;
 	const cached = Bun.file(path);
 	if (await cached.exists()) {
 		const bytes = new Uint8Array(await cached.arrayBuffer());
@@ -36,18 +35,18 @@ export async function loadArchive(source: ArchiveSource): Promise<Uint8Array> {
 		);
 	}
 
-	await mkdir(dirname(path), { recursive: true });
 	const temp = `${path}.part`;
 	await Bun.write(temp, bytes);
-	await rename(temp, path);
+	// A rename on one filesystem is atomic, so an interrupted run never leaves a partial archive in the cache.
+	await $`mv ${temp} ${path}`;
 	return bytes;
 }
 
 /** Reads an npm-provided data file, verifying its pinned hash. */
 export async function loadLocalJson<T>(source: LocalDataSource): Promise<T> {
 	// Bun can install these data files next to the pipeline or hoist them to the workspace root.
-	const local = join(PACKAGE_ROOT, "node_modules", source.path);
-	const path = (await Bun.file(local).exists()) ? local : join(REPO_ROOT, "node_modules", source.path);
+	const local = `${PACKAGE_ROOT}/node_modules/${source.path}`;
+	const path = (await Bun.file(local).exists()) ? local : `${REPO_ROOT}/node_modules/${source.path}`;
 	const bytes = new Uint8Array(await Bun.file(path).arrayBuffer());
 	const actual = sha256(bytes);
 	if (actual !== source.sha256) {
@@ -60,7 +59,7 @@ export async function loadLocalJson<T>(source: LocalDataSource): Promise<T> {
 
 /** Reads a vendored upstream file kept in this package, verifying its pinned hash. */
 export async function loadVendoredText(relativePath: string, expectedSha256: string): Promise<string> {
-	const bytes = new Uint8Array(await Bun.file(join(PACKAGE_ROOT, "src", relativePath)).arrayBuffer());
+	const bytes = new Uint8Array(await Bun.file(`${PACKAGE_ROOT}/src/${relativePath}`).arrayBuffer());
 	const actual = sha256(bytes);
 	if (actual !== expectedSha256) {
 		throw new Error(
@@ -86,6 +85,5 @@ export function readZipText(
 }
 
 export async function resetDirectory(path: string): Promise<void> {
-	await rm(path, { recursive: true, force: true });
-	await mkdir(path, { recursive: true });
+	await $`rm -rf ${path} && mkdir -p ${path}`;
 }

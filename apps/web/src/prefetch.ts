@@ -61,5 +61,5 @@ export function warmShellChunks(): void {
   // Prefer requestIdleCallback so warming never competes with the mount's own
   // work; fall back to a short timeout where it isn't available (Safari).
   if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 })
-  else setTimeout(run, 200)
+  else window.setTimeout(run, 200)
 }

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 import { type ChunkIcon, type IconChunk, type PackIndex, type SearchRow, parseSanitizedSvg } from "@opal/canvas-assets";
 import { CONCEPT_NAMES, DROPPED_ICONS } from "../src/curation";
@@ -9,10 +8,10 @@ import { LOCAL_DATA, PACKS } from "../src/sources";
 import { VENDOR_ICONS } from "../src/vendors/icons";
 import { TRADEMARK_NOTICES } from "../src/trademarks";
 
-const PACKS_DIR = join(import.meta.dir, "..", "..", "..", "assets", "packs");
-const index = (await Bun.file(join(PACKS_DIR, "index.json")).json()) as PackIndex;
-const rows = (await Bun.file(join(PACKS_DIR, index.search)).json()) as SearchRow[];
-const licenses = await Bun.file(join(PACKS_DIR, "LICENSES.md")).text();
+const PACKS_DIR = `${import.meta.dir}/../../../assets/packs`;
+const index = (await Bun.file(`${PACKS_DIR}/index.json`).json()) as PackIndex;
+const rows = (await Bun.file(`${PACKS_DIR}/${index.search}`).json()) as SearchRow[];
+const licenses = await Bun.file(`${PACKS_DIR}/LICENSES.md`).text();
 const known = new Set(rows.map((row) => row[0]));
 
 interface Shipped {
@@ -25,7 +24,7 @@ const shipped: Shipped[] = (
 	await Promise.all(
 		index.packs.flatMap((pack) =>
 			pack.chunks.map(async (chunk) => {
-				const body = (await Bun.file(join(PACKS_DIR, chunk.file)).json()) as IconChunk;
+				const body = (await Bun.file(`${PACKS_DIR}/${chunk.file}`).json()) as IconChunk;
 				return Object.entries(body.icons).map(([key, icon]): Shipped => ({ key, packId: pack.id, icon }));
 			}),
 		),
@@ -182,7 +181,7 @@ describe("one icon per product", () => {
 	});
 
 	test("there is no variants file and no pack lists the same product twice under one name", async () => {
-		expect(await Bun.file(join(PACKS_DIR, "variants.json")).exists()).toBe(false);
+		expect(await Bun.file(`${PACKS_DIR}/variants.json`).exists()).toBe(false);
 		for (const winner of new Set(Object.values(DROPPED_ICONS))) {
 			const name = byKey.get(winner)?.icon.name;
 			const sameName = shipped.filter(

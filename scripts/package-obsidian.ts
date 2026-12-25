@@ -1,13 +1,12 @@
-import { mkdir, unlink } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import { $ } from 'bun'
 
-const destination = process.argv[2]
+const destination = Bun.argv[2]
 if (!destination) throw new Error('Usage: bun run package:obsidian <new-directory>')
-const out = resolve(destination)
+const out = Bun.fileURLToPath(Bun.pathToFileURL(destination))
 const revision = (await $`git rev-parse --verify HEAD`.text()).trim()
-// Never overlay an existing checkout, including a previous export.
-await mkdir(out)
+// Never overlay an existing checkout, including a previous export: without -p,
+// mkdir fails when the destination exists.
+await $`mkdir ${out}`
 const inputs = [
   '.github/workflows/plugin.yml',
   '.gitignore',
@@ -32,15 +31,15 @@ const inputs = [
   'tsconfig.json',
   'versions.json',
 ]
-const archive = resolve(out, 'source.tar')
+const archive = `${out}/source.tar`
 await $`git archive --format=tar --output=${archive} ${revision} -- ${inputs}`
 await $`tar -xf ${archive} -C ${out}`
-await unlink(archive)
-await Bun.write(resolve(out, 'SOURCE_REVISION'), `${revision}\n`)
+await Bun.file(archive).delete()
+await Bun.write(`${out}/SOURCE_REVISION`, `${revision}\n`)
 
 // The standalone site isn't part of a plugin source distribution. Exercise
 // Obsidian's DOM entry in Bun against the same host helpers as the plugin.
-const domManifest = Bun.file(resolve(out, 'packages/dom/package.json'))
+const domManifest = Bun.file(`${out}/packages/dom/package.json`)
 const dom = await domManifest.json()
 dom.exports['.'] = dom.exports['.']['opal-embedded']
 dom.exports['./assets'] = {
@@ -48,12 +47,12 @@ dom.exports['./assets'] = {
   default: dom.exports['./assets']['opal-embedded'],
 }
 await Bun.write(domManifest, JSON.stringify(dom, null, 2) + '\n')
-const domConfig = Bun.file(resolve(out, 'packages/dom/tsconfig.json'))
+const domConfig = Bun.file(`${out}/packages/dom/tsconfig.json`)
 const options = await domConfig.json()
 options.include = ['src', 'test']
 await Bun.write(domConfig, JSON.stringify(options, null, 2) + '\n')
 
-const manifest = Bun.file(resolve(out, 'package.json'))
+const manifest = Bun.file(`${out}/package.json`)
 const pkg = await manifest.json()
 pkg.workspaces = [
   'apps/obsidian',
@@ -68,7 +67,7 @@ pkg.scripts = {
   check: pkg.scripts.check,
 }
 await Bun.write(manifest, JSON.stringify(pkg, null, 2) + '\n')
-const config = Bun.file(resolve(out, 'tsconfig.json'))
+const config = Bun.file(`${out}/tsconfig.json`)
 const ts = await config.json()
 ts.references = ts.references.filter(
   ({ path }: { path: string }) => path === 'apps/obsidian' || path.startsWith('packages/'),

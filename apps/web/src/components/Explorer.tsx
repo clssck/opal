@@ -153,11 +153,11 @@ export const Explorer: Component = () => {
     },
     (index) => {
       if (index < 0) return
-      const frame = requestAnimationFrame(() => {
+      const frame = window.requestAnimationFrame(() => {
         virtualizer.scrollToIndex(index, { align: 'auto' })
         setReveal(null)
       })
-      return () => cancelAnimationFrame(frame)
+      return () => window.cancelAnimationFrame(frame)
     },
   )
 

@@ -152,7 +152,7 @@ export const StartScreen: Component = () => {
                       type='button'
                       class={buttonVariants({ size: 'lg', class: 'start-grow' })}
                       disabled={busy()}
-                      onClick={onReopen}
+                      onClick={() => void onReopen()}
                     >
                       Reopen “{r().name}”
                     </button>
@@ -194,7 +194,7 @@ export const StartScreen: Component = () => {
                     size: 'lg',
                   })}
                   disabled={busy()}
-                  onClick={onOpen}
+                  onClick={() => void onOpen()}
                 >
                   Open vault…
                 </button>

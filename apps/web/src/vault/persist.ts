@@ -43,7 +43,7 @@ function isMoveJournalV1(value: unknown, vaultId: string): value is MoveJournalV
     manifest.directories.every((path) => typeof path === 'string') &&
     Array.isArray(manifest.files) &&
     manifest.files.every(
-      (file) =>
+      (file: Partial<MoveJournalV1['manifest']['files'][number]> | null) =>
         !!file &&
         typeof file.path === 'string' &&
         typeof file.size === 'number' &&

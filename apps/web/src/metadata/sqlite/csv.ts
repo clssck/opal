@@ -68,7 +68,7 @@ async function readSnapshot(
     path,
   ])
   if (stored?.mtime === mtime && stored.size === size && typeof stored.data === 'string') {
-    const csv: DvPage['csv'] = JSON.parse(stored.data)
+    const csv = JSON.parse(stored.data) as DvPage['csv']
     return { ...dataviewPath(path), tags: [], fields: {}, tasks: [], csv, mtime, size }
   }
   let content: string

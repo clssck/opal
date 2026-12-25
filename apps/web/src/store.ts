@@ -321,7 +321,7 @@ let workspace: Workspace = {
 }
 const [workspaceSource, publishWorkspace] = createSignal(workspace)
 const workspaceView = createProjection(workspaceSource, undefined, {
-  key: (item) => {
+  key: (item: { vaultId?: unknown; id?: unknown }) => {
     if (typeof item.vaultId === 'string') return item.vaultId
     return typeof item.id === 'string' ? item.id : undefined
   },
@@ -755,7 +755,7 @@ function nextTabActivity(): number {
 
 function nextTabId(): string {
   tabIdSeq += 1
-  const random = globalThis.crypto?.randomUUID?.()
+  const random = window.crypto?.randomUUID?.()
   return random ? `tab-${random}` : `tab-${sessionGeneration}-${tabIdSeq}`
 }
 
@@ -2133,7 +2133,7 @@ export function splitPane(
   const session = state.session
   const group = paneById(groupId)
   if (!session || !group) return null
-  const random = globalThis.crypto?.randomUUID?.() ?? `${sessionGeneration}-${++tabIdSeq}`
+  const random = window.crypto?.randomUUID?.() ?? `${sessionGeneration}-${++tabIdSeq}`
   const newGroupId = `pane-${random}`
   replaceSession(
     splitPaneTransition(session, groupId, {

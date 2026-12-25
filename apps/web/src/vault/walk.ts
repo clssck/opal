@@ -110,10 +110,7 @@ async function directEntries(
       kind: handle.kind === 'directory' ? 'folder' : 'file',
       path: joinPath(parent, handle.name),
       name: handle.name,
-      handle:
-        handle.kind === 'directory'
-          ? (handle as FileSystemDirectoryHandle)
-          : (handle as FileSystemFileHandle),
+      handle,
     })
   }
   abortIfRequested(signal)

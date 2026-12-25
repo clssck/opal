@@ -406,7 +406,7 @@ export const RightSidebar: Component = () => {
   const searchTag = (name: string): void => {
     setOverlay('search', true)
     // Defer one frame so a freshly-mounted SearchPanel has attached its listener.
-    requestAnimationFrame(() =>
+    window.requestAnimationFrame(() =>
       window.dispatchEvent(new CustomEvent('opal:search', { detail: { query: `#${name}` } })),
     )
   }

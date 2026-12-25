@@ -1,23 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import type { IconChunk, PackIndex, SearchRow } from "@opal/canvas-assets";
 import { DROPPED_ICONS } from "../src/curation";
 import { DATA_ICONS } from "../src/data-pack/icons";
 import { buildSuccessors, normalizeLabel, type Successors } from "../src/data-pack/successors";
 import { PACKS } from "../src/sources";
 
-const PACKS_DIR = join(import.meta.dir, "..", "..", "..", "assets", "packs");
-const index = (await Bun.file(join(PACKS_DIR, "index.json")).json()) as PackIndex;
-const rows = (await Bun.file(join(PACKS_DIR, index.search)).json()) as SearchRow[];
-const licenses = await Bun.file(join(PACKS_DIR, "LICENSES.md")).text();
-const successors = (await Bun.file(join(PACKS_DIR, "data", "successors.json")).json()) as Successors;
+const PACKS_DIR = `${import.meta.dir}/../../../assets/packs`;
+const index = (await Bun.file(`${PACKS_DIR}/index.json`).json()) as PackIndex;
+const rows = (await Bun.file(`${PACKS_DIR}/${index.search}`).json()) as SearchRow[];
+const licenses = await Bun.file(`${PACKS_DIR}/LICENSES.md`).text();
+const successors = (await Bun.file(`${PACKS_DIR}/data/successors.json`).json()) as Successors;
 const known = new Set(rows.map((row) => row[0]));
 
 const dataPack = index.packs.find((p) => p.id === "data");
 const dataChunks = await Promise.all(
 	(dataPack?.chunks ?? []).map(async (c) => ({
 		chunk: c,
-		body: (await Bun.file(join(PACKS_DIR, c.file)).json()) as IconChunk,
+		body: (await Bun.file(`${PACKS_DIR}/${c.file}`).json()) as IconChunk,
 	})),
 );
 
@@ -49,7 +48,7 @@ describe("data pack metadata", () => {
 	});
 
 	test("the licence text the pack points at ships in the repository", async () => {
-		const text = await Bun.file(join(import.meta.dir, "..", "src", "data-pack", "LICENSE")).text();
+		const text = await Bun.file(`${import.meta.dir}/../src/data-pack/LICENSE`).text();
 		expect(text).toStartWith("MIT License");
 		expect(text).toContain("Mewdraw contributors");
 	});

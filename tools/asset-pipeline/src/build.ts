@@ -6,8 +6,6 @@
  * Sources come from `.cache/asset-sources/` when present and hash-valid, otherwise from the network.
  * Output is deterministic (stable ordering, no timestamps), so a clean rebuild produces a clean git diff.
  */
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import { type ChunkInfo, type PackIndex, type PackInfo, type SearchRow, idPrefixFor } from "@opal/canvas-assets";
 import { loadData } from "./adapters/data";
 import { loadAws, loadAzure, loadGcp, loadKubernetes } from "./adapters/clouds";
@@ -24,7 +22,7 @@ import { CONCEPT_NAMES, DROPPED_ICONS } from "./curation";
 import { TRADEMARK_NOTICES } from "./trademarks";
 import type { BuiltIcon, MonoPolicy, PackSource, RawIcon } from "./types";
 
-const OUTPUT_DIR = join(REPO_ROOT, "assets", "packs");
+const OUTPUT_DIR = `${REPO_ROOT}/assets/packs`;
 /** Anything larger is embedded raster data or traced artwork, not an icon; it would dominate its chunk. */
 const MAX_ICON_BYTES = 60_000;
 
@@ -203,13 +201,12 @@ async function main(): Promise<void> {
 
 	await resetDirectory(OUTPUT_DIR);
 	for (const { meta: m, chunks } of packs) {
-		await mkdir(join(OUTPUT_DIR, m.id), { recursive: true });
-		for (const chunk of chunks) await Bun.write(join(OUTPUT_DIR, fileOf(m.id, chunk.id)), chunk.json);
+		for (const chunk of chunks) await Bun.write(`${OUTPUT_DIR}/${fileOf(m.id, chunk.id)}`, chunk.json);
 	}
-	await Bun.write(join(OUTPUT_DIR, "index.json"), indexJson);
-	await Bun.write(join(OUTPUT_DIR, index.search), searchJson);
-	await Bun.write(join(OUTPUT_DIR, "LICENSES.md"), licensesMarkdown(packs));
-	await Bun.write(join(OUTPUT_DIR, "data", "successors.json"), successorsJson);
+	await Bun.write(`${OUTPUT_DIR}/index.json`, indexJson);
+	await Bun.write(`${OUTPUT_DIR}/${index.search}`, searchJson);
+	await Bun.write(`${OUTPUT_DIR}/LICENSES.md`, licensesMarkdown(packs));
+	await Bun.write(`${OUTPUT_DIR}/data/successors.json`, successorsJson);
 
 	// Report
 	let totalRaw = 0;

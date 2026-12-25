@@ -156,7 +156,7 @@ const PaneSplit: Component<{ id: string; node: () => PaneLayoutSplit }> = (props
       if (ev.pointerId !== pointerId) return
       pending = ratioFromPointer(axis, { x: ev.clientX, y: ev.clientY }, rect)
       if (frame !== undefined) return
-      frame = requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
         frame = undefined
         setPreview(pending)
       })
@@ -176,7 +176,7 @@ const PaneSplit: Component<{ id: string; node: () => PaneLayoutSplit }> = (props
       if (ev.pointerId === pointerId) finish()
     }
     disposeDrag = () => {
-      if (frame !== undefined) cancelAnimationFrame(frame)
+      if (frame !== undefined) window.cancelAnimationFrame(frame)
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)

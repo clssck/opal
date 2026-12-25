@@ -58,14 +58,11 @@ interface EditorConfiguration {
 }
 
 type LivePreviewLoader = () => Promise<{ livePreview: typeof createLivePreview }>
-type LanguageDataLoader = () => Promise<{ languages: readonly LanguageDescription[] }>
 
 const languageDataLoaders = import.meta.glob<{ languages: readonly LanguageDescription[] }>(
   '../editor/languageData.ts',
 )
-const loadLanguageDataModule = languageDataLoaders[
-  '../editor/languageData.ts'
-] as LanguageDataLoader
+const loadLanguageDataModule = languageDataLoaders['../editor/languageData.ts']
 
 const livePreviewLoaders = import.meta.glob('../editor/livePreview.ts')
 const loadLivePreviewModule = livePreviewLoaders['../editor/livePreview.ts'] as LivePreviewLoader
@@ -224,7 +221,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
   const loadCodeLanguages = (): void => {
     if (codeLanguages.length > 0) return
     const requestVersion = ++codeLanguageLoadVersion
-    codeLanguageFrame = requestAnimationFrame(() => {
+    codeLanguageFrame = window.requestAnimationFrame(() => {
       if (requestVersion !== codeLanguageLoadVersion) return
       void loadLanguageDataModule().then(({ languages }) => {
         if (requestVersion !== codeLanguageLoadVersion) return
@@ -440,9 +437,9 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     return () => {
       livePreviewLoadVersion += 1
       codeLanguageLoadVersion += 1
-      cancelAnimationFrame(codeLanguageFrame)
-      cancelAnimationFrame(scrollRestoreFrame)
-      cancelAnimationFrame(treeRefreshFrame)
+      window.cancelAnimationFrame(codeLanguageFrame)
+      window.cancelAnimationFrame(scrollRestoreFrame)
+      window.cancelAnimationFrame(treeRefreshFrame)
       window.clearTimeout(viewCaptureTimer)
       captureView()
       window.removeEventListener('opal:scroll-to-line', onScrollToLine)
@@ -485,7 +482,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
         groupId !== currentGroupId
       ) {
         window.clearTimeout(viewCaptureTimer)
-        cancelAnimationFrame(scrollRestoreFrame)
+        window.cancelAnimationFrame(scrollRestoreFrame)
         // Saving the outgoing view is a command, not an input to the incoming view.
         untrack(captureView)
         livePreviewLoadVersion += 1
@@ -527,7 +524,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
         setToolbarState(editorView.state)
         lastContent = content
         applyingExternal = false
-        scrollRestoreFrame = requestAnimationFrame(() => {
+        scrollRestoreFrame = window.requestAnimationFrame(() => {
           editorView.scrollDOM.scrollTop = scrollTop
         })
         if (config.live) loadLivePreviewForPath(path)
@@ -613,7 +610,7 @@ export const EditorPane: Component<{ group?: string }> = (props) => {
     () => (state.discovery.phase === 'scanning' ? null : vaultTree()),
     (tree) => {
       if (!tree || treeRefreshFrame !== 0) return
-      treeRefreshFrame = requestAnimationFrame(() => {
+      treeRefreshFrame = window.requestAnimationFrame(() => {
         treeRefreshFrame = 0
         view?.dispatch({ effects: vaultTreeChanged.of(null) })
       })

@@ -1,14 +1,13 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
 import { HASHED_PACK_FILE, type IconLibrary, PACK_FILE_HASH_LENGTH, type PackIndex, createIconLibrary, sanitizeSvg } from '../src';
 
 /**
  * These tests run against the REAL generated packs in assets/packs (built by tools/asset-pipeline), served
  * through a fetch shim that reads from disk and records every requested path.
  */
-const PACKS_DIR = join(import.meta.dir, '..', '..', '..', '..', 'assets', 'packs');
+const PACKS_DIR = `${import.meta.dir}/../../../../assets/packs`;
 const BASE_URL = 'https://assets.test/packs';
-const INDEX = (await Bun.file(join(PACKS_DIR, 'index.json')).json()) as PackIndex;
+const INDEX = (await Bun.file(`${PACKS_DIR}/index.json`).json()) as PackIndex;
 const COMPUTE = INDEX.packs.find((p) => p.id === 'aws')?.chunks.find((c) => c.id === 'compute')?.file ?? '';
 
 function createDiskFetch(requests: string[]): typeof globalThis.fetch {
@@ -17,7 +16,7 @@ function createDiskFetch(requests: string[]): typeof globalThis.fetch {
     expect(url.startsWith(`${BASE_URL}/`)).toBe(true);
     const relative = url.slice(BASE_URL.length + 1);
     requests.push(relative);
-    const file = Bun.file(join(PACKS_DIR, relative));
+    const file = Bun.file(`${PACKS_DIR}/${relative}`);
     return (await file.exists()) ? new Response(file) : new Response('not found', { status: 404 });
   };
   return shim as typeof globalThis.fetch;
@@ -341,7 +340,7 @@ describe('library loading behaviour', () => {
 describe('generated output contract', () => {
   test('index, search rows and chunk files agree with each other', async () => {
     const packs = await shared.packs();
-    const rows = (await Bun.file(join(PACKS_DIR, INDEX.search)).json()) as Array<[string, string, string, string, string]>;
+    const rows = (await Bun.file(`${PACKS_DIR}/${INDEX.search}`).json()) as Array<[string, string, string, string, string]>;
     const rowsByChunk = new Map<string, number>();
     for (const [key, name, , packId, chunkId] of rows) {
       expect(key.startsWith(`${packId}:`)).toBe(true);
@@ -352,7 +351,7 @@ describe('generated output contract', () => {
 
     for (const pack of packs) {
       for (const chunk of pack.chunks) {
-        const file = Bun.file(join(PACKS_DIR, chunk.file));
+        const file = Bun.file(`${PACKS_DIR}/${chunk.file}`);
         expect(chunk.file).toMatch(new RegExp(`^${pack.id}/${chunk.id}\\.[0-9a-f]{10}\\.json$`));
         expect(chunk.file).toBe(`${pack.id}/${chunk.id}.${new Bun.CryptoHasher('sha256').update(new Uint8Array(await file.arrayBuffer())).digest('hex').slice(0, 10)}.json`);
         const body = (await file.json()) as { icons: Record<string, { name: string; svg: string; w: number; h: number; mono: boolean }> };
@@ -367,7 +366,7 @@ describe('generated output contract', () => {
   });
 
   test('every pack file except the index and the successor map is named after its content, and no stale file remains', async () => {
-    const hashOf = async (file: string) => new Bun.CryptoHasher('sha256').update(new Uint8Array(await Bun.file(join(PACKS_DIR, file)).arrayBuffer())).digest('hex').slice(0, PACK_FILE_HASH_LENGTH);
+    const hashOf = async (file: string) => new Bun.CryptoHasher('sha256').update(new Uint8Array(await Bun.file(`${PACKS_DIR}/${file}`).arrayBuffer())).digest('hex').slice(0, PACK_FILE_HASH_LENGTH);
     expect(INDEX.search).toBe(`search.${await hashOf(INDEX.search)}.json`);
     const named = new Set([INDEX.search, ...INDEX.packs.flatMap((p) => p.chunks.map((c) => c.file))]);
     for (const file of named) expect(file).toMatch(HASHED_PACK_FILE);
@@ -383,7 +382,7 @@ describe('generated output contract', () => {
     let checked = 0;
     for (const pack of packs) {
       for (const chunk of pack.chunks) {
-        const body = (await Bun.file(join(PACKS_DIR, chunk.file)).json()) as { icons: Record<string, { svg: string; w: number; h: number; mono: boolean }> };
+        const body = (await Bun.file(`${PACKS_DIR}/${chunk.file}`).json()) as { icons: Record<string, { svg: string; w: number; h: number; mono: boolean }> };
         for (const [key, icon] of Object.entries(body.icons)) {
           // Sanitizing shipped output must be a no-op: the pipeline and the runtime share one sanitizer.
           if (sanitizeSvg(icon.svg) !== icon.svg) throw new Error(`${key} is not stable under sanitizeSvg`);
