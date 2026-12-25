@@ -2,8 +2,8 @@ import type { Asset } from "@opal/canvas-model";
 
 /** Longest side of an uploaded raster image ("4K"); larger pictures are scaled down to it. */
 export const MAX_UPLOAD_SIDE = 4096;
-/** Bound source pixels before a browser decoder can allocate them. Matches the export decode budget. */
-const MAX_SOURCE_PIXELS = 32 * 1024 * 1024;
+/** Bound source pixels before a browser decoder can allocate them. Leaves room for 48-megapixel phone photos. */
+const MAX_SOURCE_PIXELS = 64 * 1024 * 1024;
 /** Keep pathological single rows/columns bounded even when their total pixel count is small. */
 const MAX_SOURCE_SIDE = 16_384;
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -90,12 +90,7 @@ function le32(bytes: Uint8Array, at: number): number {
 }
 
 function pngSize(bytes: Uint8Array): RasterSize | null {
-	if (
-		bytes.length < 24 ||
-		!ascii(bytes, 0, "\x89PNG\r\n\x1a\n") ||
-		be32(bytes, 8) !== 13 ||
-		!ascii(bytes, 12, "IHDR")
-	)
+	if (bytes.length < 24 || !ascii(bytes, 0, "\x89PNG\r\n\x1a\n") || be32(bytes, 8) !== 13 || !ascii(bytes, 12, "IHDR"))
 		return null;
 	return { width: be32(bytes, 16), height: be32(bytes, 20) };
 }
@@ -130,13 +125,7 @@ function gifSize(bytes: Uint8Array): RasterSize | null {
 			const frameWidth = le16(bytes, at + 4);
 			const frameHeight = le16(bytes, at + 6);
 			const packed = bytes[at + 8]!;
-			if (
-				frameWidth === 0 ||
-				frameHeight === 0 ||
-				left + frameWidth > width ||
-				top + frameHeight > height
-			)
-				return null;
+			if (frameWidth === 0 || frameHeight === 0 || left + frameWidth > width || top + frameHeight > height) return null;
 			hasImage = true;
 			at += 9 + (packed & 0x80 ? 3 * (2 << (packed & 7)) : 0);
 			if (at >= bytes.length) return null;
@@ -190,7 +179,7 @@ function webpSize(bytes: Uint8Array): RasterSize | null {
 				const frameHeight = le24(bytes, payload + 9) + 1;
 				if (left + frameWidth > canvas.width || top + frameHeight > canvas.height) return null;
 				let frameImage = false;
-				for (let part = payload + 16; part < payload + length; ) {
+				for (let part = payload + 16; part < payload + length;) {
 					if (part + 8 > payload + length) return null;
 					const partLength = le32(bytes, part + 4);
 					const partPayload = part + 8;
@@ -226,8 +215,7 @@ function jpegSize(bytes: Uint8Array): RasterSize | null {
 		if (at + 2 > bytes.length) return null;
 		const length = be16(bytes, at);
 		if (length < 2 || at + length > bytes.length) return null;
-		const isStartOfFrame =
-			marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+		const isStartOfFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 		if (isStartOfFrame) {
 			if (length < 8) return null;
 			const frame = { width: be16(bytes, at + 5), height: be16(bytes, at + 3) };
@@ -284,19 +272,10 @@ async function prepareRasterInSlot(file: Blob, mime: RasterMime): Promise<Prepar
 		source.width * source.height > MAX_SOURCE_PIXELS
 	)
 		throw new Error("Image dimensions are too large.");
-	const sourceSide = Math.max(source.width, source.height);
-	const sourceScale = Math.min(1, MAX_UPLOAD_SIDE / sourceSide);
-	const sourceResize = sourceScale < 1;
-	if (mime === "image/gif" && sourceResize)
+	if (mime === "image/gif" && Math.max(source.width, source.height) > MAX_UPLOAD_SIDE)
 		throw new Error(`GIF images can be at most ${MAX_UPLOAD_SIDE} pixels wide or tall.`);
-	const decodeOptions: ImageBitmapOptions | undefined = sourceResize
-		? {
-				resizeWidth: Math.max(1, Math.round(source.width * sourceScale)),
-				resizeHeight: Math.max(1, Math.round(source.height * sourceScale)),
-				resizeQuality: "high",
-			}
-		: undefined;
-	const bitmap = decodeOptions ? await createImageBitmap(file, decodeOptions) : await createImageBitmap(file);
+	// Scale after decoding: the decoder applies EXIF rotation, so header dimensions can be transposed here.
+	const bitmap = await createImageBitmap(file);
 	try {
 		if (
 			bitmap.width <= 0 ||
@@ -308,7 +287,7 @@ async function prepareRasterInSlot(file: Blob, mime: RasterMime): Promise<Prepar
 			throw new Error("Decoded image dimensions are too large.");
 		const decodedSide = Math.max(bitmap.width, bitmap.height);
 		const scale = Math.min(1, MAX_UPLOAD_SIDE / decodedSide);
-		const resize = sourceResize || scale < 1;
+		const resize = scale < 1;
 		if (mime === "image/gif" && resize)
 			throw new Error(`GIF images can be at most ${MAX_UPLOAD_SIDE} pixels wide or tall.`);
 		const reencode = mime === "image/png" && file.size >= REENCODE_MIN_BYTES;

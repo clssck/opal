@@ -135,12 +135,12 @@ describe("raster import limits", () => {
 		expect(decodeOptions).toEqual([undefined]);
 	});
 
-	test("requests bounded decode dimensions while preserving a large image's aspect ratio", async () => {
-		naturalWidth = 6000;
-		naturalHeight = 3000;
-		const result = await prepareRaster(jpeg(6000, 3000), "image/jpeg");
-		expect(decodeOptions).toEqual([{ resizeWidth: 4096, resizeHeight: 2048, resizeQuality: "high" }]);
-		expect(result).toMatchObject({ mime: "image/jpeg", width: 4096, height: 2048 });
+	test("scales a rotated 48-megapixel photo by its decoded orientation", async () => {
+		naturalWidth = 6048;
+		naturalHeight = 8064;
+		const result = await prepareRaster(jpeg(8064, 6048), "image/jpeg");
+		expect(decodeOptions).toEqual([undefined]);
+		expect(result).toMatchObject({ mime: "image/jpeg", width: 3072, height: 4096 });
 	});
 
 	test("serializes decoder allocations across simultaneous imports", async () => {
