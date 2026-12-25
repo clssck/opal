@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
+    summary: 'Bound Dataview padding allocations',
+    pullRequest: 29,
+  },
+  {
+    summary: 'Bound Markdown embedded image loading',
+    pullRequest: 27,
+  },
+  {
     summary: 'Bound vault move-recovery traversal',
     pullRequest: 22,
-  },
-  {
-    summary: 'Limit concurrent canvas SVG rasterization',
-    pullRequest: 30,
-  },
-  {
-    summary: 'Restrict framing of the vault interface',
-    pullRequest: 28,
   },
 ]
