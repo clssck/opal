@@ -1,7 +1,7 @@
 /** Default function implementations for the expression evaluator. */
 
 import { DateTime } from 'luxon'
-import safeRegex from 'safe-regex2'
+import { isSafeRegex } from '../../../regexSafety'
 import { type LiteralType, Link, type Literal, Values, Widgets } from '../data-model/value'
 import { currentLocale } from '../util/locale'
 import type { LiteralReprAll, LiteralTypeOrAll } from './binaryop'
@@ -33,14 +33,10 @@ function checkedRegex(
   { flags = '', matchEntire = false, invalidMessage }: CheckedRegexOptions = {},
 ): RegExp {
   if (pattern.length > MAX_REGEX_PATTERN_LENGTH)
-    throw Error(
-      `Regular expression is too long (maximum ${MAX_REGEX_PATTERN_LENGTH} characters)`,
-    )
+    throw Error(`Regular expression is too long (maximum ${MAX_REGEX_PATTERN_LENGTH} characters)`)
 
   const source =
-    matchEntire && !pattern.startsWith('^') && !pattern.endsWith('$')
-      ? `^${pattern}$`
-      : pattern
+    matchEntire && !pattern.startsWith('^') && !pattern.endsWith('$') ? `^${pattern}$` : pattern
   let regex: RegExp
   try {
     regex = new RegExp(source, flags)
@@ -49,7 +45,7 @@ function checkedRegex(
     throw error
   }
 
-  if (!safeRegex(source)) throw Error('Unsafe or unsupported regular expression')
+  if (!isSafeRegex(source)) throw Error('Unsafe or unsupported regular expression')
   if (input.length > MAX_REGEX_INPUT_LENGTH)
     throw Error(
       `Regular expression input is too long (maximum ${MAX_REGEX_INPUT_LENGTH} characters)`,
