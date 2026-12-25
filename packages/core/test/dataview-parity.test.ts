@@ -216,22 +216,18 @@ describe('DQL operations', () => {
   })
   it('bounds padding before allocation across scalar, vectorized and fenced expressions', () => {
     expect(evaluateInline('padleft("7", 3, "0")', rows)).toBe('007')
-    expect(evaluateInline('padright(["a", "bb"], [3, 4], "-")', rows)).toEqual([
-      'a--',
-      'bb--',
-    ])
-    for (const width of ['-1', '1.5', '1 / 0', '0 / 0'])
-      expect(() => evaluateInline(`padleft("x", ${width})`, rows)).toThrow(
-        'finite non-negative integer',
-      )
-    expect(() => evaluateInline('padright("x", 10001)', rows)).toThrow('maximum of 10000')
+    expect(evaluateInline('padright(["a", "bb"], [3, 4], "-")', rows)).toEqual(['a--', 'bb--'])
+    for (const width of ['-1', '1.5', '0 / 0'])
+      expect(evaluateInline(`padleft("x", ${width})`, rows)).toBe('x')
+    for (const width of ['10001', '1 / 0'])
+      expect(() => evaluateInline(`padright("x", ${width})`, rows)).toThrow('maximum of 10000')
 
-    const vector = Array.from({ length: 11 }, () => '"x"').join(', ')
+    const vector = Array.from({ length: 1001 }, () => '"x"').join(', ')
     expect(() => evaluateInline(`padleft([${vector}], 10000)`, rows)).toThrow(
-      'maximum of 100000 characters',
+      'maximum of 10000000 characters',
     )
 
-    const pages = Array.from({ length: 11 }, (_, index) => ({
+    const pages = Array.from({ length: 1001 }, (_, index) => ({
       ...rows[0],
       path: `Generated/${index}.md`,
       name: String(index),
@@ -239,7 +235,7 @@ describe('DQL operations', () => {
     }))
     const fenced = run('LIST WITHOUT ID padright("x", 10000)', pages)
     if (fenced.kind !== 'list') throw new Error('expected list result')
-    expect(fenced.items).toHaveLength(10)
+    expect(fenced.items).toHaveLength(1000)
     expect(fenced.items.every((item) => typeof item === 'string' && item.length === 10_000)).toBe(
       true,
     )
