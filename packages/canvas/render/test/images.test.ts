@@ -102,16 +102,14 @@ describe("ImageStore.sync", () => {
 			height: 1000,
 		})) as unknown as typeof createImageBitmap;
 		const store = new ImageStore();
-		const assets = Object.fromEntries(
-			["a", "b", "c", "d", "e", "f"].map((id) => [id, asset(id, 1000, 1000)]),
-		);
+		const assets = Object.fromEntries(["a", "b", "c", "d", "e", "f"].map((id) => [id, asset(id, 1000, 1000)]));
 		store.sync(assets, new Set(Object.keys(assets)));
 
-		expect(started).toEqual([asset("a").src, asset("b").src, asset("c").src, asset("d").src]);
+		expect(started).toEqual([asset("a").src!, asset("b").src!, asset("c").src!, asset("d").src!]);
 		store.drawn([["f", 100]]);
 		blocked.get(started[0]!)!(new Blob([new Uint8Array([1])], { type: "image/png" }));
 		await fifth.promise;
-		expect(started[4]).toBe(asset("f").src);
+		expect(started[4]).toBe(asset("f").src!);
 
 		hold = false;
 		for (const release of blocked.values()) release(new Blob([new Uint8Array([1])], { type: "image/png" }));

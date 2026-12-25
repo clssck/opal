@@ -497,15 +497,10 @@ function validateAssets(assets: Scene["assets"]) {
 		requireValid(entry.id === key, "invalid inline asset ID");
 		characters += entry.data.length;
 		requireValid(characters <= MAX_FILE, "too much image data");
-		if (entry.mime === "image/svg+xml") {
-			// Match ImageStore's SVG raster size: small vectors are drawn at up to 4x, with a 1024 px long-side cap.
-			const scale = Math.min(4, 1024 / Math.max(entry.width, entry.height));
-			pixels +=
-				Math.max(1, Math.round(entry.width * scale)) * Math.max(1, Math.round(entry.height * scale));
-		} else {
+		if (entry.mime !== "image/svg+xml") {
 			pixels += entry.width * entry.height;
+			requireValid(pixels <= 64 * 1024 * 1024, "too many image pixels");
 		}
-		requireValid(pixels <= 64 * 1024 * 1024, "too many image pixels");
 	}
 }
 

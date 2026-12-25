@@ -380,11 +380,7 @@ export class ImageStore implements ImageSource {
 		}
 	}
 
-	private finish(
-		job: DecodeJob,
-		reserved: number,
-		result?: { bitmap: ImageBitmap; tintable: boolean },
-	): void {
+	private finish(job: DecodeJob, reserved: number, result?: { bitmap: ImageBitmap; tintable: boolean }): void {
 		this.activeDecodes--;
 		this.reservedBytes -= reserved;
 		const { e, ink } = job;

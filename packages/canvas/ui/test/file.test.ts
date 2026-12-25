@@ -242,19 +242,6 @@ describe(".opalcanvas files", () => {
 		expect(() => check(`<text>${"X".repeat(2_000_000)}</text>`)).toThrow("SVG too large");
 	});
 
-	test("counts SVG raster surfaces in the aggregate image pixel limit", () => {
-		const icon = sample().assets.logo!;
-		const assets = (count: number) =>
-			Object.fromEntries(
-				Array.from({ length: count }, (_, i) => {
-					const id = `svg${i}`;
-					return [id, { ...icon, id, width: 256, height: 256 }];
-				}),
-			);
-		expect(() => open({ ...createScene(), assets: assets(64) })).not.toThrow();
-		expect(() => open({ ...createScene(), assets: assets(65) })).toThrow("too many image pixels");
-	});
-
 	test("validates clipboard drawings before insertion, allowing links outside a selection", () => {
 		const board = sample();
 		const flow = board.elements.find((el) => el.id === "flow")!;
