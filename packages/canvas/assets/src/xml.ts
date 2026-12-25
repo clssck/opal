@@ -36,6 +36,25 @@ export class XmlParseError extends Error {
 /** Real icons nest a handful of levels; this bounds recursion in later tree walks. */
 const MAX_DEPTH = 128;
 
+/** Cumulative parser limits, checked before allocating the corresponding tree data. */
+export interface XmlParseLimits {
+  maxElements: number;
+  maxAttributes: number;
+  maxTextNodes: number;
+  maxNodes: number;
+  maxAttributeCharacters: number;
+  maxTextCharacters: number;
+}
+
+const DEFAULT_PARSE_LIMITS: Readonly<XmlParseLimits> = {
+  maxElements: 50_000,
+  maxAttributes: 50_000,
+  maxTextNodes: 50_000,
+  maxNodes: 50_000,
+  maxAttributeCharacters: 2_000_000,
+  maxTextCharacters: 2_000_000,
+};
+
 const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
   lt: '<',
@@ -68,12 +87,44 @@ export function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** Parses a document and returns its root element. Throws XmlParseError on malformed input. */
-export function parseXml(source: string): XmlElement {
+/** Parses a bounded document and returns its root element. Throws XmlParseError on malformed or excessive input. */
+export function parseXml(source: string, overrides: Partial<XmlParseLimits> = {}): XmlElement {
   let i = 0;
   const n = source.length;
   let root: XmlElement | null = null;
   const stack: XmlElement[] = [];
+  const limits = { ...DEFAULT_PARSE_LIMITS, ...overrides };
+  let elements = 0;
+  let attributes = 0;
+  let textNodes = 0;
+  let nodes = 0;
+  let attributeCharacters = 0;
+  let textCharacters = 0;
+
+  const reserveElement = (offset: number): void => {
+    if (elements >= limits.maxElements) throw new XmlParseError('Document has too many elements', offset);
+    if (nodes >= limits.maxNodes) throw new XmlParseError('Document has too many nodes', offset);
+    elements++;
+    nodes++;
+  };
+
+  const reserveAttribute = (characters: number, offset: number): void => {
+    if (attributes >= limits.maxAttributes) throw new XmlParseError('Document has too many attributes', offset);
+    if (characters > limits.maxAttributeCharacters - attributeCharacters)
+      throw new XmlParseError('Document has too much attribute data', offset);
+    attributes++;
+    attributeCharacters += characters;
+  };
+
+  const reserveText = (characters: number, offset: number): void => {
+    if (textNodes >= limits.maxTextNodes) throw new XmlParseError('Document has too many text nodes', offset);
+    if (nodes >= limits.maxNodes) throw new XmlParseError('Document has too many nodes', offset);
+    if (characters > limits.maxTextCharacters - textCharacters)
+      throw new XmlParseError('Document has too much text data', offset);
+    textNodes++;
+    nodes++;
+    textCharacters += characters;
+  };
 
   const appendChild = (node: XmlNode): void => {
     const parent = stack[stack.length - 1];
@@ -84,7 +135,10 @@ export function parseXml(source: string): XmlElement {
     if (source.charCodeAt(i) !== 60 /* < */) {
       const next = source.indexOf('<', i);
       const end = next === -1 ? n : next;
-      if (stack.length > 0) appendChild({ type: 'text', text: decodeEntities(source.slice(i, end)) });
+      if (stack.length > 0) {
+        reserveText(end - i, i);
+        appendChild({ type: 'text', text: decodeEntities(source.slice(i, end)) });
+      }
       i = end;
       continue;
     }
@@ -96,7 +150,10 @@ export function parseXml(source: string): XmlElement {
     } else if (source.startsWith('<![CDATA[', i)) {
       const end = source.indexOf(']]>', i + 9);
       if (end === -1) throw new XmlParseError('Unterminated CDATA section', i);
-      if (stack.length > 0) appendChild({ type: 'text', text: source.slice(i + 9, end) });
+      if (stack.length > 0) {
+        reserveText(end - (i + 9), i);
+        appendChild({ type: 'text', text: source.slice(i + 9, end) });
+      }
       i = end + 3;
     } else if (source.startsWith('<?', i)) {
       const end = source.indexOf('?>', i + 2);
@@ -127,6 +184,7 @@ export function parseXml(source: string): XmlElement {
       if (j >= n || !NAME_START.test(source[j] as string)) throw new XmlParseError('Invalid tag name', i);
       const nameStart = j;
       while (j < n && NAME_CHAR.test(source[j] as string)) j++;
+      reserveElement(i);
       const element: XmlElement = { type: 'element', name: source.slice(nameStart, j), attrs: new Map(), children: [] };
 
       let selfClosing = false;
@@ -146,15 +204,19 @@ export function parseXml(source: string): XmlElement {
         if (!NAME_START.test(c)) throw new XmlParseError('Invalid attribute name', j);
         const attrStart = j;
         while (j < n && NAME_CHAR.test(source[j] as string)) j++;
-        const attrName = source.slice(attrStart, j);
+        const attrEnd = j;
+        if (attributes >= limits.maxAttributes) throw new XmlParseError('Document has too many attributes', attrStart);
         while (j < n && /\s/.test(source[j] as string)) j++;
-        if (source[j] !== '=') throw new XmlParseError(`Attribute "${attrName}" has no value`, j);
+        if (source[j] !== '=') throw new XmlParseError(`Attribute "${source.slice(attrStart, attrEnd)}" has no value`, j);
         j++;
         while (j < n && /\s/.test(source[j] as string)) j++;
         const quote = source[j];
-        if (quote !== '"' && quote !== "'") throw new XmlParseError(`Attribute "${attrName}" value is not quoted`, j);
+        if (quote !== '"' && quote !== "'")
+          throw new XmlParseError(`Attribute "${source.slice(attrStart, attrEnd)}" value is not quoted`, j);
         const valueEnd = source.indexOf(quote, j + 1);
         if (valueEnd === -1) throw new XmlParseError('Unterminated attribute value', j);
+        reserveAttribute(attrEnd - attrStart + valueEnd - (j + 1), attrStart);
+        const attrName = source.slice(attrStart, attrEnd);
         // XML attribute-value normalization: literal whitespace becomes a space; character references survive.
         const rawValue = source.slice(j + 1, valueEnd).replace(/[\t\n\r]/g, ' ');
         if (element.attrs.has(attrName)) throw new XmlParseError(`Duplicate attribute "${attrName}"`, j);

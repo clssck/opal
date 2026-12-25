@@ -1,6 +1,4 @@
 /// <reference types="bun" />
-import { appendFile, readdir } from 'node:fs/promises'
-import { basename, join } from 'node:path'
 
 // The community installer only downloads main.js, styles.css and manifest.json.
 const notices = new Map<string, string>()
@@ -28,27 +26,31 @@ for (const output of Object.values(outputs)) {
     packages.add(root)
     if (file.endsWith('.js') && file.includes('/dist/')) {
       const legal = Bun.file(`${file}.LEGAL.txt`)
-      if (await legal.exists()) notices.set(`${basename(file)}.LEGAL.txt`, await legal.text())
+      const name = file.slice(file.lastIndexOf('/') + 1)
+      if (await legal.exists()) notices.set(`${name}.LEGAL.txt`, await legal.text())
     }
   }
 }
 
 for (const root of packages) {
-  const { name, version } = await Bun.file(join(root, 'package.json')).json()
-  const files = (await readdir(root)).filter((f) =>
-    /^(licen[cs]e|copying|notice|copyrightnotice)\b/i.test(f),
-  )
+  const { name, version } = await Bun.file(`${root}/package.json`).json()
+  // Glob's file filter would skip symlinked licenses.
+  const entries = await Array.fromAsync(new Bun.Glob('*').scan({ cwd: root, onlyFiles: false }))
+  const files = entries.filter((f) => /^(licen[cs]e|copying|notice|copyrightnotice)\b/i.test(f))
   if (!files.length) throw new Error(`Missing license for ${name}@${version}`)
   for (const file of files) {
-    const text = await Bun.file(join(root, file)).text()
+    const text = await Bun.file(`${root}/${file}`).text()
     if (!tableNotices.includes(text)) notices.set(`${name}@${version} ${file}`, text)
   }
 }
 
+// Bun.write replaces the file, so read the whole bundle first.
+const bundle: BlobPart[] = [await Bun.file('dist/main.js').bytes()]
 for (const [label, notice] of [...notices].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
   const text = notice.replaceAll('*/', '* /')
-  await appendFile('dist/main.js', `\n/*! ${label}\n${text}\n*/\n`)
+  bundle.push(`\n/*! ${label}\n${text}\n*/\n`)
 }
+await Bun.write('dist/main.js', new Blob(bundle))
 
 // Obsidian Sync Standard applies its file limit to each installed asset.
 for (const file of ['main.js', 'styles.css']) {

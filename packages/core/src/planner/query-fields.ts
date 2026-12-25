@@ -1,4 +1,4 @@
-import safeRegex from 'safe-regex2'
+import { isSafeRegex } from '../regexSafety'
 import { transformInlineCode } from '../markdownLines'
 import { recurrenceText } from '../recurrence'
 import type { TaskItem, TaskPriority } from '../tasks'
@@ -79,7 +79,7 @@ function checkedRegex(literal: string): RegExp {
       `Invalid regular expression: ${error instanceof Error ? error.message : literal}`,
     )
   }
-  if (!safeRegex(pattern)) throw new Error('Unsafe or unsupported regular expression')
+  if (!isSafeRegex(pattern)) throw new Error('Unsafe or unsupported regular expression')
   return regex
 }
 

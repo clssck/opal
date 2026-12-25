@@ -28,6 +28,8 @@ export interface LinkHandler {
  * for binary operators.
  */
 export class Context {
+  private paddingOutputCharacters = 0
+
   /**
    * Create a new context with the given namespace of globals, as well as optionally with custom binary operator, function,
    * and link handlers.
@@ -42,6 +44,13 @@ export class Context {
     public functions: Record<string, FunctionImpl> = DEFAULT_FUNCTIONS,
   ) {
     this.globals = dictionary(globals)
+  }
+
+  /** Reserve bounded string output before a padding function allocates it. */
+  public reservePaddingOutput(characters: number, maximum: number): void {
+    if (characters > maximum - this.paddingOutputCharacters)
+      throw new Error(`Padding output exceeds the maximum of ${maximum} characters`)
+    this.paddingOutputCharacters += characters
   }
 
   /** Set a global value in this context. */

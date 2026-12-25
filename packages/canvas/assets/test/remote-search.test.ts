@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
 import { createIconLibrary, createSearchIndex, type IconLibrary, type PackIndex, type SearchIndex, type SearchRow } from '../src';
 
 /**
@@ -7,8 +6,8 @@ import { createIconLibrary, createSearchIndex, type IconLibrary, type PackIndex,
  * fallback works over the network too) and a switchable search endpoint that ranks with the same
  * `createSearchIndex` the browser uses.
  */
-const PACKS_DIR = join(import.meta.dir, '..', '..', '..', '..', 'assets', 'packs');
-const packIndex = (await Bun.file(join(PACKS_DIR, 'index.json')).json()) as PackIndex;
+const PACKS_DIR = `${import.meta.dir}/../../../../assets/packs`;
+const packIndex = (await Bun.file(`${PACKS_DIR}/index.json`).json()) as PackIndex;
 const SEARCH_FILE = packIndex.search;
 
 type SearchMode = 'ok' | 'error' | 'malformed' | 'not-json';
@@ -21,7 +20,7 @@ let packRequests: string[] = [];
 let reference: SearchIndex;
 
 beforeAll(async () => {
-  const rows = (await Bun.file(join(PACKS_DIR, SEARCH_FILE)).json()) as SearchRow[];
+  const rows = (await Bun.file(`${PACKS_DIR}/${SEARCH_FILE}`).json()) as SearchRow[];
   reference = createSearchIndex(rows);
   server = Bun.serve({
     port: 0,
@@ -38,7 +37,7 @@ beforeAll(async () => {
       }
       if (url.pathname.startsWith('/packs/')) {
         packRequests.push(url.pathname.slice('/packs/'.length));
-        const file = Bun.file(join(PACKS_DIR, url.pathname.slice('/packs/'.length)));
+        const file = Bun.file(`${PACKS_DIR}/${url.pathname.slice('/packs/'.length)}`);
         return (await file.exists()) ? new Response(file) : new Response('missing', { status: 404 });
       }
       return new Response('not found', { status: 404 });

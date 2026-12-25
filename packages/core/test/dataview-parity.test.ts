@@ -214,6 +214,69 @@ describe('DQL operations', () => {
     })
     expect(evaluateInline('progress(3, 5)', rows)).toEqual({ kind: 'progress', value: 3, max: 5 })
   })
+  it('keeps safe regex functions while rejecting expensive patterns and oversized operands', () => {
+    expect(evaluateInline('regextest("^opal[0-9]+$", "opal42")', rows)).toBe(true)
+    expect(evaluateInline('regexmatch("opal[0-9]+", "opal42")', rows)).toBe(true)
+    expect(evaluateInline('regexreplace("opal-42", "[0-9]+", "7")', rows)).toBe('opal-7')
+    expect(evaluateInline('split("alpha, beta", ", *")', rows)).toEqual(['alpha', 'beta'])
+
+    for (const pattern of [
+      '^#?project-[a-z]+(-[0-9]+)?$',
+      '(foo|bar)+',
+      '([0-9]{1,3}[.]){3}[0-9]{1,3}',
+    ])
+      expect(() => evaluateInline(`regextest("${pattern}", "x")`, rows)).not.toThrow()
+
+    for (const expression of [
+      'regextest("(a|aa)+$", "aaaaaaaa!")',
+      'regextest("([a-c]|B)+$", "aaaaaaaa!")',
+      'regextest("(a?){25}a{25}", "aaaaaaaa!")',
+      'regextest("(a+)+$", "aaaaaaaa!")',
+      'regexmatch("(a+)+$", "aaaaaaaa!")',
+      'regexreplace("aaaaaaaa!", "(a+)+$", "")',
+      'split("aaaaaaaa!", "(a+)+$")',
+    ]) {
+      expect(() => evaluateInline(expression, rows)).toThrow('Unsafe or unsupported')
+    }
+
+    const longPattern = 'a'.repeat(501)
+    expect(() => evaluateInline(`regextest(${JSON.stringify(longPattern)}, "a")`, rows)).toThrow(
+      'maximum 500',
+    )
+    const longInput = 'a'.repeat(10_001)
+    expect(() => evaluateInline(`regextest("a", ${JSON.stringify(longInput)})`, rows)).toThrow(
+      'maximum 10000',
+    )
+    expect(() => evaluateInline('regexreplace("a", "[", "b")', rows)).toThrow(
+      "Invalid regexp '[' in regexreplace",
+    )
+  })
+  it('bounds padding before allocation across scalar, vectorized and fenced expressions', () => {
+    expect(evaluateInline('padleft("7", 3, "0")', rows)).toBe('007')
+    expect(evaluateInline('padright(["a", "bb"], [3, 4], "-")', rows)).toEqual(['a--', 'bb--'])
+    for (const width of ['-1', '1.5', '0 / 0'])
+      expect(evaluateInline(`padleft("x", ${width})`, rows)).toBe('x')
+    for (const width of ['10001', '1 / 0'])
+      expect(() => evaluateInline(`padright("x", ${width})`, rows)).toThrow('maximum of 10000')
+
+    const vector = Array.from({ length: 1001 }, () => '"x"').join(', ')
+    expect(() => evaluateInline(`padleft([${vector}], 10000)`, rows)).toThrow(
+      'maximum of 10000000 characters',
+    )
+
+    const pages = Array.from({ length: 1001 }, (_, index) => ({
+      ...rows[0],
+      path: `Generated/${index}.md`,
+      name: String(index),
+      link: `Generated/${index}`,
+    }))
+    const fenced = run('LIST WITHOUT ID padright("x", 10000)', pages)
+    if (fenced.kind !== 'list') throw new Error('expected list result')
+    expect(fenced.items).toHaveLength(1000)
+    expect(fenced.items.every((item) => typeof item === 'string' && item.length === 10_000)).toBe(
+      true,
+    )
+  })
   it('does not expose JS or inherited functions through data or DQL', () => {
     for (const expression of [
       'this.constructor',

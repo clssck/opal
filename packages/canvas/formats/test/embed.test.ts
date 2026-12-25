@@ -128,8 +128,8 @@ describe("PNG embedding", () => {
 describe("upstream Excalidraw exports", () => {
 	for (const name of ["smiley_embedded_v2", "test_embedded_v1"]) {
 		test(`${name}.svg and .png carry a scene`, async () => {
-			const svg = fixture(`${name}.svg`);
-			const png = fixture(`${name}.png`);
+			const svg = await fixture(`${name}.svg`);
+			const png = await fixture(`${name}.png`);
 			expect(detectFormat(svg)).toBe("excalidraw-svg");
 			expect(detectFormat(png)).toBe("excalidraw-png");
 			const a = await importAny(svg);
@@ -189,7 +189,7 @@ describe("importAny", () => {
 	});
 
 	test("a library file lands as one scene with every item laid out on a grid without overlap", async () => {
-		const scene = await importAny(fixture("fixture_library.excalidrawlib").toString("utf8"));
+		const scene = await importAny((await fixture("fixture_library.excalidrawlib")).toString("utf8"));
 		expect(scene.elements.length).toBeGreaterThan(0);
 		expect(new Set(scene.elements.map((e) => e.id)).size).toBe(scene.elements.length);
 	});

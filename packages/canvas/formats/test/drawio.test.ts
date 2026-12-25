@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { deflateRawSync, inflateRawSync } from "node:zlib";
 import type { ConnectorElement, ShapeElement, TableElement, TextElement } from "@opal/canvas-model";
 import { compressDiagram, decompressDiagram, drawioPageCount, fromDrawio, importAny, toDrawio } from "../src";
 import { ALL_HEADS, ALL_SHAPES, bounds, byId, connector, richScene, shape } from "./helpers";
@@ -27,8 +26,8 @@ describe("draw.io compression", () => {
 		const xml = `${MODEL_OPEN}<mxCell id="2" value="é ü 😀" vertex="1" parent="1"><mxGeometry width="10" height="10" as="geometry"/></mxCell>${MODEL_CLOSE}`;
 		// Deflate streams differ between zlib and fflate, so compare through the inverse transform instead of bytes.
 		const mine = compressDiagram(xml);
-		expect(decodeURIComponent(inflateRawSync(Buffer.from(mine, "base64")).toString("utf8"))).toBe(xml);
-		const reference = deflateRawSync(Buffer.from(encodeURIComponent(xml), "utf8")).toString("base64");
+		expect(decodeURIComponent(new TextDecoder().decode(Bun.inflateSync(Buffer.from(mine, "base64"))))).toBe(xml);
+		const reference = Buffer.from(Bun.deflateSync(encodeURIComponent(xml))).toString("base64");
 		expect(decompressDiagram(reference)).toBe(xml);
 		expect(decompressDiagram(mine)).toBe(xml);
 	});
