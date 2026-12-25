@@ -17,6 +17,7 @@ import {
   type MoveRecoveryAction,
   type MoveRecoveryEvidence,
   type MoveResult,
+  type ReadBinaryOptions,
   type ReadBinaryResult,
   type ReadResult,
   type VaultAdapter,
@@ -88,10 +89,10 @@ export function supportsNativeFileMove(
   return kind === 'opfs' && typeof (handle as MovableFileHandle).move === 'function'
 }
 
-function abortIfRequested(signal?: AbortSignal): void {
+function abortIfRequested(signal?: AbortSignal, message = 'Move aborted'): void {
   if (!signal?.aborted) return
   if (typeof signal.throwIfAborted === 'function') signal.throwIfAborted()
-  throw new DOMException('Move aborted', 'AbortError')
+  throw new DOMException(message, 'AbortError')
 }
 
 function pathDepth(path: string): number {
@@ -211,9 +212,51 @@ export class HandleAdapter implements VaultAdapter {
     return { content, stat: { ...statOf(file), textDigest: digestText(content) } }
   }
 
-  async readBinary(path: string): Promise<ReadBinaryResult> {
+  async readBinary(path: string, options: ReadBinaryOptions = {}): Promise<ReadBinaryResult> {
+    const signal = options.signal
+    abortIfRequested(signal, 'Binary read aborted')
     const file = await (await resolveFile(this.root, path)).getFile()
-    return { data: await file.arrayBuffer(), stat: statOf(file) }
+    abortIfRequested(signal, 'Binary read aborted')
+    if (
+      options.maxBytes !== undefined &&
+      (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 0)
+    ) {
+      throw new RangeError('Binary read limit must be a non-negative safe integer.')
+    }
+    if (options.maxBytes !== undefined && file.size > options.maxBytes) {
+      throw new RangeError(`Binary file exceeds the ${options.maxBytes}-byte read limit.`)
+    }
+    if (!signal) return { data: await file.arrayBuffer(), stat: statOf(file) }
+
+    // File.arrayBuffer() cannot be cancelled. A bounded streaming read lets stale
+    // renders stop without retaining another complete image allocation.
+    const reader = file.stream().getReader()
+    const bytes = new Uint8Array(file.size)
+    let offset = 0
+    const onAbort = () => void reader.cancel(signal.reason).catch(() => undefined)
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      while (true) {
+        abortIfRequested(signal, 'Binary read aborted')
+        const next = await reader.read()
+        abortIfRequested(signal, 'Binary read aborted')
+        if (next.done) break
+        if (offset + next.value.byteLength > bytes.byteLength) {
+          throw new RangeError('Binary file changed size while it was being read.')
+        }
+        bytes.set(next.value, offset)
+        offset += next.value.byteLength
+      }
+      if (offset !== bytes.byteLength) {
+        throw new RangeError('Binary file ended before its declared size was read.')
+      }
+      return { data: bytes.buffer, stat: statOf(file) }
+    } catch (error) {
+      await reader.cancel(error).catch(() => undefined)
+      throw error
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
   }
 
   // Only a definite "no such file" answer means null; permission loss, a

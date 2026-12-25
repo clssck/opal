@@ -1,6 +1,7 @@
 import { type ResolveIndex, resolveLink } from '../metadata/resolve'
 import { getAdapter } from '../store'
-import { extensionOf, IMAGE_MIME_TYPES, isImagePath } from './util'
+import { EmbeddedImageLoader, MAX_EMBEDDED_IMAGE_TARGETS } from './imageLoader'
+import { isImagePath } from './util'
 
 // Embed targets reference all kinds of files; only images get inlined.
 const EMBED_RE = /!\[\[([^\]\n]+?)\]\]/g
@@ -19,30 +20,37 @@ export async function loadEmbeddedImages(
   body: string,
   resolve: ResolveIndex,
   fromPath: string,
+  signal?: AbortSignal,
 ): Promise<LoadedImages> {
   const images = new Map<string, string>()
   const blobs: string[] = []
   const adapter = getAdapter()
   if (!adapter) return { images, blobs }
 
-  const targets = new Map<string, string>() // embed target -> resolved vault path
+  const targets = new Map<string, string[]>() // resolved vault path -> embed target spellings
+  const seenTargets = new Set<string>()
   EMBED_RE.lastIndex = 0
   for (let m = EMBED_RE.exec(body); m; m = EMBED_RE.exec(body)) {
     const target = m[1].split('|')[0].split('#')[0].trim()
-    if (!isImagePath(target) || targets.has(target)) continue
+    if (!isImagePath(target) || seenTargets.has(target)) continue
     const path = resolveLink(target, resolve, fromPath)
-    if (path) targets.set(target, path)
+    if (!path) continue
+    seenTargets.add(target)
+    const aliases = targets.get(path)
+    if (aliases) aliases.push(target)
+    else targets.set(path, [target])
+    if (seenTargets.size >= MAX_EMBEDDED_IMAGE_TARGETS) break
   }
   if (targets.size === 0) return { images, blobs }
 
+  const loader = new EmbeddedImageLoader(adapter, signal)
   await Promise.all(
-    [...targets].map(async ([target, path]) => {
+    [...targets].map(async ([path, aliases]) => {
       try {
-        const { data } = await adapter.readBinary(path)
-        const url = URL.createObjectURL(
-          new Blob([data], { type: IMAGE_MIME_TYPES[extensionOf(target)] ?? '' }),
-        )
-        images.set(target, url)
+        const blob = await loader.load(path)
+        if (!blob || signal?.aborted) return
+        const url = URL.createObjectURL(blob)
+        for (const target of aliases) images.set(target, url)
         blobs.push(url)
       } catch {
         // Missing/unreadable file -> renderer shows the embed as unresolved.

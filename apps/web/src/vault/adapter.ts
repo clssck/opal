@@ -220,6 +220,12 @@ export class MoveManifestLimitError extends Error {
     this.name = 'MoveManifestLimitError'
   }
 }
+export interface ReadBinaryOptions {
+  /** Refuse the file before materializing it when its current size exceeds this bound. */
+  maxBytes?: number
+  /** Cancel a streaming read when its owner is superseded. */
+  signal?: AbortSignal
+}
 
 /** Thrown by write() when the file on disk changed since Opal last read it. */
 export class ConflictError extends Error {
@@ -253,7 +259,7 @@ export interface VaultAdapter {
   /** Stream the canonical vault tree in parent-before-child batches. */
   discover(options?: DiscoveryOptions): AsyncIterable<DiscoveryEvent>
   read(path: string): Promise<ReadResult>
-  readBinary(path: string): Promise<ReadBinaryResult>
+  readBinary(path: string, options?: ReadBinaryOptions): Promise<ReadBinaryResult>
   /** Current stat, or null if the path does not exist. */
   stat(path: string): Promise<FileStat | null>
   /**
