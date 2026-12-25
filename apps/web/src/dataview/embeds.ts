@@ -80,9 +80,7 @@ export class DataviewEmbeds {
       let load = files.get(path)
       if (!load) {
         load = (
-          type
-            ? this.imageLoader!.load(path)
-            : adapter.read(path).then(({ content }) => content)
+          type ? this.imageLoader!.load(path) : adapter.read(path).then(({ content }) => content)
         ).catch(() => null)
         files.set(path, load)
       }

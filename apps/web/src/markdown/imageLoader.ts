@@ -3,7 +3,7 @@ import { extensionOf, IMAGE_MIME_TYPES } from './util'
 
 export const MAX_EMBEDDED_IMAGE_TARGETS = 64
 export const MAX_EMBEDDED_IMAGE_BYTES = 16 * 1024 * 1024
-export const MAX_EMBEDDED_IMAGE_TOTAL_BYTES = 32 * 1024 * 1024
+export const MAX_EMBEDDED_IMAGE_TOTAL_BYTES = 128 * 1024 * 1024
 export const MAX_CONCURRENT_EMBEDDED_IMAGE_READS = 2
 
 interface PendingImage {
@@ -64,29 +64,25 @@ export class EmbeddedImageLoader {
       return null
     }
 
-    // Reserve the complete allowance, rather than the earlier stat size, so a
-    // changed file cannot make concurrent reads exceed the aggregate budget.
-    const allowance = Math.min(
-      MAX_EMBEDDED_IMAGE_BYTES,
-      MAX_EMBEDDED_IMAGE_TOTAL_BYTES - this.budgetedBytes,
-    )
-    if (stat.size > allowance) return null
-    this.budgetedBytes += allowance
-    let reservation = allowance
+    // Reserve exactly the stat size and cap the read at it: a file that grew is
+    // refused, and concurrent reads cannot starve images that fit the budget.
+    let reservation = stat.size
+    if (reservation > MAX_EMBEDDED_IMAGE_TOTAL_BYTES - this.budgetedBytes) return null
+    this.budgetedBytes += reservation
     try {
       const { data, stat: readStat } = await this.adapter.readBinary(path, {
-        maxBytes: allowance,
+        maxBytes: stat.size,
         signal: this.signal,
       })
       if (
         this.signal?.aborted ||
         readStat.size !== data.byteLength ||
-        data.byteLength > allowance
+        data.byteLength > stat.size
       ) {
         return null
       }
       const blob = new Blob([data], { type: IMAGE_MIME_TYPES[extensionOf(path)] ?? '' })
-      this.budgetedBytes -= allowance - data.byteLength
+      this.budgetedBytes -= stat.size - data.byteLength
       reservation = 0
       return blob
     } finally {

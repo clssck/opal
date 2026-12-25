@@ -14,9 +14,7 @@ describe('vault handle failures', () => {
   it('bounds and aborts binary reads before full-file materialization', async () => {
     const { fs, vault } = fixture()
     fs.forbidArrayBuffer = true
-    await expect(vault.readBinary('note.md', { maxBytes: 3 })).rejects.toBeInstanceOf(
-      RangeError,
-    )
+    await expect(vault.readBinary('note.md', { maxBytes: 3 })).rejects.toBeInstanceOf(RangeError)
 
     const controller = new AbortController()
     controller.abort(new DOMException('stale', 'AbortError'))
