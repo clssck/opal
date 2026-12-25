@@ -1,11 +1,27 @@
 import { describe, expect, test } from 'bun:test';
 import { SvgError, normalizeUserSvg, sanitizeSvg } from '../src';
+import { parseXml } from '../src/xml';
 
 const GEOMETRY = '<path d="M12 2 2 22h20z" fill="#ff0000"/>';
 
 function wrap(inner: string, attrs = 'viewBox="0 0 24 24"'): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${inner}</svg>`;
 }
+
+describe('parseXml resource budgets', () => {
+  test('rejects element, attribute, text and total-node excess before building an unbounded tree', () => {
+    expect(() => parseXml('<svg><g/><g/></svg>', { maxElements: 2 })).toThrow('too many elements');
+    expect(() => parseXml('<svg a="" b=""/>', { maxAttributes: 1 })).toThrow('too many attributes');
+    expect(() => parseXml('<svg abc="def"/>', { maxAttributeCharacters: 5 })).toThrow('too much attribute data');
+    expect(() => parseXml('<svg>a<g/>b</svg>', { maxTextNodes: 1 })).toThrow('too many text nodes');
+    expect(() => parseXml('<svg>ab</svg>', { maxTextCharacters: 1 })).toThrow('too much text data');
+    expect(() => parseXml('<svg><g/></svg>', { maxNodes: 1 })).toThrow('too many nodes');
+  });
+
+  test('the default element budget rejects the original flat-tree allocation pattern', () => {
+    expect(() => parseXml(`<svg>${'<g/>'.repeat(50_000)}</svg>`)).toThrow('too many elements');
+  });
+});
 
 describe('sanitizeSvg', () => {
   test('keeps valid icon geometry and the viewBox', () => {
@@ -131,6 +147,10 @@ describe('sanitizeSvg', () => {
     expect(() => sanitizeSvg('<svg><g></svg>')).toThrow(SvgError);
     expect(() => sanitizeSvg('not xml at all')).toThrow(SvgError);
     expect(() => sanitizeSvg('<svg xmlns="http://www.w3.org/2000/svg" width=24/>')).toThrow(SvgError);
+  });
+
+  test('rejects oversized SVG text before parsing', () => {
+    expect(() => sanitizeSvg(`<svg>${' '.repeat(2_000_000)}</svg>`)).toThrow('SVG is too large');
   });
 });
 
