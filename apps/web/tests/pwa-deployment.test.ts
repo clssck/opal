@@ -6,8 +6,15 @@ const caddyConfig = fs.readFileSync(new URL('../Caddyfile', import.meta.url), 'u
 const caddyPolicies = [...caddyConfig.matchAll(/Content-Security-Policy "([^"]+)"/g)].map(
   (match) => match[1],
 )
+const globalHeaders = caddyConfig.match(/^\theader \{\n([\s\S]*?)^\t\}/m)?.[1] ?? ''
 
 describe('PWA deployment policy', () => {
+  it('denies framing with modern and legacy response controls', () => {
+    expect(caddyPolicies.length).toBeGreaterThan(0)
+    for (const policy of caddyPolicies) expect(policy).toContain("frame-ancestors 'none'")
+    expect(globalHeaders).toContain('X-Frame-Options "DENY"')
+  })
+
   it('allows same-origin install icons while document connections stay disabled', () => {
     expect(viteConfig).toContain('"img-src \'self\' data: blob:"')
     expect(viteConfig).toContain('"connect-src \'none\'"')
