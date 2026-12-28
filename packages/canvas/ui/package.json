@@ -27,8 +27,8 @@
     "@opal/diagrams": "workspace:*",
     "@opal/dom": "workspace:*",
     "fflate": "^0.8.4",
-    "lucide": "^1.94.0",
-    "markdown-it": "^15.1.1"
+    "lucide": "^1.96.0",
+    "markdown-it": "^15.2.2"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4"
