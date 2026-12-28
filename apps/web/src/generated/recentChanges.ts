@@ -6,15 +6,15 @@ export interface RecentChange {
 
 export const RECENT_CHANGES: readonly RecentChange[] = [
   {
+    summary: 'Release 0.2.5 with Excalidraw conversion and boards in notes',
+    pullRequest: 34,
+  },
+  {
     summary: 'Resolve directory scan findings and use Bun APIs',
     pullRequest: 31,
   },
   {
     summary: 'Bound Dataview padding allocations',
     pullRequest: 29,
-  },
-  {
-    summary: 'Bound Markdown embedded image loading',
-    pullRequest: 27,
   },
 ]
