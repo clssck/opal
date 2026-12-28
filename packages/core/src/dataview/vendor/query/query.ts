@@ -24,15 +24,18 @@ export interface QuerySortBy {
   direction: 'ascending' | 'descending'
 }
 
-/** Utility functions for quickly creating fields. */
-export namespace QueryFields {
-  export function named(name: string, field: Field): NamedField {
-    return { name, field }
-  }
+function named(name: string, field: Field): NamedField {
+  return { name, field }
+}
 
-  export function sortBy(field: Field, dir: 'ascending' | 'descending'): QuerySortBy {
-    return { field, direction: dir }
-  }
+function sortBy(field: Field, dir: 'ascending' | 'descending'): QuerySortBy {
+  return { field, direction: dir }
+}
+
+/** Utility functions for quickly creating fields. */
+export const QueryFields = {
+  named,
+  sortBy,
 }
 
 //////////////////////

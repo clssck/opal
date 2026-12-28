@@ -5,4 +5,5 @@ This directory retains the upstream source layout for the DQL parsers, literal
 model, functions and synchronous query operations. It omits Obsidian APIs,
 indexing, rendering and all DataviewJS execution. Opal supplies the rows and
 link resolver. Adaptations include relative imports, strict TypeScript and
-DOM-free execution, own-property field access, and prototype-free dictionaries.
+DOM-free execution, own-property field access, prototype-free dictionaries, and
+plain objects of module functions in place of TypeScript namespaces.

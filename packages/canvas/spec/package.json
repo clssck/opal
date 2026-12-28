@@ -20,6 +20,6 @@
   },
   "devDependencies": {
     "@opal/canvas-render": "workspace:*",
-    "ajv": "^8.20.0"
+    "ajv": "^8.21.0"
   }
 }
