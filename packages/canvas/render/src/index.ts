@@ -41,7 +41,17 @@ export { StaticEngine, indexBox } from "./engine";
 export type { RenderRequest, RenderStats, SceneDelta } from "./engine";
 export { Renderer } from "./renderer";
 export type { RendererOptions, RendererStats } from "./renderer";
-export { DARK_CANVAS, DIM_CANVAS, darkColor, dimColor, themeColors, themeInk, tintSvg } from "./palette";
+export {
+	DARK_CANVAS,
+	DIM_CANVAS,
+	darkColor,
+	dimColor,
+	textInk,
+	themeBackground,
+	themeColors,
+	themeInk,
+	tintSvg,
+} from "./palette";
 export type { CanvasTheme } from "./palette";
 export { ACCENT } from "./overlay";
 export { exportSvg, svgFromLayout } from "./svg";

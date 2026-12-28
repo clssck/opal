@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { DARK_CANVAS, DIM_CANVAS, darkColor, dimColor, themeColors, themeInk, tintSvg } from "../src/palette";
+import {
+	DARK_CANVAS,
+	DIM_CANVAS,
+	darkColor,
+	dimColor,
+	textInk,
+	themeBackground,
+	themeColors,
+	themeInk,
+	tintSvg,
+} from "../src/palette";
 
 /** WCAG contrast of two `#rrggbb` colours. */
 function contrast(a: string, b: string): number {
@@ -44,6 +54,25 @@ describe("dimColor", () => {
 		expect(dimColor("#1e1e1e24")).toMatch(/^#[0-9a-f]{6}24$/);
 		expect(dimColor("rgba(0, 0, 0, 0.5)")).toBe("#abb2bf80");
 		expect(dimColor("transparent")).toBe("transparent");
+	});
+});
+
+describe("text and backgrounds in the dim theme", () => {
+	test("black labels stay readable on fills of any brightness", () => {
+		for (const fill of ["#ffa94d", "#e8590c", "#5a8cbf", "#f783ac", "#ffec99", "#ffffff"]) {
+			expect(contrast(textInk(dimColor, "#1e1e1e", fill), dimColor(fill))).toBeGreaterThanOrEqual(3);
+		}
+		expect(textInk(dimColor, "#1e1e1e")).toBe(dimColor("#1e1e1e"));
+		expect(textInk(undefined, "#1e1e1e", "#ffa94d")).toBe("#1e1e1e");
+	});
+
+	test("a mid-tone background goes dark enough for the ink; others keep their mapping", () => {
+		for (const background of ["#a18072", "#999999", "#f8f1ee"]) {
+			expect(contrast(dimColor("#1e1e1e"), themeBackground("dim", background))).toBeGreaterThanOrEqual(4.5);
+		}
+		expect(themeBackground("dim", "#ffffff")).toBe(DIM_CANVAS);
+		expect(themeBackground("dim", "#000000")).toBe(dimColor("#000000"));
+		expect(themeBackground("light", "#a18072")).toBe("#a18072");
 	});
 });
 

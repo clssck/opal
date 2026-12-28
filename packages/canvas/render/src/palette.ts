@@ -20,6 +20,8 @@ const PAPER: Rgb = [0x28, 0x2c, 0x34];
 const MIN_CONTRAST = 4;
 /** Lowest contrast the default ink keeps on a pale fill once it is turned into a dark wash. */
 const WASH_CONTRAST = 5;
+/** Below this contrast a label's themed colour gives way to its authored one (see `textInk`). */
+const LABEL_CONTRAST = 3;
 
 function parse(c: string): { rgb: Rgb; alpha: number } | null {
 	const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(c);
@@ -90,6 +92,17 @@ function contrast(a: Rgb, b: Rgb): number {
 	return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
+/** Pale tints (fills, sticky notes) become a dark wash of the same hue, dark enough that default ink on it reads. */
+function wash(h: number, s: number): Rgb {
+	let L = 0.24;
+	let out = fromHsl(h, s * 0.4, L);
+	while (contrast(out, INK) < WASH_CONTRAST && L > 0.1) {
+		L -= 0.01;
+		out = fromHsl(h, s * 0.4, L);
+	}
+	return out;
+}
+
 function dimRgb(rgb: Rgb): Rgb {
 	const [h, s, l] = toHsl(rgb);
 	// Greys swap ends: black ink becomes the theme's text colour and white paper becomes the canvas. The curve keeps
@@ -98,16 +111,7 @@ function dimRgb(rgb: Rgb): Rgb {
 		const t = l ** 1.6;
 		return [INK[0] + (PAPER[0] - INK[0]) * t, INK[1] + (PAPER[1] - INK[1]) * t, INK[2] + (PAPER[2] - INK[2]) * t];
 	}
-	// Pale tints (fills, sticky notes) become a dark wash of the same hue, dark enough that default ink on it reads.
-	if (l > 0.7) {
-		let L = 0.24;
-		let out = fromHsl(h, s * 0.4, L);
-		while (contrast(out, INK) < WASH_CONTRAST && L > 0.1) {
-			L -= 0.01;
-			out = fromHsl(h, s * 0.4, L);
-		}
-		return out;
-	}
+	if (l > 0.7) return wash(h, s);
 	// Coloured ink keeps its hue and is lifted until it stands out from the canvas.
 	let L = l;
 	let out = fromHsl(h, s, L);
@@ -164,6 +168,39 @@ export const DARK_CANVAS = darkColor("#ffffff");
 /** Maps authored scene colours to what `theme` paints; undefined for `light`, which paints them as authored. */
 export function themeColors(theme: CanvasTheme): ((color: string) => string) | undefined {
 	return theme === "dim" ? dimColor : theme === "dark" ? darkColor : undefined;
+}
+
+/**
+ * Scene background as painted in `theme`. The dim map keeps mid-tone colours bright, which suits strokes but not a
+ * canvas: one that was light enough for black ink becomes a dark wash, so the lightened ink still reads on it.
+ */
+export function themeBackground(theme: CanvasTheme, background: string): string {
+	const map = themeColors(theme);
+	if (!map) return background;
+	const shown = map(background);
+	const from = parse(background.trim());
+	const to = parse(shown);
+	if (theme !== "dim" || !from || !to) return shown;
+	const forDarkInk = contrast(from.rgb, [0, 0, 0]) > contrast(from.rgb, [255, 255, 255]);
+	if (!forDarkInk || contrast(to.rgb, INK) >= WASH_CONTRAST) return shown;
+	const [h, s] = toHsl(from.rgb);
+	return toHex(wash(h, s), from.alpha);
+}
+
+/**
+ * Text `color` mapped by `map`, kept readable on the solid fill `on` (authored colour). Mid-tone fills stay bright in
+ * the dark themes while black text turns light; there the authored colour is used when it reads better.
+ */
+export function textInk(map: ((color: string) => string) | undefined, color: string, on?: string): string {
+	if (!map) return color;
+	const shown = map(color);
+	if (on === undefined) return shown;
+	const fill = parse(map(on));
+	const ink = parse(shown);
+	const authored = parse(color.trim());
+	if (!fill || !ink || !authored) return shown;
+	const current = contrast(ink.rgb, fill.rgb);
+	return current < LABEL_CONTRAST && contrast(authored.rgb, fill.rgb) > current ? color : shown;
 }
 
 /** Colour SVG `currentColor` paints in `theme` (black ink through the theme's map); undefined for `light`. */

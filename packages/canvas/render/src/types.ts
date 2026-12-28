@@ -51,6 +51,8 @@ export interface TextOp {
 	/** Line box height in scene units. */
 	lineHeight: number;
 	color: string;
+	/** Authored colour of the solid fill behind the text, if any; themes keep the text readable on it. */
+	on?: string;
 }
 
 export interface ImageOp {

@@ -7,7 +7,7 @@ import { createMainHost, createWorkerHost, workerSupported, type HostCallbacks, 
 import { ImageStore } from "./images";
 import { paintOverlayItems } from "./overlay";
 import { applyLocalTransform, paintOps, paintOutline, type PaintEnv } from "./paint";
-import { themeColors, themeInk, type CanvasTheme } from "./palette";
+import { themeBackground, themeColors, themeInk, type CanvasTheme } from "./palette";
 import type { SvgExportOptions } from "./svg";
 import type { OverlayItem, Viewport } from "./types";
 
@@ -645,7 +645,7 @@ export class Renderer {
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.clearRect(0, 0, this.overlay.width, this.overlay.height);
 		const color = themeColors(this.theme);
-		const env: PaintEnv = { background: color ? color(this.background) : this.background, images: this.images, color };
+		const env: PaintEnv = { background: themeBackground(this.theme, this.background), images: this.images, color };
 		const k = this.vp.zoom * dpr;
 
 		const drawn: Element[] = [];

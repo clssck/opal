@@ -20,6 +20,7 @@ export type { ToMewdrawOptions, ParsedMewdraw, BoardComment, Direction, Problem 
 export { toExcalidraw, toExcalidrawClipboard, type ToExcalidrawOptions } from "./excalidraw/export";
 export { fromExcalidraw, parseExcalidraw, importExcalidrawData, type ExcalidrawData } from "./excalidraw/import";
 export { fromExcalidrawLibrary, toExcalidrawLibrary, type ImportedLibrary } from "./excalidraw/library";
+export { excalidrawFromMarkdown } from "./excalidraw/markdown";
 export { encodeEnvelope, decodeEnvelope } from "./excalidraw/codec";
 export type {
 	ExcalidrawElement,
