@@ -88,6 +88,16 @@
   padding: var(--size-4-4);
 }
 
+.opal-canvas-embed {
+  cursor: pointer;
+}
+
+.opal-canvas-embed img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
 .opal-canvas-recovery {
   width: 100%;
   min-height: 12em;

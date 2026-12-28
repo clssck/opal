@@ -37,6 +37,8 @@ async function seed(root: string, vault: string, custom?: DesktopSeed) {
     join(settings, 'app.json'),
     JSON.stringify({ defaultViewMode: 'source', livePreview: true }),
   )
+  // Native macOS menus are drawn outside the page, where a test cannot click them.
+  await writeFile(join(settings, 'appearance.json'), JSON.stringify({ nativeMenus: false }))
   if (custom) return custom.write(vault)
   await mkdir(join(vault, 'Archive'))
   await writeFile(join(vault, 'Survey.md'), dashboard)

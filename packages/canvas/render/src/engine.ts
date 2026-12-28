@@ -4,7 +4,7 @@ import { DrawableCache } from "./drawable";
 import { handFontFaces } from "./fonts";
 import { elementBounds } from "@opal/canvas-model";
 import type { ImageSource } from "./paint";
-import { themeColors, type CanvasTheme } from "./palette";
+import { themeBackground, themeColors, type CanvasTheme } from "./palette";
 import { RasterCache } from "./raster";
 import { SpatialIndex } from "./spatial";
 import { exportSvg, type SvgExportOptions } from "./svg";
@@ -193,7 +193,7 @@ export class StaticEngine {
 		const hits0 = this.rasters.hits;
 		const miss0 = this.rasters.misses;
 		const color = themeColors(this.theme);
-		const background = color ? color(this.background) : this.background;
+		const background = themeBackground(this.theme, this.background);
 		this.backend.draw({
 			viewport: req.viewport,
 			dpr: req.dpr,

@@ -10,6 +10,20 @@ async function openFieldNotes(obsidian: Page) {
   return obsidian.locator('.markdown-source-view:visible')
 }
 
+// Obsidian can present pickers and the command palette in a separate Electron window.
+function pickerItem(obsidian: Page, text: string) {
+  return Promise.any(
+    obsidian
+      .context()
+      .pages()
+      .map(async (window) => {
+        const item = window.getByText(text)
+        await item.waitFor({ timeout: 5000 })
+        return item
+      }),
+  )
+}
+
 test('Live Preview renders the survey query and sorts whole rows by status', async ({
   obsidian,
 }) => {
@@ -258,23 +272,75 @@ test('Opal settings save and restore preferences from the vault', async ({ obsid
   }).toPass({ timeout: 5000 })
 })
 
+test('Excalidraw notes convert to canvas copies and stay unchanged', async ({
+  obsidian,
+  vault,
+}) => {
+  const source = await readFile(
+    new URL('../../packages/canvas/formats/test/fixtures/excalidraw-note.md', import.meta.url),
+    'utf8',
+  )
+  const path = join(vault, 'Plan.excalidraw.md')
+  await writeFile(path, source)
+  const drawing = obsidian.locator('.nav-file-title[data-path="Plan.excalidraw.md"]')
+  for (const name of ['Plan.opalcanvas', 'Plan 2.opalcanvas']) {
+    await drawing.click()
+    await expect(drawing).toHaveClass(/is-active/)
+    if (name === 'Plan.opalcanvas') {
+      await obsidian.locator('.workspace-ribbon [aria-label="Open command palette"]').click()
+      await (await pickerItem(obsidian, 'Convert Excalidraw drawing to canvas')).click()
+    } else {
+      await drawing.click({ button: 'right' })
+      await obsidian.locator('.menu-item', { hasText: 'Convert to Opal canvas' }).click()
+    }
+    await expect(obsidian.locator('.opal-canvas-view:visible')).toContainText('2 objects')
+    await expect(async () => {
+      const canvas: unknown = JSON.parse(await readFile(join(vault, name), 'utf8'))
+      expect(canvas).toMatchObject({
+        kind: 'opal-canvas',
+        elements: [{ type: 'shape', label: { text: 'Ildikó 🙏' } }, { type: 'connector' }],
+      })
+    }).toPass({ timeout: 5000 })
+  }
+  expect(await readFile(path, 'utf8')).toBe(source)
+
+  await obsidian.locator('.nav-file-title[data-path="Field notes.md"]').click({ button: 'right' })
+  await expect(obsidian.locator('.menu-item').first()).toBeVisible()
+  await expect(obsidian.locator('.menu-item', { hasText: 'Convert to Opal canvas' })).toHaveCount(0)
+  await obsidian.keyboard.press('Escape')
+
+  // The board shows as a picture in both note modes, follows edits, and opens on click.
+  await writeFile(join(vault, 'Embeds.md'), 'Intro\n\n![[Plan.opalcanvas|300]]\n')
+  const note = obsidian.locator('.nav-file-title[data-path="Embeds.md"]')
+  await note.click()
+  const live = obsidian.locator('.markdown-source-view:visible .opal-canvas-embed img')
+  await expect(live).toHaveJSProperty('complete', true)
+  await expect(live).toHaveJSProperty('width', 300)
+  expect(await live.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+
+  const before = await live.getAttribute('src')
+  const board = join(vault, 'Plan.opalcanvas')
+  const canvas = await readFile(board, 'utf8')
+  await writeFile(board, canvas.replace('Ildikó', 'Edited'))
+  await expect(live).not.toHaveAttribute('src', before!)
+  const picture = await live.evaluate(async (image: HTMLImageElement) =>
+    (await fetch(image.src)).text(),
+  )
+  expect(picture).toContain('Edited')
+
+  await obsidian.locator('.view-action[aria-label*="Click to read"]:visible').click()
+  const reading = obsidian.locator('.markdown-reading-view:visible .opal-canvas-embed img')
+  await expect(reading).toHaveJSProperty('width', 300)
+  await reading.click()
+  await expect(obsidian.locator('.opal-canvas-view:visible')).toContainText('2 objects')
+})
+
 test('Canvas picker creates an Opal canvas and saves a placed rectangle', async ({
   obsidian,
   vault,
 }) => {
   await obsidian.locator('.workspace-ribbon [aria-label="Open Opal canvas"]').click()
-  // Obsidian can present the picker in a separate Electron window.
-  const create = await Promise.any(
-    obsidian
-      .context()
-      .pages()
-      .map(async (window) => {
-        const item = window.getByText('Create new Opal canvas', { exact: true })
-        await item.waitFor({ timeout: 5000 })
-        return item
-      }),
-  )
-  await create.click()
+  await (await pickerItem(obsidian, 'Create new Opal canvas')).click()
 
   await placeRectangle(obsidian.locator('.opal-canvas-view'))
 

@@ -2,7 +2,7 @@ import type { Asset, Box, Element, FrameElement, Scene } from "@opal/canvas-mode
 import { embeddedFontCss, elementUsesHandFont } from "./fonts";
 import { layoutExport, type ExportLayout, type ExportOptions } from "./exportCommon";
 import { localTransform } from "./geometry";
-import { tintSvg } from "./palette";
+import { textInk, tintSvg } from "./palette";
 import { baselineY, FONT_STACKS } from "./text";
 import { BACKGROUND, type DrawOp, type ImageOp } from "./types";
 
@@ -67,7 +67,7 @@ function opToSvg(op: DrawOp, layout: ExportLayout, imageToSvg: (op: ImageOp) => 
 		const anchor = op.align === "left" ? "start" : op.align === "right" ? "end" : "middle";
 		const x = op.align === "left" ? op.x : op.align === "right" ? op.x + op.w : op.x + op.w / 2;
 		const family = FONT_STACKS[op.family].replace(/"/g, "'");
-		const attrs = `font-family="${esc(family)}" font-size="${num(op.size)}"${op.weight === 700 ? ' font-weight="bold"' : ""} fill="${esc(color ? color(op.color) : op.color)}" text-anchor="${anchor}" xml:space="preserve"`;
+		const attrs = `font-family="${esc(family)}" font-size="${num(op.size)}"${op.weight === 700 ? ' font-weight="bold"' : ""} fill="${esc(textInk(color, op.color, op.on))}" text-anchor="${anchor}" xml:space="preserve"`;
 		return op.lines
 			.map((line, i) =>
 				line === ""

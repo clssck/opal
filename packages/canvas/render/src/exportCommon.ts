@@ -1,7 +1,7 @@
 import type { Box, Element, Id, Scene } from "@opal/canvas-model";
 import { DrawableCache } from "./drawable";
 import { localRectToScene } from "./geometry";
-import { themeColors, themeInk, type CanvasTheme } from "./palette";
+import { themeBackground, themeColors, themeInk, type CanvasTheme } from "./palette";
 import type { Drawable } from "./types";
 
 export interface ExportOptions {
@@ -63,7 +63,7 @@ export function layoutExport(scene: Scene, opts: ExportOptions): ExportLayout {
 		maxY = 0;
 	}
 	const bg = opts.background ?? true;
-	const color = themeColors(opts.theme ?? "light");
+	const theme = opts.theme ?? "light";
 	const background = typeof bg === "string" ? bg : scene.settings.background;
 	return {
 		elements,
@@ -74,9 +74,9 @@ export function layoutExport(scene: Scene, opts: ExportOptions): ExportLayout {
 			w: Math.max(1, maxX - minX + pad * 2),
 			h: Math.max(1, maxY - minY + pad * 2),
 		},
-		backgroundColor: color ? color(background) : background,
+		backgroundColor: themeBackground(theme, background),
 		paintBackground: bg !== false,
-		color,
-		ink: themeInk(opts.theme ?? "light"),
+		color: themeColors(theme),
+		ink: themeInk(theme),
 	};
 }

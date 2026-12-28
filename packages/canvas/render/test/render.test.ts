@@ -214,6 +214,24 @@ describe("text layout", () => {
 		expect(long.length).toBeGreaterThan(1);
 	});
 
+	test("a shape label a few pixels too wide keeps its word whole; a much wider one still breaks", () => {
+		const lines = (text: string, w: number) => {
+			const el: ShapeElement = {
+				...base("label", { w, h: 60 }),
+				type: "shape",
+				shape: "rectangle",
+				style: { ...DEFAULT_STYLE, fontFamily: "mono", fontSize: 20 },
+				label: { text },
+			};
+			return buildDrawable(el).ops.flatMap((op) => (op.kind === "text" ? op.lines : []));
+		};
+		// 144 px of text in a 159 px box with 8 px of padding on each side.
+		expect(lines("Registration", 159)).toEqual(["Registration"]);
+		expect(lines("Registration", 120).length).toBeGreaterThan(1);
+		// The allowance is capped, so a long line never leaves a wide box.
+		expect(lines("word ".repeat(85).trim(), 1000).length).toBeGreaterThan(1);
+	});
+
 	test("layout height is lines times line height", () => {
 		const l = layoutText("a\nb\nc", { family: "sans", size: 16 });
 		expect(l.lines).toHaveLength(3);
