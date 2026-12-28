@@ -27,6 +27,7 @@ Each module starts enabled. Switch modules independently in Web Settings or Obsi
 
 - **Word completion:** choose the whole vault (default), current note or off. Vault suggestions learn locally from surrounding words. Use Ctrl+Space after a space for next-word suggestions.
 - **Snippets:** choose a vault-relative `.yaml` or `.yml` file (default `snippets.yaml`). In either app, use **Settings → Writing → Snippets file → Edit** to create or edit and validate the file. Web also offers **Open snippets file** for direct YAML editing. Tab or Enter expands a trigger. Leave the path blank to disable expansion.
+- **Excalidraw drawings (Obsidian):** right-click a drawing and choose **Convert to Opal canvas**, or run the command with the drawing open. Opal creates an editable `.opalcanvas` copy beside it and leaves the original unchanged. It reads `.excalidraw` files and notes saved by the Excalidraw plugin. Images stored elsewhere in the vault aren't copied.
 - **Portable preferences:** explicitly save or load `opal-preferences.json` at the vault root. Loading replaces task statuses, saved filters and template settings, including the library and folder rules. Load only a trusted file: rules affect new notes. Module switches, writing preferences, appearance and workspace state are not part of this transfer.
 
 ## Web workspace versus Obsidian itself

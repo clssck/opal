@@ -314,7 +314,6 @@ function labelOf(t: ExcalidrawElement | undefined): Label | undefined {
 
 function convertShape(
 	e: ExcalidrawElement,
-	ctx: Ctx,
 	kind: ShapeKind,
 	styleSource: ExcalidrawElement,
 	label: ExcalidrawElement | undefined,
@@ -455,13 +454,12 @@ function convertTable(e: ExcalidrawElement, orig: TableElement, group: string | 
 
 function convertPolygonShape(
 	e: ExcalidrawElement,
-	ctx: Ctx,
 	orig: ShapeElement,
 	rel: Related | undefined,
 	group: string | undefined,
 ): ShapeElement {
 	const outline = rel?.parts.find((p) => p.type === "line" && p.polygon === true) ?? e;
-	const converted = convertShape(e, ctx, orig.shape, outline, rel?.label, group);
+	const converted = convertShape(e, orig.shape, outline, rel?.label, group);
 	return { ...orig, ...converted, style: { ...converted.style, radius: orig.style.radius } };
 }
 
@@ -478,23 +476,23 @@ function convertOne(e: ExcalidrawElement, ctx: Ctx): Element | null {
 	}
 
 	if (orig?.type === "table" && e.type === "rectangle") return convertTable(e, orig, group);
-	if (orig?.type === "shape" && e.type === "rectangle" && group) return convertPolygonShape(e, ctx, orig, rel, group);
+	if (orig?.type === "shape" && e.type === "rectangle" && group) return convertPolygonShape(e, orig, rel, group);
 
 	let out: Element | null;
 	switch (e.type) {
 		case "rectangle":
 		case "embeddable":
 		case "iframe":
-			out = convertShape(e, ctx, "rectangle", e, rel?.label);
+			out = convertShape(e, "rectangle", e, rel?.label);
 			break;
 		case "stickynote":
-			out = convertShape(e, ctx, "note", e, rel?.label);
+			out = convertShape(e, "note", e, rel?.label);
 			break;
 		case "ellipse":
-			out = convertShape(e, ctx, "ellipse", e, rel?.label);
+			out = convertShape(e, "ellipse", e, rel?.label);
 			break;
 		case "diamond":
-			out = convertShape(e, ctx, "diamond", e, rel?.label);
+			out = convertShape(e, "diamond", e, rel?.label);
 			break;
 		case "text":
 			out = convertText(e);

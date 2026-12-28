@@ -30,12 +30,13 @@ import {
   Plugin,
   PluginSettingTab,
   Setting,
-  type TFile,
+  TFile,
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
 import { Dataview } from './dataview'
 import { DataviewIndex } from './dataviewIndex'
 import { sourceFocus } from './editor'
+import { copyExcalidraw, isExcalidraw } from './excalidraw'
 import { NativeFolders } from './folders'
 import { createIndexCache, watchIndexCache } from './indexCache'
 import { registerTables } from './tables'
@@ -139,6 +140,29 @@ export default class OpalPlugin extends Plugin {
         return true
       },
     })
+
+    this.addCommand({
+      id: 'convert-excalidraw',
+      name: 'Convert Excalidraw drawing to canvas',
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile()
+        if (!this.moduleSettings.canvas || !file || !isExcalidraw(this.app, file)) return false
+        if (!checking) void this.convertDrawing(file)
+        return true
+      },
+    })
+    this.registerEvent(
+      this.app.workspace.on('file-menu', (menu, file) => {
+        if (!this.moduleSettings.canvas || !(file instanceof TFile)) return
+        if (!isExcalidraw(this.app, file)) return
+        menu.addItem((item) =>
+          item
+            .setTitle('Convert to Opal canvas')
+            .setIcon('layout-dashboard')
+            .onClick(() => void this.convertDrawing(file)),
+        )
+      }),
+    )
 
     this.toc = new NativeToc(this, this.moduleSettings.toc, (message) => {
       new Notice(message)
@@ -357,6 +381,20 @@ export default class OpalPlugin extends Plugin {
       await this.openCanvas(file)
     } catch (error) {
       new Notice(`Could not create an Opal canvas. ${error instanceof Error ? error.message : ''}`)
+    }
+  }
+
+  private async convertDrawing(file: TFile) {
+    if (!this.running || !this.moduleSettings.canvas) return
+    try {
+      const { canvas, missingImages } = await copyExcalidraw(this.app, file)
+      if (missingImages)
+        new Notice(
+          `${missingImages} ${missingImages === 1 ? 'image is' : 'images are'} stored outside this drawing and could not be copied.`,
+        )
+      await this.openCanvas(canvas)
+    } catch (error) {
+      new Notice(`Could not convert this drawing. ${error instanceof Error ? error.message : ''}`)
     }
   }
 
