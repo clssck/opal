@@ -1,6 +1,6 @@
 import { currentDocument, makeElement } from "@opal/dom";
 import { writePdf } from "@opal/canvas-formats/pdf";
-import { invalidXmlChars } from "./file";
+import { invalidXmlChars, parseCanvas } from "./file";
 import { usedAssetIds, type Scene } from "@opal/canvas-model";
 import {
 	ImageStore,
@@ -10,6 +10,7 @@ import {
 	paintSceneElements,
 	sceneUsesHandFont,
 	svgFromLayout,
+	type CanvasTheme,
 	type Ctx2D,
 	type ExportLayout,
 	type Matrix,
@@ -109,6 +110,21 @@ async function rasterize(scene: Scene, layout: ExportLayout): Promise<Blob> {
 	}
 }
 
+function svgBlob(scene: Scene, layout: ExportLayout): Blob {
+	const svg = svgFromLayout(scene, layout, { embedFonts: isHandFontLoaded() });
+	// Preserve every valid Unicode character while keeping pasted XML 1.0-invalid
+	// controls from making the entire exported document unreadable.
+	return new Blob([svg.replace(invalidXmlChars, "\uFFFD")], { type: "image/svg+xml" });
+}
+
+/** SVG picture of an Opal canvas file for showing inside a note; undefined for an empty board. */
+export async function canvasPicture(source: string, theme: CanvasTheme): Promise<Blob | undefined> {
+	const scene = parseCanvas(source);
+	if (!scene.elements.length) return undefined;
+	if (sceneUsesHandFont(scene)) await loadHandFont();
+	return svgBlob(scene, layoutExport(scene, { theme }));
+}
+
 export async function exportCanvas(scene: Scene, format: "svg" | "png" | "pdf"): Promise<Blob> {
 	if (!scene.elements.length) throw new Error("Cannot export an empty canvas.");
 	const used = usedAssetIds(scene.elements);
@@ -124,14 +140,7 @@ export async function exportCanvas(scene: Scene, format: "svg" | "png" | "pdf"):
 	if (![x, y, w, h, x + w, y + h].every(Number.isFinite) || w <= 0 || h <= 0) {
 		throw new Error("Invalid canvas bounds.");
 	}
-	if (format === "svg") {
-		const svg = svgFromLayout(scene, layout, { embedFonts: isHandFontLoaded() });
-		// Preserve every valid Unicode character while keeping pasted XML 1.0-invalid
-		// controls from making the entire exported document unreadable.
-		return new Blob([svg.replace(invalidXmlChars, "\uFFFD")], {
-			type: "image/svg+xml",
-		});
-	}
+	if (format === "svg") return svgBlob(scene, layout);
 
 	const png = await rasterize(scene, layout);
 	if (format === "png") return png;

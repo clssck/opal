@@ -1,6 +1,6 @@
 import { currentDocument, makeElement } from "@opal/dom";
 import type { Style } from "@opal/canvas-model";
-import { fontString, layoutText, LINE_HEIGHT, type Rect, type Viewport } from "@opal/canvas-render";
+import { fontString, layoutText, LINE_HEIGHT, textInk, type Rect, type Viewport } from "@opal/canvas-render";
 
 /** What to edit and how to lay the editing surface out. */
 export interface EditSpec {
@@ -15,6 +15,10 @@ export interface EditSpec {
 	multiline: boolean;
 	/** The box grows to fit the text instead of wrapping at the rect's width. */
 	grow: boolean;
+	/** Wrap like a shape label, which may run slightly into its padding. */
+	slack?: boolean;
+	/** Solid fill behind the text, so the text colour matches what the canvas paints on it. */
+	on?: string;
 	/** Font size for the current text, for boxes whose text shrinks to fit (sticky notes). Takes over from `size`. */
 	fit?(text: string): number;
 	/** Called on every input so the owner can resize its element live. */
@@ -51,6 +55,7 @@ export class TextEditor {
 		this.spec = spec;
 		this.applied = {};
 		this.vp = vp;
+		const ink = textInk(this.color, spec.style.textColor, spec.on);
 		const ta = makeElement(currentDocument(), "textarea");
 		ta.value = spec.text;
 		ta.spellcheck = false;
@@ -66,10 +71,10 @@ export class TextEditor {
 			resize: "none",
 			overflow: "hidden",
 			whiteSpace: "pre",
-			color: this.color ? this.color(spec.style.textColor) : spec.style.textColor,
+			color: ink,
 			textAlign: spec.style.textAlign,
 			zIndex: "20",
-			caretColor: this.color ? this.color(spec.style.textColor) : spec.style.textColor,
+			caretColor: ink,
 		});
 		ta.addEventListener("input", () => {
 			this.layout();
@@ -117,11 +122,13 @@ export class TextEditor {
 			size,
 			weight: spec.weight ?? 400,
 			wrapWidth: spec.grow ? 0 : rect.w,
+			slack: spec.slack,
 		});
-		const width = spec.grow ? Math.max(lay.width + 4, 8) : rect.w;
+		// A line that uses the slack needs a textarea that wide, or the browser would wrap it.
+		const width = spec.grow ? Math.max(lay.width + 4, 8) : lay.width > rect.w ? lay.width + 1 : rect.w;
 		const height = Math.max(lay.height, size * LINE_HEIGHT);
 		let x = rect.x;
-		if (spec.grow) {
+		if (width !== rect.w) {
 			if (spec.style.textAlign === "center") x = rect.x + (rect.w - width) / 2;
 			else if (spec.style.textAlign === "right") x = rect.x + rect.w - width;
 		}

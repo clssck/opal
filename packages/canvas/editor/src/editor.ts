@@ -20,6 +20,7 @@ import {
 	Renderer,
 	fitFontSize,
 	linkBadgeHit,
+	labelFill,
 	shapeLabelRect,
 	topElementAt,
 	type Rect,
@@ -1375,6 +1376,8 @@ export class Editor {
 				style,
 				multiline: true,
 				grow: false,
+				slack: el.type === "shape" && !isNote(el),
+				on: el.type === "shape" ? labelFill(style) : undefined,
 				// Tab commits the label and continues the flow with the next node to the right (Shift+Tab: below).
 				onTab:
 					el.type === "connector"

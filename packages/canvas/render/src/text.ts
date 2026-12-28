@@ -91,11 +91,12 @@ export function textWidth(text: string, font: string): number {
 /**
  * Split text into lines no wider than `maxWidth`. Explicit newlines are kept; words that are wider
  * than the box on their own are broken by character. A non-positive `maxWidth` disables wrapping.
+ * A whole paragraph or a single word may exceed `maxWidth` by `slack` before it is broken.
  */
-export function wrapText(text: string, maxWidth: number, font: string): string[] {
+export function wrapText(text: string, maxWidth: number, font: string, slack = 0): string[] {
 	const out: string[] = [];
 	for (const para of text.split("\n")) {
-		if (maxWidth <= 0 || textWidth(para, font) <= maxWidth) {
+		if (maxWidth <= 0 || textWidth(para, font) <= maxWidth + slack) {
 			out.push(para);
 			continue;
 		}
@@ -110,7 +111,7 @@ export function wrapText(text: string, maxWidth: number, font: string): string[]
 				out.push(line.trimEnd());
 				line = "";
 			}
-			if (textWidth(token.trimEnd(), font) <= maxWidth) {
+			if (textWidth(token.trimEnd(), font) <= maxWidth + slack) {
 				line = token;
 				continue;
 			}
@@ -142,11 +143,22 @@ export interface TextLayoutOptions {
 	weight?: 400 | 700;
 	/** Wrap width; omitted or <= 0 means no wrapping. */
 	wrapWidth?: number;
+	/** Let a line run slightly into the padding around a shape label instead of breaking it (see `labelSlack`). */
+	slack?: boolean;
+}
+
+/**
+ * How far a shape label may run into its padding. Fonts differ by a few percent between apps and systems, and a label
+ * that fitted where it was drawn should not split a word over that. The cap stays inside the padding on both sides.
+ */
+function labelSlack(wrapWidth: number): number {
+	return Math.min(wrapWidth * 0.06, 14);
 }
 
 export function layoutText(text: string, opts: TextLayoutOptions): TextLayout {
 	const font = fontString(opts.family, opts.size, opts.weight ?? 400);
-	const lines = wrapText(text, opts.wrapWidth ?? 0, font);
+	const wrapWidth = opts.wrapWidth ?? 0;
+	const lines = wrapText(text, wrapWidth, font, opts.slack ? labelSlack(wrapWidth) : 0);
 	let width = 0;
 	for (const l of lines) width = Math.max(width, textWidth(l, font));
 	const lineHeight = opts.size * LINE_HEIGHT;

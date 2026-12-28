@@ -7,6 +7,7 @@ import type {
 	ImageElement,
 	Routing,
 	ShapeKind,
+	Style,
 	TableElement,
 } from "@opal/canvas-model";
 import { elementBounds, unrotatedBox } from "@opal/canvas-model";
@@ -267,6 +268,11 @@ export function shapeLabelRect(kind: ShapeKind, w: number, h: number): Rect {
 			r = { x: pad, y: pad, w: w - pad * 2, h: h - pad * 2 };
 	}
 	return { x: r.x, y: r.y, w: Math.max(0, r.w), h: Math.max(0, r.h) };
+}
+
+/** The solid fill a shape's label sits on; undefined when the canvas shows through. */
+export function labelFill(style: Style): string | undefined {
+	return style.fillStyle === "solid" && style.fill !== "transparent" ? style.fill : undefined;
 }
 
 /** Where an image's label goes, local space. */

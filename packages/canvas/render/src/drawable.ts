@@ -25,6 +25,7 @@ import {
 	imageLabelRect,
 	linkBadgeRect,
 	sampleConnector,
+	labelFill,
 	shapeLabelRect,
 	shapePath,
 } from "./geometry";
@@ -171,6 +172,9 @@ interface BlockOptions {
 	vAlign?: Style["verticalAlign"];
 	/** Lay out on a single line without wrapping. */
 	noWrap?: boolean;
+	slack?: boolean;
+	/** Solid fill behind the text. */
+	on?: string;
 }
 
 /** Lay out a block of text inside `rect`, aligned by the style. */
@@ -182,6 +186,7 @@ function textBlock(o: BlockOptions): TextOp {
 		size,
 		weight,
 		wrapWidth: o.noWrap ? 0 : o.rect.w,
+		slack: o.slack,
 	});
 	const v = o.vAlign ?? o.style.verticalAlign;
 	const y =
@@ -202,6 +207,7 @@ function textBlock(o: BlockOptions): TextOp {
 		weight,
 		lineHeight: layout.lineHeight,
 		color: o.color ?? o.style.textColor,
+		on: o.on,
 	};
 }
 
@@ -259,7 +265,14 @@ function buildShape(el: ShapeElement): Drawable {
 			el.shape === "note"
 				? fitFontSize(el.label.text, { family: style.fontFamily, size: style.fontSize, wrapWidth: rect.w }, rect.h)
 				: undefined;
-		const t = textBlock({ text: el.label.text, rect, style, size });
+		const t = textBlock({
+			text: el.label.text,
+			rect,
+			style,
+			size,
+			slack: el.shape !== "note",
+			on: labelFill(style),
+		});
 		b.ops.push(t);
 		b.extent.push(textExtent(t));
 	}

@@ -33,6 +33,7 @@ import {
   TFile,
 } from 'obsidian'
 import { CANVAS_VIEW, OpalCanvasView } from './canvas'
+import { CanvasEmbeds } from './canvasEmbed'
 import { Dataview } from './dataview'
 import { DataviewIndex } from './dataviewIndex'
 import { sourceFocus } from './editor'
@@ -70,6 +71,7 @@ export default class OpalPlugin extends Plugin {
   private portableBusy = false
   private running = false
   private canvasRibbon?: HTMLElement
+  private canvasEmbeds?: CanvasEmbeds
   private canvasPicker?: CanvasPicker
   private readonly diagrams = new Set<(enabled: boolean) => void>()
 
@@ -116,6 +118,7 @@ export default class OpalPlugin extends Plugin {
       (leaf) => new OpalCanvasView(leaf, () => this.running && this.moduleSettings.canvas),
     )
     this.registerExtensions([CANVAS_EXTENSION], CANVAS_VIEW)
+    this.canvasEmbeds = new CanvasEmbeds(this, () => this.running && this.moduleSettings.canvas)
     this.canvasRibbon = this.addRibbonIcon('layout-dashboard', 'Open Opal canvas', () =>
       this.showCanvasPicker(),
     )
@@ -344,6 +347,7 @@ export default class OpalPlugin extends Plugin {
   }
 
   private refreshCanvases(enabled: boolean) {
+    this.canvasEmbeds?.refresh()
     for (const leaf of this.app.workspace.getLeavesOfType(CANVAS_VIEW)) {
       if (leaf.view instanceof OpalCanvasView) leaf.view.refreshModule(enabled)
     }

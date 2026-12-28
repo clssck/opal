@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./file": "./src/file.ts",
     "./excalidraw": "./src/excalidraw.ts",
+    "./export": "./src/export.ts",
     "./styles.css": "./src/styles.css"
   },
   "imports": {

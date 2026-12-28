@@ -32,8 +32,13 @@ function hitShape(el: ShapeElement, local: Pt, tol: number): boolean {
 	if (distToPolyline(local, poly, true) <= tol + el.style.strokeWidth / 2) return true;
 	if (el.label?.text) {
 		const r = shapeLabelRect(el.shape, el.w, el.h);
-		const lay = layoutText(el.label.text, { family: el.style.fontFamily, size: el.style.fontSize, wrapWidth: r.w });
-		const w = Math.min(lay.width, r.w);
+		const lay = layoutText(el.label.text, {
+			family: el.style.fontFamily,
+			size: el.style.fontSize,
+			wrapWidth: r.w,
+			slack: el.shape !== "note",
+		});
+		const w = lay.width;
 		const cx = r.x + r.w / 2;
 		const cy = r.y + r.h / 2;
 		if (inRect(local, cx - w / 2, cy - lay.height / 2, w, lay.height, 2)) return true;

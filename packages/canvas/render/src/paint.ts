@@ -1,5 +1,6 @@
 import type { Element } from "@opal/canvas-model";
 import { isLinear, localTransform } from "./geometry";
+import { textInk } from "./palette";
 import { baselineY, fontString } from "./text";
 import { BACKGROUND, type Drawable, type PathOp, type TextOp } from "./types";
 
@@ -54,7 +55,7 @@ export function paintOps(ctx: Ctx2D, drawable: Drawable, env: PaintEnv): void {
 				ctx.stroke(p);
 			}
 		} else if (op.kind === "text") {
-			paintText(ctx, op, color ? color(op.color) : op.color);
+			paintText(ctx, op, textInk(color, op.color, op.on));
 		} else {
 			const { a, b } = ctx.getTransform();
 			const img = env.images.get(op.assetId, Math.max(op.w, op.h) * Math.hypot(a, b));
