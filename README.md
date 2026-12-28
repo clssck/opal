@@ -31,8 +31,9 @@ Use `opal-dataview` and `opal-tasks` to select Opal explicitly alongside Datavie
 
 ## Vault access and privacy
 
-- Opal reads vault files to index notes and suggest words. It caches metadata and suggestions in IndexedDB on this device. **Settings → Opal → Clear local index** clears this vault's cache.
+- Opal lists the files in your vault to build its index, find canvases, manage folders and update Waypoint indexes. It reads vault files to index notes and suggest words. It caches metadata and suggestions in IndexedDB on this device. **Settings → Opal → Clear local index** clears this vault's cache.
 - Task edits change the source Markdown. Templates and Waypoint indexes can update files automatically when enabled. Shared preferences live in `opal-preferences.json` at the vault root and can sync with the vault.
+- Opal writes to the clipboard when you copy or cut on a canvas or use a copy command. It reads clipboard content only when you paste into a canvas or diagram, and doesn't check the clipboard in the background.
 - For compatibility, Opal checks whether Dataview, Tasks and Waypoint are enabled, reads Waypoint's `data.json` for its marker, and can read file bookmarks for `file.starred`. These integrations use internal Obsidian interfaces and may change between versions.
 - The plugin doesn't send notes to Opal Web or collect telemetry. Mobile behavior hasn't been verified. Report problems with a minimal example in [Issues](https://github.com/clssck/opal/issues), not a copy of your vault.
 

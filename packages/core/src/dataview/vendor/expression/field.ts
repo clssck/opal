@@ -84,58 +84,71 @@ export interface NegatedField {
   child: Field
 }
 
+function variable(name: string): VariableField {
+  return { type: 'variable', name }
+}
+
+function literal(value: Literal): LiteralField {
+  return { type: 'literal', value }
+}
+
+function binaryOp(left: Field, op: BinaryOp, right: Field): Field {
+  return { type: 'binaryop', left, op, right }
+}
+
+function index(obj: Field, index: Field): IndexField {
+  return { type: 'index', object: obj, index }
+}
+
+/** Converts a string in dot-notation-format into a variable which indexes. */
+function indexVariable(name: string): Field {
+  let parts = name.split('.')
+  let result: Field = Fields.variable(parts[0])
+  for (let index = 1; index < parts.length; index++) {
+    result = Fields.index(result, Fields.literal(parts[index]))
+  }
+
+  return result
+}
+
+function lambda(args: string[], value: Field): LambdaField {
+  return { type: 'lambda', arguments: args, value }
+}
+
+function func(func: Field, args: Field[]): FunctionField {
+  return { type: 'function', func, arguments: args }
+}
+
+function list(values: Field[]): ListField {
+  return { type: 'list', values }
+}
+
+function object(values: Record<string, Field>): ObjectField {
+  return { type: 'object', values }
+}
+
+function negate(child: Field): NegatedField {
+  return { type: 'negated', child }
+}
+
+function isCompareOp(op: BinaryOp): op is CompareOp {
+  return op == '<=' || op == '<' || op == '>' || op == '>=' || op == '!=' || op == '='
+}
+
+const NULL = literal(null)
+
 /** Utility methods for creating & comparing fields. */
-export namespace Fields {
-  export function variable(name: string): VariableField {
-    return { type: 'variable', name }
-  }
-
-  export function literal(value: Literal): LiteralField {
-    return { type: 'literal', value }
-  }
-
-  export function binaryOp(left: Field, op: BinaryOp, right: Field): Field {
-    return { type: 'binaryop', left, op, right }
-  }
-
-  export function index(obj: Field, index: Field): IndexField {
-    return { type: 'index', object: obj, index }
-  }
-
-  /** Converts a string in dot-notation-format into a variable which indexes. */
-  export function indexVariable(name: string): Field {
-    let parts = name.split('.')
-    let result: Field = Fields.variable(parts[0])
-    for (let index = 1; index < parts.length; index++) {
-      result = Fields.index(result, Fields.literal(parts[index]))
-    }
-
-    return result
-  }
-
-  export function lambda(args: string[], value: Field): LambdaField {
-    return { type: 'lambda', arguments: args, value }
-  }
-
-  export function func(func: Field, args: Field[]): FunctionField {
-    return { type: 'function', func, arguments: args }
-  }
-
-  export function list(values: Field[]): ListField {
-    return { type: 'list', values }
-  }
-
-  export function object(values: Record<string, Field>): ObjectField {
-    return { type: 'object', values }
-  }
-
-  export function negate(child: Field): NegatedField {
-    return { type: 'negated', child }
-  }
-
-  export function isCompareOp(op: BinaryOp): op is CompareOp {
-    return op == '<=' || op == '<' || op == '>' || op == '>=' || op == '!=' || op == '='
-  }
-
-  export const NULL = Fields.literal(null)
+export const Fields = {
+  variable,
+  literal,
+  binaryOp,
+  index,
+  indexVariable,
+  lambda,
+  func,
+  list,
+  object,
+  negate,
+  isCompareOp,
+  NULL,
 }

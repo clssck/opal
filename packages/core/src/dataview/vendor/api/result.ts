@@ -67,38 +67,43 @@ export class Failure<T, E> {
 
 export type Result<T, E> = Success<T, E> | Failure<T, E>
 
+/** Construct a new success result wrapping the given value. */
+function success<T, E>(value: T): Result<T, E> {
+  return new Success(value)
+}
+
+/** Construct a new failure value wrapping the given error. */
+function failure<T, E>(error: E): Result<T, E> {
+  return new Failure(error)
+}
+
+/** Join two results with a bi-function and return a new result. */
+function flatMap2<T1, T2, O, E>(
+  first: Result<T1, E>,
+  second: Result<T2, E>,
+  f: (a: T1, b: T2) => Result<O, E>,
+): Result<O, E> {
+  if (first.successful) {
+    if (second.successful) return f(first.value, second.value)
+    else return failure(second.error)
+  } else {
+    return failure(first.error)
+  }
+}
+
+/** Join two results with a bi-function and return a new result. */
+function map2<T1, T2, O, E>(
+  first: Result<T1, E>,
+  second: Result<T2, E>,
+  f: (a: T1, b: T2) => O,
+): Result<O, E> {
+  return flatMap2(first, second, (a, b) => success(f(a, b)))
+}
+
 /** Monadic 'Result' type which encapsulates whether a procedure succeeded or failed, as well as it's return value. */
-export namespace Result {
-  /** Construct a new success result wrapping the given value. */
-  export function success<T, E>(value: T): Result<T, E> {
-    return new Success(value)
-  }
-
-  /** Construct a new failure value wrapping the given error. */
-  export function failure<T, E>(error: E): Result<T, E> {
-    return new Failure(error)
-  }
-
-  /** Join two results with a bi-function and return a new result. */
-  export function flatMap2<T1, T2, O, E>(
-    first: Result<T1, E>,
-    second: Result<T2, E>,
-    f: (a: T1, b: T2) => Result<O, E>,
-  ): Result<O, E> {
-    if (first.successful) {
-      if (second.successful) return f(first.value, second.value)
-      else return failure(second.error)
-    } else {
-      return failure(first.error)
-    }
-  }
-
-  /** Join two results with a bi-function and return a new result. */
-  export function map2<T1, T2, O, E>(
-    first: Result<T1, E>,
-    second: Result<T2, E>,
-    f: (a: T1, b: T2) => O,
-  ): Result<O, E> {
-    return flatMap2(first, second, (a, b) => success(f(a, b)))
-  }
+export const Result = {
+  success,
+  failure,
+  flatMap2,
+  map2,
 }
